@@ -33,6 +33,7 @@
     <PackageVersion Include="DotNetDiag.HealthChecks.MySql" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.NpgSql" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Oracle" Version="10.0.8" />
+    <PackageVersion Include="DotNetDiag.HealthChecks.Publisher.HealthchecksIO" Version="11.0.2" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Rabbitmq" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Redis" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Sqlite" Version="10.0.8" />
@@ -95,7 +96,7 @@
     <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.9" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" Condition="'$(TargetFramework)' == 'net9.0'" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" Condition="'$(TargetFramework)' != 'net9.0'" />
-    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.9" />
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.9" Condition="'$(TargetFramework)' == 'net9.0'" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.9" Condition="'$(TargetFramework)' != 'net9.0'" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.9" />

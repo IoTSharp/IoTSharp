@@ -131,6 +131,24 @@ namespace IoTSharp
             healthChecks.AddCheck<ApplicationDatabaseHealthCheck>(
                 "ApplicationDatabase",
                 tags: new[] { "ready" });
+
+            var heartbeatUrl = Configuration["Healthchecks:PingUrl"];
+            if (!string.IsNullOrWhiteSpace(heartbeatUrl))
+            {
+                if (!Uri.TryCreate(heartbeatUrl, UriKind.Absolute, out var pingUrl) || pingUrl.Scheme != Uri.UriSchemeHttps)
+                {
+                    throw new InvalidOperationException("Healthchecks:PingUrl 必须是完整的 HTTPS 心跳地址。");
+                }
+
+                // 心跳和 /readyz 使用相同的就绪检查，涵盖当前数据库与遥测存储。
+                services.Configure<HealthCheckPublisherOptions>(options =>
+                {
+                    options.Period = TimeSpan.FromMinutes(5);
+                    options.Predicate = check => check.Tags.Contains("ready");
+                });
+                healthChecks.AddHealthchecksIoPublisher(pingUrl, options => options.Name = "IoTSharp readiness");
+            }
+
             services.AddDatabaseDeveloperPageExceptionFilter();
             services.AddIdentity<IdentityUser, IdentityRole>()
                 .AddRoles<IdentityRole>()

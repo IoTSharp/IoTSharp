@@ -4,6 +4,12 @@
 
 用户目标：`iotsharp.online / 111.228.23.26` 承载 IoTSharp 与 SonnetDB 演示、注册及用户接入；两个产品各有 `demo@iotsharp.online`，30 分钟只恢复该演示账号的用户名与密码；管理员为 `admin@iotsharp.online`，其他账号及业务数据保留。密码只存在受保护的凭据存储，不写入本文件。
 
+## IoTSharp 就绪心跳
+
+在演示站为 `iotsharp-demo.service` 配置 root 专用的 systemd `EnvironmentFile`，在其中设置 `Healthchecks__PingUrl` 为监控项提供的完整 HTTPS 地址。地址可以包含 Healthchecks.Cloud 的实例路径。修改配置后重启应用，未设置时应用不会上报。
+
+`DotNetDiag.HealthChecks.Publisher.HealthchecksIO` 每五分钟发布一次与 `/readyz` 一致的就绪检查结果。就绪时发送成功心跳，降级或不就绪时发送 `/fail`。进程停止后由监控项的超时规则告警。发布器收到成功状态码及 `OK` 回执后确认发送成功。
+
 ## 已核验
 
 - SSH 使用本机 `iotsharp-online` 别名，专用私钥位于 `C:\Users\mysti\.ssh\iotsharp_saas_prod_ed25519`。主机名 `lavm-2mvzje6iag`，ED25519 指纹 `SHA256:ZzS3L/fa4kbpqQgBm25LN+8NvDnc7bmle9FI7f+3zEw`。

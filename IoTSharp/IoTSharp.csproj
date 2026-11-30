@@ -58,6 +58,7 @@
 	</PropertyGroup>
 	<ItemGroup>
 
+		<PackageReference Include="DotNetDiag.HealthChecks.Publisher.HealthchecksIO" />
 		<PackageReference Include="DotNetDiag.HealthChecks.System" />
 		<PackageReference Include="DotNetDiag.HealthChecks.UI" />
 		<PackageReference Include="DotNetDiag.HealthChecks.UI.Client" />
