@@ -96,7 +96,6 @@ services:
     volumes:
       - ./data/mongodb1/db:/data/db
       - ./data/mongodb1/log:/var/log/mongodb
-      - ./mongodb-init.sh:/scripts/mongodb-init.sh
     ports:
       - 27017:27017
     links:

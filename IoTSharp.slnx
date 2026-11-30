@@ -10,7 +10,6 @@
     <File Path=".github/FUNDING.yml" />
     <File Path="appveyor.yml" />
     <File Path="BACKERS.md" />
-    <File Path="buildimage.cmd" />
     <File Path="buildimageuixe.cmd" />
     <File Path="LICENSE" />
     <File Path="README.md" />
@@ -35,14 +34,11 @@
     <Project Path="IoTSharp.SDKs/MQTTDemo/MQTTDemo.csproj" />
   </Folder>
   <Folder Name="/4.Tools/">
-    <File Path="buildimage.cmd" />
+    <Project Path="Deployments/iotsharp_online/SonnetDbDemoHealthChecks/SonnetDbDemoHealthChecks.csproj" />
     <Project Path="tools/IoTSharp.Benchmarks/IoTSharp.Benchmarks.csproj" />
     <Project Path="tools/ProductMqttSimulator/ProductMqttSimulator.csproj" />
-    <File Path="tools/ef_db_drop.cmd" />
-    <File Path="tools/ef_mg_add.cmd" />
-    <File Path="tools/ef_mg_remove.cmd" />
-    <File Path="tools/setnpm.cmd" />
-    <File Path="tools/upgrade_ef.cmd" />
+    <File Path="tools/RepositoryOps.cs" />
+    <File Path="tools/SonnetDbApiMigrate.cs" />
   </Folder>
   <Folder Name="/DataStorage/">
     <Project Path="IoTSharp.Data.Storage/IoTSharp.Data.ClickHouse/IoTSharp.Data.ClickHouse.csproj" />

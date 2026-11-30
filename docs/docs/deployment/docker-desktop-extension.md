@@ -37,7 +37,7 @@ docker-desktop-extension/
 ## 本地构建与安装
 
 ```powershell
-pwsh ./docker-desktop-extension/build-extension.ps1 -ImageName iotsharp/iotsharp-dd-extension:0.1.0
+dotnet tools/RepositoryOps.cs -- extension --image-name iotsharp/iotsharp-dd-extension:0.1.0
 docker extension install iotsharp/iotsharp-dd-extension:0.1.0
 ```
 

@@ -9,11 +9,8 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="appsettings.Production.json" />
-    <None Include="catlog.sh" />
     <None Include="docker-compose.yml" />
-    <None Include="login.sh" />
     <None Include="README.md" />
     <None Include="data\servers.json" />
-    <None Include="upgrade.sh" />
   </ItemGroup>
 </Project>

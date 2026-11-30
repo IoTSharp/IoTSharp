@@ -44,7 +44,7 @@ sidebar_position: 3
 如果用户允许本地扩展安装，并且 Docker Desktop 的设置允许安装非 Marketplace 扩展，则按下面流程：
 
 ```powershell
-pwsh ./docker-desktop-extension/build-extension.ps1 -ImageName iotsharp/iotsharp-dd-extension:0.1.0
+dotnet tools/RepositoryOps.cs -- extension --image-name iotsharp/iotsharp-dd-extension:0.1.0
 docker extension install iotsharp/iotsharp-dd-extension:0.1.0
 ```
 

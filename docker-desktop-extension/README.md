@@ -11,7 +11,7 @@ This folder contains the first Docker Desktop extension package for IoTSharp.
 ## Local build
 
 ```powershell
-pwsh ./docker-desktop-extension/build-extension.ps1 -ImageName iotsharp/iotsharp-dd-extension:0.1.0
+dotnet tools/RepositoryOps.cs -- extension --image-name iotsharp/iotsharp-dd-extension:0.1.0
 docker extension install iotsharp/iotsharp-dd-extension:0.1.0
 ```
 
