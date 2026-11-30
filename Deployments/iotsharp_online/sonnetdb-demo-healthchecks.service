@@ -1,0 +1,16 @@
+[Unit]
+Description=Publish SonnetDB demo storage health to Healthchecks.Cloud
+After=network-online.target sonnetdb-demo.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+LoadCredential=ping-url:/etc/iotsharp/sonnetdb-demo-healthchecks.url
+ExecStart=/usr/bin/python3 /usr/local/libexec/sonnetdb-demo-healthchecks.py
+TimeoutStartSec=20s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
