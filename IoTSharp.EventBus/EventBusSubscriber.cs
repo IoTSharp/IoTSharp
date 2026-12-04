@@ -169,7 +169,14 @@ namespace IoTSharp.EventBus
             using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryStore))
             using (SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.TelemetryStore))
             {
-                result = await _storage.StoreTelemetryAsync(msg);
+                try
+                {
+                    result = await _storage.StoreTelemetryAsync(msg);
+                }
+                catch (Exception ex) when (SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.Partial)
+                {
+                    throw SonnetDbWriteRecovery.AfterTelemetryStorageWrites(ex);
+                }
             }
             if (!result.result)
             {
@@ -195,7 +202,14 @@ namespace IoTSharp.EventBus
             using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryStore))
             using (SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.TelemetryStore))
             {
-                storeResult = await _storage.StoreTelemetryBatchAsync(messages);
+                try
+                {
+                    storeResult = await _storage.StoreTelemetryBatchAsync(messages);
+                }
+                catch (Exception ex) when (SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.Partial)
+                {
+                    throw SonnetDbWriteRecovery.AfterTelemetryStorageWrites(ex);
+                }
             }
             if (!storeResult.Result)
             {
@@ -211,9 +225,10 @@ namespace IoTSharp.EventBus
                     if (await hasNoRules(messages))
                         return;
                 }
-                catch (Exception ex) when (SonnetDbWriteRecovery.WasRejected(ex))
+                catch (Exception ex) when (SonnetDbWriteRecovery.IsTransientDatabaseError(ex)
+                    || SonnetDbWriteRecovery.WasRejected(ex))
                 {
-                    throw SonnetDbWriteRecovery.AfterEarlierWrites(ex);
+                    throw SonnetDbWriteRecovery.AfterTelemetryRulesRejected(ex);
                 }
             }
 
@@ -241,9 +256,10 @@ namespace IoTSharp.EventBus
                 await RunRules(deviceId, values, EventType.Telemetry);
                 await RunRules(deviceId, rows, EventType.TelemetryArray);
             }
-            catch (Exception ex) when (SonnetDbWriteRecovery.WasRejected(ex))
+            catch (Exception ex) when (SonnetDbWriteRecovery.IsTransientDatabaseError(ex)
+                || SonnetDbWriteRecovery.WasRejected(ex))
             {
-                throw SonnetDbWriteRecovery.AfterEarlierWrites(ex);
+                throw SonnetDbWriteRecovery.AfterTelemetryRulesRejected(ex);
             }
         }
 

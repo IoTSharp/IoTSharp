@@ -20,6 +20,7 @@ namespace IoTSharp.Storage
         private const int SchemaLockStripeCount = 64;
         private const int MaxRemoteWriteBatchSize = 128;
         private const int MaxRowsPerInsert = 256;
+        private const string IngestionKeyField = "__iotsharp_ingestion_key";
 
         private static readonly HashSet<string> StorageOptionNames = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -128,13 +129,20 @@ namespace IoTSharp.Storage
             {
                 using var connection = OpenConnection();
                 var measurement = GetMeasurement(msg.DeviceId);
-                var schema = EnsureMeasurement(connection, measurement, telemetries);
+                var writableTelemetries = AddIngestionMarker(msg, telemetries);
+                var schema = EnsureMeasurement(connection, measurement, writableTelemetries);
                 if (schema == null)
                 {
                     return Task.FromResult((false, telemetries));
                 }
 
-                var writable = ResolveWritableFields(measurement, schema, telemetries, out var skipped, out var schemaChanged);
+                if (msg.IsRecoveryReplay && HasPersistedIngestionKey(connection, measurement, schema, msg.IngestionKey))
+                {
+                    msg.StorageAlreadyCommitted = true;
+                    return Task.FromResult((true, telemetries));
+                }
+
+                var writable = ResolveWritableFields(measurement, schema, writableTelemetries, out var skipped, out var schemaChanged);
                 RejectSkippedQueueValues(skipped);
                 if (writable.Count == 0)
                 {
@@ -208,7 +216,8 @@ namespace IoTSharp.Storage
                     }
 
                     var measurement = GetMeasurement(message.DeviceId);
-                    var schema = EnsureMeasurement(connection, measurement, telemetries);
+                    var writableTelemetries = AddIngestionMarker(message, telemetries);
+                    var schema = EnsureMeasurement(connection, measurement, writableTelemetries);
                     if (schema == null)
                     {
                         skippedTelemetryValues += telemetries.Count;
@@ -216,7 +225,13 @@ namespace IoTSharp.Storage
                         continue;
                     }
 
-                    var writable = ResolveWritableFields(measurement, schema, telemetries, out var skipped, out var schemaChanged);
+                    if (message.IsRecoveryReplay && HasPersistedIngestionKey(connection, measurement, schema, message.IngestionKey))
+                    {
+                        message.StorageAlreadyCommitted = true;
+                        continue;
+                    }
+
+                    var writable = ResolveWritableFields(measurement, schema, writableTelemetries, out var skipped, out var schemaChanged);
                     skippedTelemetryValues += skipped;
                     RejectSkippedQueueValues(skipped);
                     if (writable.Count == 0)
@@ -532,9 +547,51 @@ namespace IoTSharp.Storage
                 : keys.Where(schema.Fields.ContainsKey);
 
             return names
+                .Where(static name => !string.Equals(name, IngestionKeyField, StringComparison.Ordinal))
                 .Distinct(StringComparer.Ordinal)
                 .Select(name => schema.Fields[name])
                 .ToList();
+        }
+
+        private List<TelemetryData> AddIngestionMarker(PlayloadData message, List<TelemetryData> telemetries)
+        {
+            if (!_autoCreate || string.IsNullOrWhiteSpace(message.IngestionKey))
+            {
+                return telemetries;
+            }
+
+            var result = new List<TelemetryData>(telemetries.Count + 1);
+            result.AddRange(telemetries);
+            result.Add(new TelemetryData
+            {
+                DeviceId = message.DeviceId,
+                DateTime = message.ts,
+                DataSide = message.DataSide,
+                KeyName = IngestionKeyField,
+                Type = DataType.String,
+                Value_String = message.IngestionKey,
+                Value_DateTime = DateTime.UnixEpoch
+            });
+            return result;
+        }
+
+        private static bool HasPersistedIngestionKey(
+            SndbConnection connection,
+            string measurement,
+            MeasurementSchemaInfo schema,
+            string? ingestionKey)
+        {
+            if (string.IsNullOrWhiteSpace(ingestionKey)
+                || !schema.Fields.ContainsKey(IngestionKeyField))
+            {
+                return false;
+            }
+
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT time FROM {QuoteIdentifier(measurement)} WHERE {QuoteIdentifier(IngestionKeyField)} = @ingestionKey LIMIT 1";
+            command.Parameters.AddWithValue("@ingestionKey", ingestionKey);
+            using var reader = command.ExecuteReader();
+            return reader.Read();
         }
 
         private List<FieldWrite> ResolveWritableFields(
