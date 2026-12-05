@@ -761,7 +761,6 @@ package-lock.json
 docs/yarn.lock
 /docs/yarn.lock
 .playwright-cli/
-/output/playwright/
-/SonnetDB/
+/output/
 graphify-out/
-/output/sonnetdb-contract-*/
+.impeccable

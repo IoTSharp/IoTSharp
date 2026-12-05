@@ -172,10 +172,10 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
     }
 
     [Fact]
-    public async Task SonnetMQ_PartialWriteRecovery_HaltsWithoutRetryOrDeadLetter()
+    public async Task SonnetMQ_PartialWriteRecovery_RetriesWithIngestionReconciliation()
     {
         var storage = new GuardedTelemetryStorage(partial: true);
-        await VerifyGuardedTelemetryAsync(storage, expectRecovery: false);
+        await VerifyGuardedTelemetryAsync(storage, expectRecovery: true, expectRecoveryParking: true);
     }
 
     [Fact]
@@ -186,7 +186,10 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
     }
 
     private async Task VerifyGuardedTelemetryAsync(
-        GuardedTelemetryStorage storage, bool expectRecovery, bool guardFromRules = false)
+        GuardedTelemetryStorage storage,
+        bool expectRecovery,
+        bool guardFromRules = false,
+        bool expectRecoveryParking = false)
     {
         const string topic = "iotsharp.services.datastream.telemetrydata";
         var services = new ServiceCollection();
@@ -239,7 +242,10 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
                 Assert.Equal(guardFromRules ? 1 : 0, storage.SuccessfulWrites);
             }
 
-            Assert.Equal(0, (await client.GetStatsAsync(topic, timeout.Token)).ConsumerOffsets.GetValueOrDefault("iotsharp"));
+            var sourceStats = await client.GetStatsAsync(topic, timeout.Token);
+            var recoveryStats = await client.GetStatsAsync(topic + ".recovery", timeout.Token);
+            Assert.Equal(expectRecoveryParking ? 1 : 0, sourceStats.ConsumerOffsets.GetValueOrDefault("iotsharp"));
+            Assert.Equal(0, recoveryStats.ConsumerOffsets.GetValueOrDefault("iotsharp"));
             Assert.Equal(0, (await client.GetStatsAsync(topic + ".errors", timeout.Token)).NextOffset);
             Assert.Equal(0, storage.IndividualWrites);
 
@@ -249,7 +255,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
             storage.AllowWrites();
             for (var attempt = 0; attempt < 80; attempt++)
             {
-                var stats = await client.GetStatsAsync(topic, timeout.Token);
+                var stats = await client.GetStatsAsync(expectRecoveryParking ? topic + ".recovery" : topic, timeout.Token);
                 if (stats.ConsumerOffsets.GetValueOrDefault("iotsharp") == 1)
                 {
                     Assert.Equal(1, storage.SuccessfulWrites);

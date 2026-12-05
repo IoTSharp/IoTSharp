@@ -341,6 +341,69 @@ public sealed class SonnetDBStorageTests : IDisposable
     }
 
     [Fact]
+    public async Task StoreTelemetryBatchAsync_WithSameIngestionKey_DoesNotDuplicateThePoint()
+    {
+        var deviceId = Guid.NewGuid();
+        var storage = CreateStorage("TelemetryData");
+        var timestamp = new DateTime(2026, 6, 12, 2, 0, 0, DateTimeKind.Utc);
+        var first = CreatePayload(deviceId, timestamp, new Dictionary<string, object>
+        {
+            ["temperature"] = 20.5
+        });
+        first.IngestionKey = "sonnetmq:telemetry:test:100";
+        var retry = CreatePayload(deviceId, timestamp, new Dictionary<string, object>
+        {
+            ["temperature"] = 20.5
+        });
+        retry.IngestionKey = first.IngestionKey;
+        retry.IsRecoveryReplay = true;
+
+        var firstReport = await storage.StoreTelemetryBatchAsync(new[] { first });
+        var retryReport = await storage.StoreTelemetryBatchAsync(new[] { retry });
+        var history = await storage.LoadTelemetryAsync(
+            deviceId,
+            "temperature",
+            timestamp.AddSeconds(-1),
+            timestamp.AddSeconds(1),
+            TimeSpan.Zero,
+            Aggregate.None);
+        var latest = await storage.GetTelemetryLatest(deviceId);
+
+        Assert.True(firstReport.IsComplete);
+        Assert.True(retryReport.IsComplete);
+        Assert.Equal(1, firstReport.WrittenRows);
+        Assert.Equal(0, retryReport.WrittenRows);
+        Assert.Single(history);
+        Assert.Contains(latest, item => item.KeyName == "temperature" && Equals(20.5, item.Value));
+        Assert.DoesNotContain(latest, item => item.KeyName == "__iotsharp_ingestion_key");
+    }
+
+    [Fact]
+    public async Task StoreTelemetryBatchAsync_WithDifferentIngestionKeys_PreservesSameTimestampPoints()
+    {
+        var deviceId = Guid.NewGuid();
+        var storage = CreateStorage("TelemetryData");
+        var timestamp = new DateTime(2026, 6, 12, 2, 1, 0, DateTimeKind.Utc);
+        var first = CreatePayload(deviceId, timestamp, new Dictionary<string, object>
+        {
+            ["temperature"] = 20.5
+        });
+        first.IngestionKey = "sonnetmq:telemetry:test:101";
+        var second = CreatePayload(deviceId, timestamp, new Dictionary<string, object>
+        {
+            ["temperature"] = 21.5
+        });
+        second.IngestionKey = "sonnetmq:telemetry:test:102";
+
+        var report = await storage.StoreTelemetryBatchAsync(new[] { first, second });
+        var latest = await storage.GetTelemetryLatest(deviceId, "temperature");
+
+        Assert.True(report.IsComplete);
+        Assert.Equal(2, report.WrittenRows);
+        Assert.Equal(21.5, Assert.Single(latest).Value);
+    }
+
+    [Fact]
     public async Task StoreTelemetryBatchAsync_WhenLongFieldReceivesDouble_PromotesFieldWithoutFailingBatch()
     {
         var deviceId = Guid.NewGuid();

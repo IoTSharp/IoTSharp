@@ -65,7 +65,7 @@ Run the same test class against one profile after Docker is available. The profi
 
 ```powershell
 $env:IOTSHARP_TEST_PROFILE = "postgresql-timescale-redis-rabbitmq-cap"
-dotnet test IoTSharp.Test\IoTSharp.Test.csproj --no-restore --filter "FullyQualifiedName~ProviderMatrixBusinessTests|FullyQualifiedName~TransportApiIntegrationTests|FullyQualifiedName~ApiContractTests|FullyQualifiedName~ApiSmokeTests|FullyQualifiedName~ApiAuthorizationCoverageTests"
+dotnet test IoTSharp.Test\IoTSharp.Test.csproj --no-restore --filter "FullyQualifiedName~ProviderMatrixBusinessTests|FullyQualifiedName~TransportApiIntegrationTests|FullyQualifiedName~ApiContractTests|FullyQualifiedName~ApiSmokeTests|FullyQualifiedName~ApiAuthorizationCoverageTests|FullyQualifiedName~AccountApiIntegrationTests|FullyQualifiedName~AlarmApiIntegrationTests"
 ```
 
 Testcontainers owns the containers created by the generic fixture. Each profile limits startup to five minutes and the fixture disposes its own containers and temporary directories.
