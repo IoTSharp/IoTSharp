@@ -4,9 +4,9 @@ title: 领域概念收口与改造路线
 
 # 领域概念收口与改造路线
 
-本文档是 `ROADMAP.md` 的落地细则，目标是把 IoTSharp 从设备平台收束为工业采集与运营平台。当前阶段不追求大而全，而是先把概念、模型、页面和契约理顺。
+本文档记录领域边界和架构约束，目标是把 IoTSharp 从设备平台收束为工业采集与运营平台。当前阶段不追求大而全，而是先把概念、模型、页面和契约理顺。执行编号、依赖和当前窗口以根目录 [ROADMAP.md](../../../ROADMAP.md) 及 [详细路线图](../../roadmaps/iotsharp-roadmap-details.md) 为准。
 
-阶段编号与 `ROADMAP.md` 的里程碑（M1~M6）和事项编号（#0xx）一一对应，本文不再维护独立的阶段体系。
+本文不维护与路线图分离的状态。这里的 M1~M6 段落用于解释领域设计，生产证据按 [生产闭环验收](../operations/production-loop-acceptance.md) 单独核对。
 
 ## 核心原则
 
@@ -132,7 +132,7 @@ Gateway 与 EdgeNode 可以部署在一起，但概念不同：
 - Gateway 偏协议和子设备接入。
 - EdgeNode 偏受管运行时生命周期和任务闭环。
 
-EdgeNode 的第一个执行端是 IoTEdge：注册、心跳、能力上报、CollectionConfig 拉取和 EdgeTask 回执链路已经打通（基线 #008）。M2 的契约固化（#027）以它为第一验证对象，避免纸面契约；其任务回执组件在 #028 转正。
+EdgeNode 的第一个执行端是 IoTEdge：平台和跨仓合同已经具备注册、心跳、能力上报、CollectionConfig 拉取和 EdgeTask 回执路径（基线 #008）。M2 的契约固化（#027）以它为第一验证对象，跨仓合同回归记录与真实运行时 O2 证据分开核对；其任务回执组件在 #028 转正。
 
 ### Collection Template
 
@@ -327,9 +327,9 @@ Edge 页面围绕运行时闭环组织：
 - 平台可查询采集配置版本到 EdgeNode/Gateway 运行时的当前分配和历史分配（#024）。
 - 任务状态流转不依赖 AttributeLatest 或 TelemetryData 作为主存储。
 - Edge 任务历史可按任务、节点和时间查询。
-- IoTEdge 以契约包消费者身份通过全链路回归。
+- IoTEdge 的契约包消费者回归记录已经具备；真实运行时注册、心跳、任务和诊断证据由 O2 单独验收。
 
-### M3 - Collection Template 产品化（#030~#038）
+### M3 - Collection Template 产品化基线（#030~#038）
 
 目标：
 
@@ -346,14 +346,14 @@ Edge 页面围绕运行时闭环组织：
 
 - Product 可以维护采集模板。
 - 模板可以映射到 Telemetry、Attribute、AlarmInput 或 CommandFeedback。
-- 模板生成的运行时配置可被 IoTEdge 直接消费执行——验收标准是「IoTEdge 能执行」，而非仅平台侧模型齐备。
+- 平台模型、合同和本地/跨仓验证证明模板可以生成运行时配置。真实业务点位、执行端日志和当前/目标版本收敛由 O3 单独验收，不能只凭平台模型或演示数据标记生产完成。
 
-### M4 - 配置与最小软件包发布闭环（#040~#048）
+### M4 - 配置与最小软件包控制面基线（#040~#048）
 
 目标：
 
 - 从 Product 采集模板生成配置版本，发布到 EdgeNode、Gateway 或选定 Device。
-- 形成下发、接收、执行、成功、失败和回滚结果闭环。
+- 形成平台侧下发、接收、执行状态、失败、重试和回滚合同；真实执行端生效和现场恢复由 O3/O4 验收。
 - 最小软件包发布与边缘数据可靠性一并闭环，任务通道复用 EdgeTask。
 
 交付：
@@ -368,11 +368,11 @@ Edge 页面围绕运行时闭环组织：
 验收：
 
 - 平台知道哪个采集配置发布到了哪个 EdgeNode 或 Gateway。
-- 执行端能拉取或接收配置和软件包，失败可回滚。
-- 发布结果可审计、可查询、可失败重试。
-- 平台不可达期间的采集数据不丢失，恢复后续传。
+- 本地或合同测试中的执行端可以拉取或接收配置和软件包，失败路径可以创建回滚或重试任务；真实执行端日志、采集恢复和现场结果由 O3/O4 验收。
+- 平台侧发布结果可审计、可查询、可失败重试。测试客户端生成的回执不能作为现场执行证据。
+- 断网缓存与续传具备代码和合同基线，真实容量、磁盘预算、重连和数据完整性由 O2/O3 验收。
 
-### M5 - Release Center 第一版（#050~#057）
+### M5 - Release Center 控制面/API 基线（#050~#057）
 
 目标：
 
@@ -381,16 +381,16 @@ Edge 页面围绕运行时闭环组织：
 交付：
 
 - ReleasePackage、ReleasePlan、ReleaseTask、ReleaseReceipt。
-- 灰度、回滚、暂停、继续和确认流程。
-- 设备脚本 OTA（#056，平台侧合同、范围发布、Gateway 投递和脚本 CRC 回执校验）与设备固件 OTA（#057，平台合同、范围发布、bootloader 验收、回滚准备和回滚确认回执校验）。
+- 灰度、回滚、暂停、继续和确认的控制面流程。完整工作台、执行端切换、观察窗口和现场回滚属于 O4。
+- 设备脚本 OTA（#056）与设备固件 OTA（#057）的平台合同、范围展开、Gateway 投递和回执校验；真实脚本执行、bootloader 分区切换和回滚确认仍需执行端日志与现场证据。
 
 验收：
 
 - 发布任务不进入 RuleChain。
 - 发布范围可以指向 Product、Asset、EdgeNode、Gateway 或筛选后的 Device 集合。
-- 每次发布有审计、状态、结果和回滚记录。
+- 平台每次发布有审计、状态、结果和回滚记录。真实目标的接收、执行、观察窗口和回滚后健康结果按 [生产闭环验收](../operations/production-loop-acceptance.md) 验收。
 
-### M6 - RuleChain 增强（#060~#066）
+### M6 - RuleChain 分阶段增强（#060~#066）
 
 目标：
 
@@ -398,19 +398,19 @@ Edge 页面围绕运行时闭环组织：
 - 把规则链运行时的命名、消息、关系、节点、版本、模拟、观测和审计产品化。
 - 统一 RuleChain 领域语言；旧 `FlowRule`、`Flow`、`NodeProcess*`、`Mata/MataData`、`Excutor` 等命名只作为兼容层或迁移来源，不再扩展为新的公开概念。
 - 形成面向 Product、Device、Asset、Gateway、EdgeNode 和 Collection Template 上下文的实时规则图，而不是复制通用 Node-RED 或把规则链改造成长周期工作流引擎。
-- 评估 AI 节点、MCP 写扩展和派生计算。
+- M6-A 先完成消息、关系、manifest、单次执行和最小 trace。M6-B 补作者体验。M6-C 建立不可变规则版本。M6-D 依据真实流量补有界运行器。M6-E 最后评估 AI 节点和 MCP 受控动作。
 
 交付：
 
 - 命名治理：新 API、DTO、UI、文档和节点库统一使用 RuleChain、RuleNode、RuleRelation、RuleCondition、RuleMessage、RuleNodeManifest、RuleExecution、RuleStepTrace、RuleBinding 和 metadata 等标准名称。
-- `RuleMessage v1`：统一 payload、metadata、originator、tenant、product、asset、gateway、edgeNode、messageType、traceId 和 messageId，并兼容现有 FlowRule 动态输入。
-- `RuleRelation v1`：保留连线表达式，同时支持 Success、Failure、True、False、Matched、Unmatched、Timeout、Error 和 Custom 等关系。
+- `RuleMessage v1`：统一 payload、metadata、一个 primary originator、tenant、受控 Product/Asset/Gateway/EdgeNode context、messageType、traceId 和 messageId，并兼容现有 FlowRule 动态输入。
+- `RuleRelation v1`：以 Success、Failure、Timeout、Error 和 Unmatched 作为核心结果。True、False、Matched 和 Custom 关系由节点 manifest 声明。
 - 节点 manifest：描述节点类型、分类、显示名、输入输出、配置 JSON Schema、权限需求、超时、重试、副作用和帮助文档。
-- 标准节点库：第一批覆盖过滤/路由、转换、上下文富化、发布/动作、外部集成、观测调试和停止节点，减少脚本依赖。
+- 标准节点库：第一批覆盖过滤/路由、转换、质量和时间标准化、上下文富化、告警、通知、遥测/属性/事件发布、短动作、观测调试和停止节点，减少脚本依赖。外部集成先限于小范围 MQTT/HTTP/平台动作，不建设无限连接器市场。
 - 规则版本：支持草稿、发布版本、复制、回滚和不可变发布快照，规则绑定指向明确版本。
 - 仿真与观测：保存输入、输出、命中 relation、节点耗时、运行路径、错误堆栈、动作副作用和 traceId。
-- 运行器增强评估：最大深度、最大耗时、取消、失败关系、超时关系、内部 work queue、背压、指标和错误定位。
-- 规则链 AI 节点（#064，经 #090 Provider 抽象）。
+- 运行器增强评估：最大深度、最大耗时、取消、失败关系、超时关系、内部 work queue、背压、顺序、幂等、指标和错误定位。持久 FlowFile 队列、Remote Process Group 和通用长流程能力不进入平台领域。
+- 规则链 AI 节点（#064，经 #090 Provider 抽象）。MCP 受控动作（#065）依赖 #101/#106、权限审计和人工确认链，不因 AI Provider 缺失而阻塞只读规则能力。
 
 验收：
 
@@ -418,14 +418,14 @@ Edge 页面围绕运行时闭环组织：
 - 长周期发布、审批、灰度和回滚不进入规则链。
 - 新增公开模型、接口、页面和文档不再引入 `FlowRule`、`Flow`、`Mata`、`Excutor` 等旧命名；旧名只作为数据库历史、兼容适配或迁移代码存在。
 - 标准名称能清楚区分规则链定义、规则链版本、节点实例、节点库定义、连接关系、条件表达式、运行消息、执行记录和单步轨迹。
-- 标准节点能覆盖常见清洗、路由、富化、告警、发布和外部动作场景，脚本节点作为高级扩展而不是默认依赖。
+- 标准节点能覆盖常见清洗、路由、富化、告警、消息发布和短动作场景，脚本节点作为高级扩展而不是默认依赖。软件、配置、OTA、灰度、审批和回滚继续归 Release Center。
 - 每次规则执行可以按 traceId 回看路径、输入输出、耗时、错误和副作用。
 - 生产流量使用发布版本，编辑草稿不会影响已绑定的生产规则。
 - AI 节点调用全程走权限和审计。
 
 ### 并行轨道
 
-主线之外的三条轨道见 `ROADMAP.md` 对应章节，此处只记概念归属：
+主线之外的轨道见根路线总览和 [详细路线图](../../roadmaps/iotsharp-roadmap-details.md) 对应章节，此处只记概念归属：
 
 - 轨道 T（#070~#072）：SonnetDB 单依赖交付叙事，「云边同底座」的对外表达。
 - 轨道 E（#080~#087）：IoTEdge 与 IoTEmbedded 的工程化硬化，不引入新领域概念。
@@ -451,4 +451,4 @@ M1~M5 已完成的是平台能力基线，不能据此宣称生产业务闭环�
 4. 使用 Release Center 完成一次受控灰度发布和回滚：提前确认灰度范围、成功阈值、观察窗口、暂停条件和回滚基线，保留审批、任务、回执、审计及回滚后验证。
 5. 最后增强 RuleChain trace、版本、审计与背压，并用真实规则流量验证，而不是把灰度或回滚编排放入规则链。
 
-当前只进入第 1 步。业务清单和归属未确认前，不为追求进度虚构 Product、Asset、Device 或生产发布记录。具体状态和完成证据以 `ROADMAP.md` 的 O1~O5 为准。
+当前只进入第 1 步。业务清单和归属未确认前，不为追求进度虚构 Product、Asset、Device 或生产发布记录。具体状态以根 [ROADMAP.md](../../../ROADMAP.md) 为准，详细任务和依赖以 [详细路线图](../../roadmaps/iotsharp-roadmap-details.md) 为准，现场证据以 [生产闭环验收](../operations/production-loop-acceptance.md) 为准。

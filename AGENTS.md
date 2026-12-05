@@ -206,7 +206,7 @@ Deliver:
 ## Implementation Constraints
 
 - Do not propose a full rewrite.
-- Preserve existing access, product, asset, and FlowRule investments.
+- Preserve existing access, Product, Asset and FlowRule investments through their runtime, database, binding and migration compatibility paths. Stop adding new public DTOs, APIs, UI or node dependencies to the old FlowRule/Flow names. New RuleChain work uses RuleChainVersion and explicit adapters while migration remains available.
 - Use layered upgrades.
 - Do not mix Product template responsibilities into Device runtime code.
 - Do not use Device as a business hierarchy, release scope substitute, or asset tree.
@@ -244,9 +244,10 @@ Deliver:
 
 ## Immediate Execution Focus
 
-The platform code baseline through Release Center already exists. The next gap
-is production business modeling and actual enablement, not another broad round
-of feature development.
+The platform control-plane/API baseline through Release Center exists. The next
+gap is production business modeling and actual enablement, not another broad
+round of feature development. The complete Release Center workbench, runtime
+switching, failure recovery and field rollback remain O4 evidence items.
 
 Work must proceed in this order:
 

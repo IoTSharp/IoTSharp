@@ -1,5 +1,14 @@
 # IoTSharp 本次路线规划交接
 
+## 2026-12-06（Asia/Shanghai）路线图反驳审查与分层重排
+
+- 重新核对了根路线图、领域约束、生产闭环验收和 RuleChain 当前实现边界。结论是 O1 Product/Asset/Device、O2 真实 Gateway/EdgeNode、O3 Collection 配置收敛、O4 灰度与回滚仍先于完整 RuleChain M6。
+- 根 `ROADMAP.md` 已收敛为总览，新增 `docs/roadmaps/iotsharp-roadmap-details.md` 承载 M0~M6、O1~O5、P/T/E/A/K、删除项和详细门禁。M1~M5 的 `✅` 只表示平台基线，合成种子和测试客户端回执不计入现场证据。
+- M5 重新命名为 Release Center 控制面/API 基线。M6 拆为 M6-A 运行时合同、M6-B 作者体验、M6-C 规则版本、M6-D 有界运行器和 M6-E AI/MCP。RuleChain 的消息/短动作与 Release Center 的软件、配置、OTA、灰度、审批和回滚边界已明确。
+- `AGENTS.md`、`CHANGELOG.md`、领域模型约束和生产闭环验收文档已同步状态口径。生产验收文档增加 O5 门控草案，状态为 `NOT_RUN`，不提升当前生产状态。
+- 本轮只修改路线和规范文档，没有修改业务源码、数据库、子模块、部署或生产数据。编译、测试、现场运行和部署验收均为 `NOT_RUN`。
+- 已验证 PowerShell 7、文件存在和非空、Markdown 本地链接、无尾随空白以及 `git diff --check`。工作树仍有未提交文档改动，提交与推送未执行。
+
 ## 2026-11-28（Asia/Shanghai）IoTSharp Client M1 会话
 
 - 子模块升级至 `IoTSharp/Client main@d5f1ea1a2a696632f45228b9dc719303ff00428f`。客户端接入平台令牌续期，清理已过期或切换实例的会话，区分 401 和 403，兼容平台业务成功码 `10000`。
