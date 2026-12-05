@@ -95,13 +95,6 @@ namespace IoTSharp.EventBus.CAP
                         }, name: _hc_EventBusMQ);
                         break;
 
-                    case EventBusMQ.ZeroMQ:
-                        x.UseZeroMQ(cfg =>
-                        {
-                            cfg.HostName = _EventBusMQ ?? "127.0.0.1";
-                            cfg.Pattern = MaiKeBing.CAP.NetMQPattern.PushPull;
-                        });
-                        break;
                     case EventBusMQ.AzureServiceBus:
                         x.UseAzureServiceBus(_EventBusMQ);
                         break;

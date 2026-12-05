@@ -24,16 +24,16 @@ using SonnetDB.EntityFrameworkCore.Extensions;
 
 namespace IoTSharp.Test
 {
-    [Collection(IntegrationTestCollectionNames.SqliteApplication)]
+    [Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
     public sealed class ConfigurationOperationLeaseTests
     {
-        private readonly SqliteAppFixture _fixture;
+        private readonly AppFixture _fixture;
 
         /// <summary>
         /// 复用本地 SQLite 应用测试夹具。
         /// </summary>
         /// <param name="fixture">本地应用测试夹具。</param>
-        public ConfigurationOperationLeaseTests(SqliteAppFixture fixture)
+        public ConfigurationOperationLeaseTests(AppFixture fixture)
         {
             _fixture = fixture;
         }

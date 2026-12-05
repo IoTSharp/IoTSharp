@@ -64,16 +64,28 @@ namespace IoTSharp.Storage
             return temp;
         }
 
-        public override Task<List<TelemetryDataDto>> GetTelemetryLatest(Guid deviceId, string keys)
+        public override async Task<List<TelemetryDataDto>> GetTelemetryLatest(Guid deviceId, string keys)
         {
             using var scope = _scopeFactor.CreateScope();
             using var context = scope.ServiceProvider.GetService<ApplicationDbContext>();
-            var keyarys = keys.Split(',', ' ', ';');
-            var devid = from t in context?.TelemetryLatest
-                        where t.DeviceId == deviceId && keyarys.Contains(t.KeyName)
-                        select new TelemetryDataDto() { DateTime = t.DateTime, KeyName = t.KeyName, Value = t.ToObject() };
-            var temp = devid.AsNoTracking().ToListAsync();
-            return temp;
+            var requestedKeys = keys
+                .Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToHashSet(StringComparer.Ordinal);
+            var latest = await context!.TelemetryLatest
+                .Where(t => t.DeviceId == deviceId)
+                .AsNoTracking()
+                .ToListAsync();
+
+            return latest
+                .Where(t => requestedKeys.Contains(t.KeyName))
+                .Select(t => new TelemetryDataDto
+                {
+                    DateTime = t.DateTime,
+                    KeyName = t.KeyName,
+                    DataType = t.Type,
+                    Value = t.ToObject()
+                })
+                .ToList();
         }
 
         public override async Task<(bool result, List<TelemetryData> telemetries)> StoreTelemetryAsync(PlayloadData msg)

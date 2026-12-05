@@ -23,6 +23,7 @@ public sealed class IoTSharpTestProfile
     public CachingUseIn CachingUseIn { get; init; } = CachingUseIn.InMemory;
     public bool PersistQuartzJobs { get; init; }
     public int MqttBrokerPort { get; init; } = 1883;
+    public int CoapPort { get; init; } = 5683;
 
     public string? MainConnectionString { get; init; }
 
@@ -60,6 +61,8 @@ public sealed class IoTSharpTestProfile
             ["CachingUseIn"] = Enum.GetName(CachingUseIn)!,
             ["Quartz:UseSonnetDB"] = PersistQuartzJobs.ToString(),
             ["MqttBroker:Port"] = MqttBrokerPort.ToString(),
+            ["CoapServer:Port"] = CoapPort.ToString(),
+            ["CoapServer:DefaultPort"] = CoapPort.ToString(),
             ["ConsumerThreadCount"] = ConsumerThreadCount.ToString(),
             ["DbContextPoolSize"] = DbContextPoolSize.ToString(),
             ["JwtKey"] = "iotsharp-test-jwt-key-change-me-32-bytes-minimum",

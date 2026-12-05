@@ -15,12 +15,12 @@ using Xunit;
 
 namespace IoTSharp.Test;
 
-[Collection(IntegrationTestCollectionNames.SqliteApplication)]
+[Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class CheckDevicesTests
 {
-    private readonly SqliteAppFixture _fixture;
+    private readonly AppFixture _fixture;
 
-    public CheckDevicesTests(SqliteAppFixture fixture)
+    public CheckDevicesTests(AppFixture fixture)
     {
         _fixture = fixture;
     }
@@ -33,17 +33,17 @@ public sealed class CheckDevicesTests
 /// <summary>
 /// 验证 SonnetDB provider 下设备离线条件更新可执行且不会重复发布。
 /// </summary>
-[Collection(IntegrationTestCollectionNames.SonnetDbApplication)]
+[Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class CheckDevicesSonnetDbTests
 {
-    private readonly SonnetDbAppFixture _fixture;
+    private readonly AppFixture _fixture;
 
-    public CheckDevicesSonnetDbTests(SonnetDbAppFixture fixture)
+    public CheckDevicesSonnetDbTests(AppFixture fixture)
     {
         _fixture = fixture;
     }
 
-    [Fact]
+    [AppFixtureProfileFact(AppFixtureProfileCatalog.SonnetDbProfileName)]
     public async Task CheckInactiveDevicesAsync_WhenRunRepeatedly_PublishesOneTransition()
         => await CheckDevicesTestCase.RunRepeatedlyAsync(_fixture);
 }

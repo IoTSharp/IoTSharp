@@ -31,9 +31,7 @@
 		<PackageReference Include="DotNetDiag.HealthChecks.MongoDb" />
 		<PackageReference Include="DotNetDiag.HealthChecks.Rabbitmq" />
 		<PackageReference Include="DotNetDiag.HealthChecks.Redis" />
-		<PackageReference Include="MaiKeBing.CAP.ZeroMQ" />
 		<PackageReference Include="MaiKeBing.CAP.LiteDB" />
-		<PackageReference Include="MaiKeBing.HostedService.ZeroMQ" />
 		<PackageReference Include="Savorboard.CAP.InMemoryMessageQueue" />
 		<PackageReference Include="LiteDB" />
 		<PackageReference Include="System.Private.ServiceModel" />

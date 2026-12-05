@@ -66,6 +66,7 @@
 		<PackageReference Include="EasyCaching.InMemory" />
 		<PackageReference Include="EasyCaching.LiteDB" />
 		<PackageReference Include="EasyCaching.Redis" />
+		<PackageReference Include="EasyCaching.Serialization.SystemTextJson" />
 		<PackageReference Include="Figgle" />
 		<PackageReference Include="Figgle.Fonts" />
 		<PackageReference Include="hyjiacan.pinyin4net" />

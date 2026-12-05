@@ -221,6 +221,16 @@ namespace IoTSharp.Test
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
 
+        /// <summary>
+        /// 重启当前测试宿主并复用同一个 provider profile，用于验证运行时索引和持久化状态恢复。
+        /// </summary>
+        public async Task RestartApplicationForTestAsync()
+        {
+            var profile = Profile ?? throw new InvalidOperationException("The test application has not started.");
+            await StopApplicationAsync();
+            await InitializeApplicationAsync(profile);
+        }
+
         protected async Task StopApplicationAsync()
         {
             if (_host is null)

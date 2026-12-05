@@ -21,7 +21,7 @@ namespace IoTSharp.Test;
 /// <summary>
 /// 验证通用设备属性入口不能修改服务器侧采集配置保留键。
 /// </summary>
-[Collection(IntegrationTestCollectionNames.SqliteApplication)]
+[Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class ReservedConfigurationAttributeTests
 {
     private static readonly string[] ConfigurationKeys =
@@ -31,9 +31,9 @@ public sealed class ReservedConfigurationAttributeTests
         Constants._EdgeCollectionConfigUpdatedAt
     ];
 
-    private readonly SqliteAppFixture _fixture;
+    private readonly AppFixture _fixture;
 
-    public ReservedConfigurationAttributeTests(SqliteAppFixture fixture)
+    public ReservedConfigurationAttributeTests(AppFixture fixture)
     {
         _fixture = fixture;
     }

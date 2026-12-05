@@ -24,12 +24,12 @@ namespace IoTSharp.Test;
 /// <summary>
 /// 验证设备证书入口沿用设备管理的租户、客户和未删除范围。
 /// </summary>
-[Collection(IntegrationTestCollectionNames.SqliteApplication)]
+[Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class DeviceCertificateScopeTests
 {
-    private readonly SqliteAppFixture _fixture;
+    private readonly AppFixture _fixture;
 
-    public DeviceCertificateScopeTests(SqliteAppFixture fixture)
+    public DeviceCertificateScopeTests(AppFixture fixture)
     {
         _fixture = fixture;
     }
@@ -52,7 +52,7 @@ public sealed class DeviceCertificateScopeTests
         using var scope = _fixture.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var seeded = await SeedDeviceAsync(context, deviceScope);
-        var controller = CreateController(scope.ServiceProvider, certificates.Settings, seeded, tenantAdmin);
+        var controller = CreateController(scope.ServiceProvider, certificates.Settings, seeded, tenantAdmin, _fixture.Profile!.CachingUseIn);
 
         var creation = await controller.CreateX509Identity(seeded.DeviceId);
         Assert.Equal((int)ApiCode.ExceptionDeviceIdentity, creation.Code);
@@ -87,7 +87,7 @@ public sealed class DeviceCertificateScopeTests
         using var scope = _fixture.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var seeded = await SeedDeviceAsync(context, deviceScope);
-        var controller = CreateController(scope.ServiceProvider, certificates.Settings, seeded, tenantAdmin);
+        var controller = CreateController(scope.ServiceProvider, certificates.Settings, seeded, tenantAdmin, _fixture.Profile!.CachingUseIn);
 
         var creation = await controller.CreateX509Identity(seeded.DeviceId);
         Assert.Equal((int)ApiCode.Success, creation.Code);
@@ -108,7 +108,7 @@ public sealed class DeviceCertificateScopeTests
         }
 
         using var downloadScope = _fixture.Services.CreateScope();
-        var downloadController = CreateController(downloadScope.ServiceProvider, certificates.Settings, seeded, tenantAdmin);
+        var downloadController = CreateController(downloadScope.ServiceProvider, certificates.Settings, seeded, tenantAdmin, _fixture.Profile!.CachingUseIn);
         var download = Assert.IsType<FileContentResult>(await downloadController.DownloadCertificates(seeded.DeviceId));
         using var stream = new MemoryStream(download.FileContents);
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
@@ -175,8 +175,9 @@ public sealed class DeviceCertificateScopeTests
     /// <param name="tenantAdmin">是否添加已有租户管理员角色。</param>
     /// <returns>已设置用户上下文的设备控制器。</returns>
     private static DevicesController CreateController(
-        IServiceProvider services, AppSettings settings, SeededDevice seeded, bool tenantAdmin)
+        IServiceProvider services, AppSettings settings, SeededDevice seeded, bool tenantAdmin, CachingUseIn cachingUseIn)
     {
+        settings.CachingUseIn = cachingUseIn;
         var claims = new List<Claim>
         {
             new(IoTSharpClaimTypes.Tenant, seeded.TenantId.ToString()),

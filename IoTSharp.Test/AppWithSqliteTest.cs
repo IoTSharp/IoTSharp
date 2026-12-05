@@ -20,12 +20,12 @@ using System.Text.Json;
 
 namespace IoTSharp.Test
 {
-    [Collection(IntegrationTestCollectionNames.SqliteApplication)]
+    [Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
     public sealed class AppWithSqliteTest
     {
-        private readonly SqliteAppFixture _fixture;
+        private readonly AppFixture _fixture;
 
-        public AppWithSqliteTest(SqliteAppFixture fixture)
+        public AppWithSqliteTest(AppFixture fixture)
         {
             _fixture = fixture;
         }

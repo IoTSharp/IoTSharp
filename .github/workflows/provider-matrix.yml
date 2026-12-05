@@ -1,0 +1,58 @@
+name: Provider integration matrix
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 18 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provider-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - postgresql-timescale-redis-rabbitmq-cap
+          - sqlite-influxdb-redis-rabbitmq-cap
+          - mysql-influxdb-inmemory-cap
+          - postgresql-timescale-redis-kafka-cap
+          - sonnetdb-container
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: 'true'
+      TESTCONTAINERS_RYUK_DISABLED: 'false'
+      IOTSHARP_TEST_PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check out the JsonDB dependency
+        run: git submodule update --init IoTSharp.Data.JsonDB
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore test project
+        run: dotnet restore IoTSharp.Test/IoTSharp.Test.csproj
+      - name: Run Testcontainers provider matrix
+        run: >-
+          dotnet test IoTSharp.Test/IoTSharp.Test.csproj
+          --configuration Release
+          --no-restore
+          --logger "trx;LogFileName=provider-matrix.trx"
+          --results-directory test-results/provider-matrix
+          --filter "FullyQualifiedName~ProviderMatrixBusinessTests|FullyQualifiedName~TransportApiIntegrationTests|FullyQualifiedName~ApiContractTests|FullyQualifiedName~ApiSmokeTests|FullyQualifiedName~ApiAuthorizationCoverageTests"
+      - name: Upload provider matrix diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: provider-matrix-results-${{ matrix.profile }}
+          path: test-results/provider-matrix
+          if-no-files-found: warn

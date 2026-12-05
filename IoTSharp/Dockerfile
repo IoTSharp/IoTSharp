@@ -50,7 +50,6 @@ COPY ["${SOURCE_ROOT}/IoTSharp.Extensions.DependencyInjection/IoTSharp.Extension
 COPY ["${SOURCE_ROOT}/IoTSharp.Extensions.EFCore/IoTSharp.Extensions.EFCore.csproj", "IoTSharp.Extensions.EFCore/"]
 COPY ["${SOURCE_ROOT}/IoTSharp.EventBus.CAP/IoTSharp.EventBus.CAP.csproj", "IoTSharp.EventBus.CAP/"]
 COPY ["${SOURCE_ROOT}/IoTSharp.EventBus/IoTSharp.EventBus.csproj", "IoTSharp.EventBus/"]
-COPY ["${SOURCE_ROOT}/IoTSharp.EventBus.Shashlik/IoTSharp.EventBus.Shashlik.csproj", "IoTSharp.EventBus.Shashlik/"]
 COPY ["${SOURCE_ROOT}/IoTSharp.EventBus.SonnetMQ/IoTSharp.EventBus.SonnetMQ.csproj", "IoTSharp.EventBus.SonnetMQ/"]
 COPY ["${SOURCE_ROOT}/IoTSharp.Extensions.AspNetCore/IoTSharp.Extensions.AspNetCore.csproj", "IoTSharp.Extensions.AspNetCore/"]
 COPY ["${SOURCE_ROOT}/IoTSharp.Extensions.QuartzJobScheduler/IoTSharp.Extensions.QuartzJobScheduler.csproj", "IoTSharp.Extensions.QuartzJobScheduler/"]

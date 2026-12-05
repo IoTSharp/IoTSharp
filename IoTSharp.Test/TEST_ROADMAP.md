@@ -1,27 +1,27 @@
 # IoTSharp 测试路线图
 
-本文档记录 `IoTSharp.Test` 的集成测试路线。当前阶段只推进第一套容器化组合：关系型数据库使用 PostgreSQL，时序数据库使用 InfluxDB 2.0，消息总线使用 CAP，EventBusMQ 使用 RabbitMQ，EventBusStore 使用 MongoDB。
+本文档记录 `IoTSharp.Test` 的集成测试路线。集成测试使用一个通用 `AppFixture`，通过 `IOTSHARP_TEST_PROFILE` 选择关系库、时序库、KV、事件存储和消息队列组合。
 
 ## 总体思路
 
 测试代码采用“一套业务测试套件，多套测试配置”的方式组织：
 
 - `IoTSharpBusinessTestSuite<TFixture>` 只描述 IoTSharp 业务行为，不关心具体基础设施。
-- 每套基础设施由独立 fixture 负责启动容器、生成连接串、注入 `IoTSharpTestProfile`。
+- `AppFixtureProfileCatalog` 负责启动所选 profile 的容器、生成连接串和注入 `IoTSharpTestProfile`。
 - 配置契约由 `TestProfileContractTests` 固化，先保证枚举、连接串键名、CAP Store/MQ 选择与 `Startup` 读取方式一致。
-- 后续 SonnetDB 作为第二套 profile 接入同一业务套件，本阶段不让 SonnetDB 影响 PostgreSQL + InfluxDB + RabbitMQ + MongoDB 的验收。
+- CAP 和 SonnetMQ profile 使用同一个通用 AppFixture 和业务套件运行。直接依赖 SndbMqClient、故障注入拦截器、嵌入式 SonnetDB 连接或租约资格的底层组件测试保留专项结构。
 
 ## 第一阶段目标
 
-基础设施全部使用 Testcontainers 启动：
+基础设施全部使用 Testcontainers 启动，当前 profile 包括：
 
-- PostgreSQL：`DataBase=PostgreSql`，承载 IoTSharp 主业务库和 Identity 数据。
-- InfluxDB 2.0：`TelemetryStorage=InfluxDB`，承载遥测时序数据。
-- CAP：`EventBus=CAP`，保持与生产事件总线框架一致。
-- RabbitMQ：`EventBusMQ=RabbitMQ`，承载 CAP 消息队列。
-- MongoDB：`EventBusStore=MongoDB`，承载 CAP 持久化存储。
+- `postgresql-timescale-redis-rabbitmq-cap`
+- `sqlite-influxdb-redis-rabbitmq-cap`
+- `mysql-influxdb-inmemory-cap`
+- `postgresql-timescale-redis-kafka-cap`
+- `sonnetdb-container`
 
-当前 `EventBusStore` 枚举支持 `PostgreSql`、`MongoDB`、`InMemory`、`LiteDB`、`MySql`、`SqlServer`，不支持 Redis；Redis 目前只适合作为 `EventBusMQ=RedisStreams` 的消息队列选项。因此第一阶段先选择 MongoDB 作为 CAP Store。
+profile 连接串和中间件选择集中在 `AppFixtureProfileCatalog`，测试类不直接依赖 provider 类型。
 
 ## 覆盖范围
 
@@ -53,33 +53,35 @@
 ## 当前文件分工
 
 - `IoTSharpTestProfile.cs`：描述测试 profile 并生成 Host 配置键值。
-- `PostgreSqlInfluxRabbitMongoAppFixture.cs`：启动 PostgreSQL、InfluxDB、MongoDB、RabbitMQ 容器，并注入第一阶段配置。
+- `AppFixture.cs`：持有应用宿主、容器和临时目录生命周期。
+- `AppFixtureProfileCatalog.cs`：集中定义 provider profile 和容器 builder。
 - `IoTSharpBusinessTestSuite.cs`：跨 profile 复用的业务测试。
-- `AppWithPostgreSqlInfluxRabbitMongoTest.cs`：把第一阶段 fixture 绑定到业务测试套件。
+- `ProviderMatrixBusinessTests.cs`：把通用 fixture 绑定到业务测试套件。
 - `TestProfileContractTests.cs`：验证当前 profile 配置契约和枚举能力边界。
 
 ## 执行命令
 
-优先执行第一阶段 profile：
+优先执行一个 profile：
 
 ```powershell
-dotnet test external\IoTSharp\IoTSharp.Test\IoTSharp.Test.csproj --filter "FullyQualifiedName~AppWithPostgreSqlInfluxRabbitMongoTest|FullyQualifiedName~TestProfileContractTests"
+$env:IOTSHARP_TEST_PROFILE = "sqlite-influxdb-redis-rabbitmq-cap"
+dotnet test IoTSharp.Test\IoTSharp.Test.csproj --filter "FullyQualifiedName~ProviderMatrixBusinessTests|FullyQualifiedName~TestProfileContractTests"
 ```
 
 如果只验证配置契约：
 
 ```powershell
-dotnet test external\IoTSharp\IoTSharp.Test\IoTSharp.Test.csproj --filter "FullyQualifiedName~TestProfileContractTests"
+dotnet test IoTSharp.Test\IoTSharp.Test.csproj --filter "FullyQualifiedName~TestProfileContractTests"
 ```
 
 ## 验收标准
 
 - 容器能从空环境启动并完成 IoTSharp 安装。
-- PostgreSQL 中能完成身份、租户、客户、设备等主业务写入。
-- InfluxDB 2.0 中能查询到 HTTP 上报的遥测最新值和历史值。
-- CAP 能使用 RabbitMQ + MongoDB 组合正常初始化，业务测试不退回 InMemory。
+- 所选 profile 能完成身份、租户、客户、设备等主业务写入。
+- 所选时序数据库能查询到 HTTP 上报的遥测最新值和历史值。
+- CAP 能使用 profile 指定的消息队列和事件存储组合正常初始化。
 - 测试代码不依赖本机预装数据库、消息队列或时序库。
 
-## 后续 SonnetDB 阶段
+## SonnetDB 专项边界
 
-SonnetDB 将作为第二套配置接入同一测试套件，目标是主业务库、时序、缓存、对象存储等环节尽可能使用 SonnetDB 实现。该阶段需要单独确认 CAP Store/MQ 的 SonnetDB 适配方式；在适配完成前不应把 SonnetDB profile 与第一阶段容器组合混跑。
+`sonnetdb-container` 通过通用 AppFixture 运行 SonnetDB 主业务、时序、缓存、对象存储、SonnetMQ、Quartz 和 HTTP、MQTT、CoAP 业务测试。直接依赖 SndbMqClient、嵌入式 SonnetDB、故障注入拦截器和租约资格的底层测试仍保留专用测试结构。

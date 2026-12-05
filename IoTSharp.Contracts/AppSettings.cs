@@ -32,7 +32,6 @@ namespace IoTSharp.Contracts
         RabbitMQ,
         Kafka,
         InMemory,
-        ZeroMQ,
         NATS,
         Pulsar,
         RedisStreams,
@@ -51,7 +50,6 @@ namespace IoTSharp.Contracts
     public enum EventBusFramework
     {
         CAP,
-        Shashlik,
         SonnetMQ,
     }
     public class AppSettings
@@ -98,7 +96,6 @@ namespace IoTSharp.Contracts
         public string CachingUseSonnetDBKeyspace { get; set; } = "cache";
         public string CachingUseSonnetDBNamespace { get; set; } = "iotsharp";
         //public DiscoveryOptions Discovery { get; set; } = null;
-        //public ZMQOption ZMQOption { get; set; } = null;
         public int SucceedMessageExpiredAfter { get; set; } = 3600 * 6;
         public DataBaseType DataBase { get; set; } = DataBaseType.PostgreSql;
         public int RuleCachingExpiration { get; set; } = 60;

@@ -28,16 +28,16 @@ using DataType = IoTSharp.Contracts.DataType;
 
 namespace IoTSharp.Test;
 
-[Collection(IntegrationTestCollectionNames.SonnetDbApplication)]
+[Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class AppWithSonnetDBTest
-    : IoTSharpBusinessTestSuite<SonnetDbAppFixture>
+    : IoTSharpBusinessTestSuite<AppFixture>
 {
-    public AppWithSonnetDBTest(SonnetDbAppFixture fixture)
+    public AppWithSonnetDBTest(AppFixture fixture)
         : base(fixture)
     {
     }
 
-    [Fact]
+    [AppFixtureProfileFact(AppFixtureProfileCatalog.SonnetDbProfileName)]
     public async Task SonnetDB_EndToEnd_CoversInstallDevicesTelemetryAttributesRulesAndProducts()
     {
         using var client = Fixture.CreateClient();
@@ -65,7 +65,7 @@ public sealed class AppWithSonnetDBTest
         await DeleteProductAsync(client, productId);
     }
 
-    [Fact]
+    [AppFixtureProfileFact(AppFixtureProfileCatalog.SonnetDbProfileName)]
     public async Task SonnetDB_RecoversQuartzJobsAndStoresLowercaseMqttUplink()
     {
         using var before = Fixture.CreateClient();
@@ -84,7 +84,7 @@ public sealed class AppWithSonnetDBTest
         var triggerKey = Assert.Single(triggers, key => key.Name == "CheckDevices");
         await scheduler.PauseTrigger(triggerKey, ct);
 
-        await Fixture.RestartApplicationAsync();
+        await Fixture.RestartApplicationForTestAsync();
         scheduler = await Fixture.Services.GetRequiredService<ISchedulerFactory>().GetScheduler(ct);
         Assert.True(registered.ToHashSet().SetEquals(await scheduler.GetJobKeys(GroupMatcher<JobKey>.AnyGroup(), ct)));
         Assert.True(triggers.ToHashSet().SetEquals(await scheduler.GetTriggerKeys(GroupMatcher<TriggerKey>.AnyGroup(), ct)));
@@ -145,7 +145,7 @@ public sealed class AppWithSonnetDBTest
         await DeleteDeviceAsync(after, device.Id);
     }
 
-    [Fact]
+    [AppFixtureProfileFact(AppFixtureProfileCatalog.SonnetDbProfileName)]
     public async Task SonnetDB_MqttAttributeMessagePersistsAllKeysBeforeAck()
     {
         Guid deviceId;
@@ -156,7 +156,7 @@ public sealed class AppWithSonnetDBTest
             token = await Fixture.GetDeviceAccessTokenAsync(setup, deviceId);
         }
         // 重启后 MQTT 认证索引会加载准备阶段刚创建设备的凭据。
-        await Fixture.RestartApplicationAsync();
+        await Fixture.RestartApplicationForTestAsync();
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         var ct = timeout.Token;
@@ -229,7 +229,7 @@ public sealed class AppWithSonnetDBTest
         throw new UnreachableException();
     }
 
-    [Fact]
+    [AppFixtureProfileFact(AppFixtureProfileCatalog.SonnetDbProfileName)]
     public async Task SonnetDB_AlarmAndRuleAuditLists_AcceptOmittedFilters()
     {
         using var client = Fixture.CreateClient();
@@ -346,7 +346,7 @@ public sealed class AppWithSonnetDBTest
 
     private static async Task AssertDeviceListContainsAsync(HttpClient client, Device device, int offset)
     {
-        var url = $"/api/Devices/Customers?customerId={device.Customer.Id}&offset={offset}&limit=5";
+        var url = $"/api/Devices/Customers?customerId={device.Customer.Id}&name={device.Id}&offset={offset}&limit=5";
         var result = await GetApiResultAsync<PagedData<DeviceDetailDto>>(client, url);
         Assert.NotNull(result.Data);
         Assert.True(result.Data!.total >= 1);

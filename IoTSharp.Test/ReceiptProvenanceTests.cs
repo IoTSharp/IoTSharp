@@ -20,7 +20,7 @@ namespace IoTSharp.Test;
 /// <summary>
 /// 验证回执来源由服务端认证路径确定，且管理操作不会在审计中署名为运行时。
 /// </summary>
-[Collection(IntegrationTestCollectionNames.SqliteApplication)]
+[Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class ReceiptProvenanceTests
 {
     private const string SourceKey = "receiptSource";
@@ -28,13 +28,13 @@ public sealed class ReceiptProvenanceTests
     private const string RuntimeSource = "RuntimeAuthenticated";
     private const string ManagementSource = "ManagementAuthenticated";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private readonly SqliteAppFixture _fixture;
+    private readonly AppFixture _fixture;
 
     /// <summary>
     /// 复用 SQLite 应用宿主，避免与其他集成测试并发创建共享设施。
     /// </summary>
     /// <param name="fixture">共享应用宿主。</param>
-    public ReceiptProvenanceTests(SqliteAppFixture fixture) => _fixture = fixture;
+    public ReceiptProvenanceTests(AppFixture fixture) => _fixture = fixture;
 
     /// <summary>
     /// 管理回执保留既有状态入口，同时覆盖客户端伪造来源并记录真实用户。

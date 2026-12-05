@@ -27,16 +27,16 @@ namespace IoTSharp.Test;
 /// <summary>
 /// 回归验证租户和客户管理入口的租户边界及请求对象绑定保护。
 /// </summary>
-[Collection(IntegrationTestCollectionNames.SqliteApplication)]
+[Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class TenantCustomerScopeTests
 {
-    private readonly SqliteAppFixture _fixture;
+    private readonly AppFixture _fixture;
 
     /// <summary>
     /// 复用 SQLite 应用测试夹具，使用独立作用域读取持久化结果。
     /// </summary>
     /// <param name="fixture">应用测试夹具。</param>
-    public TenantCustomerScopeTests(SqliteAppFixture fixture)
+    public TenantCustomerScopeTests(AppFixture fixture)
     {
         _fixture = fixture;
     }

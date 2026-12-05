@@ -1,4 +1,5 @@
 using EasyCaching.Core.Configurations;
+using EasyCaching.Serialization.SystemTextJson.Configurations;
 using HealthChecks.UI.Client;
 using IoTSharp.Contracts;
 using IoTSharp.Data;
@@ -20,7 +21,6 @@ using Jdenticon.AspNetCore;
 using Jdenticon.Rendering;
 using LettuceEncrypt;
 using LettuceEncrypt.Dns.Ali;
-using MaiKeBing.HostedService.ZeroMQ;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -281,7 +281,8 @@ namespace IoTSharp
                                 var hx = h.Split(':');
                                 config.DBConfig.Endpoints.Add(new ServerEndPoint(hx[0], int.Parse(hx[1])));
                             });
-                        }, "iotsharp");
+                        }, _hc_Caching);
+                        options.WithSystemTextJson(_hc_Caching);
                         healthChecks.AddRedis(settings.CachingUseRedisHosts, name: _hc_Caching);
                         break;
 
@@ -309,11 +310,6 @@ namespace IoTSharp
             services.AddTelemetryStorage(settings, healthChecks);
             services.AddSingleton<DashboardTrendCounters>();
             services.AddHostedService<DashboardTrendCollector>();
-            var zmqSection = Configuration.GetSection(nameof(ZMQOption));
-            if (zmqSection.Exists())
-            {
-                services.AddHostedZeroMQ(options => zmqSection.Bind(options));
-            }
             services.AddEventBus(opt =>
             {
                 opt.AppSettings = settings;
@@ -322,8 +318,6 @@ namespace IoTSharp
                 opt.HealthChecks = healthChecks;
                 switch (settings.EventBus)
                 {
-                    case EventBusFramework.Shashlik:
-                        throw new NotSupportedException(" EventBusFramework.Shashlik is not supported yet");
                     case EventBusFramework.SonnetMQ:
                         opt.UseSonnetMQ();
                         services.Configure<SonnetMqEventBusOptions>(options =>

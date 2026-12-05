@@ -17,16 +17,16 @@ namespace IoTSharp.Test;
 /// <summary>
 /// 用独立 EF 上下文验证回执并发控制，避免终态和最新进度被旧快照覆盖。
 /// </summary>
-[Collection(IntegrationTestCollectionNames.SqliteApplication)]
+[Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class EdgeTaskConcurrencyTests
 {
-    private readonly SqliteAppFixture _fixture;
+    private readonly AppFixture _fixture;
 
     /// <summary>
     /// 复用 SQLite 宿主，测试对象仍以独立任务标识隔离。
     /// </summary>
     /// <param name="fixture">共享应用宿主。</param>
-    public EdgeTaskConcurrencyTests(SqliteAppFixture fixture) => _fixture = fixture;
+    public EdgeTaskConcurrencyTests(AppFixture fixture) => _fixture = fixture;
 
     /// <summary>
     /// 先保存成功终态，再保存旧 Running 快照时必须拒绝并回滚附带回执。

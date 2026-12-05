@@ -1,5 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using System.Text.Json;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -68,9 +70,30 @@ namespace IoTSharp.Data.MySQL
                 .Property(b => b.ActionData)
                 .HasColumnType("JSON");
 
+                var auditResultConverter = new ValueConverter<string, string>(
+                    value => JsonSerializer.Serialize(value ?? string.Empty),
+                    value => DeserializeAuditResult(value));
                 modelBuilder.Entity<AuditLog>()
                 .Property(b => b.ActionResult)
-                .HasColumnType("JSON");
+                .HasColumnType("JSON")
+                .HasConversion(auditResultConverter);
+            }
+        }
+
+        private static string DeserializeAuditResult(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return JsonSerializer.Deserialize<string>(value) ?? string.Empty;
+            }
+            catch (JsonException)
+            {
+                return value;
             }
         }
     }

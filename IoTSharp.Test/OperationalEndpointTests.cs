@@ -11,12 +11,12 @@ using Xunit;
 
 namespace IoTSharp.Test;
 
-[Collection(IntegrationTestCollectionNames.SqliteApplication)]
+[Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class OperationalEndpointTests
 {
-    private readonly SqliteAppFixture _fixture;
+    private readonly AppFixture _fixture;
 
-    public OperationalEndpointTests(SqliteAppFixture fixture)
+    public OperationalEndpointTests(AppFixture fixture)
     {
         _fixture = fixture;
     }

@@ -48,7 +48,6 @@ sidebar_position: 5
  1. RabbitMQ
  2. Kafka
  3. InMemory
- 4. ZeroMQ
  5. NATS
  6. Pulsar
  7. RedisStreams

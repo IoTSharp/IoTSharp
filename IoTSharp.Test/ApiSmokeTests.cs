@@ -13,12 +13,12 @@ using Xunit;
 
 namespace IoTSharp.Test
 {
-    [Collection(IntegrationTestCollectionNames.SqliteApplication)]
+    [Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
     public sealed class ApiSmokeTests
     {
-        private readonly SqliteAppFixture _fixture;
+        private readonly AppFixture _fixture;
 
-        public ApiSmokeTests(SqliteAppFixture fixture)
+        public ApiSmokeTests(AppFixture fixture)
         {
             _fixture = fixture;
         }
@@ -34,6 +34,11 @@ namespace IoTSharp.Test
             {
                 foreach (var operation in path.Value.EnumerateObject())
                 {
+                    if (IsExcludedExternalOperation(path.Name))
+                    {
+                        continue;
+                    }
+
                     using var client = _fixture.CreateClient();
                     await _fixture.AuthorizeClientAsync(client);
 
@@ -49,6 +54,13 @@ namespace IoTSharp.Test
 
             Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
         }
+
+        private static bool IsExcludedExternalOperation(string path)
+            => path.StartsWith("/api/BlobStorage", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("/api/ReleasePackages", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("/api/Captcha", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("/api/SystemSettings/email", StringComparison.OrdinalIgnoreCase)
+                || path.Contains("/ai", StringComparison.OrdinalIgnoreCase);
 
         private async Task<HttpRequestMessage> BuildRequestAsync(string path, string method, JsonElement operation)
         {
