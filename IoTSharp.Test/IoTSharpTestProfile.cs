@@ -6,6 +6,7 @@ using IoTSharp.Contracts;
 
 namespace IoTSharp.Test;
 
+/// <summary>集中验证 IoTSharpTestProfile 相关的测试行为。</summary>
 public sealed class IoTSharpTestProfile
 {
     public required string Name { get; init; }
@@ -49,6 +50,7 @@ public sealed class IoTSharpTestProfile
 
     public bool SupportsExternalEventBus => EventBusStore != EventBusStore.InMemory || EventBusMQ != EventBusMQ.InMemory;
 
+    /// <summary>封装 ToHostSettings 使用的测试辅助逻辑。</summary>
     public IReadOnlyDictionary<string, string> ToHostSettings()
     {
         var settings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -76,11 +78,13 @@ public sealed class IoTSharpTestProfile
             ["ConnectionStrings:BlobStorage"] = BlobStorageConnectionString ?? string.Empty
         };
 
+        // 根据当前测试条件选择对应的验证路径。
         if (!string.IsNullOrWhiteSpace(CachingUseRedisHosts))
         {
             settings["CachingUseRedisHosts"] = CachingUseRedisHosts!;
         }
 
+        // 根据当前测试条件选择对应的验证路径。
         if (!string.IsNullOrWhiteSpace(CachingUseSonnetDBConnectionString))
         {
             settings["CachingUseSonnetDBConnectionString"] = CachingUseSonnetDBConnectionString!;
@@ -91,8 +95,10 @@ public sealed class IoTSharpTestProfile
         return settings;
     }
 
+    /// <summary>验证 Required 对应的测试场景。</summary>
     private static string Required(string? value, string name)
     {
+        // 根据当前测试条件选择对应的验证路径。
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new InvalidOperationException($"{name} is required for an IoTSharp test profile.");

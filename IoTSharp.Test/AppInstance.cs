@@ -27,6 +27,7 @@ using Xunit;
 
 namespace IoTSharp.Test
 {
+    /// <summary>集中验证 AppInstance 相关的测试行为。</summary>
     public abstract class AppInstance : IAsyncLifetime
     {
         private readonly CancellationTokenSource _cancellationTokenSource = new();
@@ -42,11 +43,13 @@ namespace IoTSharp.Test
 
         protected CancellationToken TestCancellationToken => _cancellationTokenSource.Token;
 
+        /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
         public async Task InitializeAsync()
         {
             await InitializeAppAsync();
         }
 
+        /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
         public async Task DisposeAsync()
         {
             await StopApplicationAsync();
@@ -54,16 +57,21 @@ namespace IoTSharp.Test
             _cancellationTokenSource.Dispose();
         }
 
+        /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
         protected abstract Task InitializeAppAsync();
 
+        /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
         protected virtual Task DisposeTestResourcesAsync() => Task.CompletedTask;
 
+        /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
         protected async Task InitializeApplicationAsync(string dbMain, string dbTelemetry, DataBaseType dbType, string? blobStorage = null) =>
             await InitializeApplicationAsync(dbMain, dbTelemetry, dbType, TelemetryStorage.Sharding, EventBusStore.InMemory, blobStorage);
 
+        /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
         protected async Task InitializeApplicationAsync(string dbMain, string dbTelemetry, DataBaseType dbType, TelemetryStorage telemetry, string? blobStorage = null) =>
             await InitializeApplicationAsync(dbMain, dbTelemetry, dbType, telemetry, EventBusStore.InMemory, blobStorage);
 
+        /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
         protected async Task InitializeApplicationAsync(string dbMain, string dbTelemetry, DataBaseType dbType, TelemetryStorage telemetry, EventBusStore eventBus, string? blobStorage = null)
         {
             var profile = new IoTSharpTestProfile
@@ -81,6 +89,7 @@ namespace IoTSharp.Test
             await InitializeApplicationAsync(profile);
         }
 
+        /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
         protected async Task InitializeApplicationAsync(IoTSharpTestProfile profile,
             Action<IServiceCollection>? configureTestServices = null)
         {
@@ -92,6 +101,7 @@ namespace IoTSharp.Test
                 {
                     builder.UseEnvironment("Test");
                     builder.UseUrls("http://127.0.0.1:0");
+                    // 根据当前测试条件选择对应的验证路径。
                     if (configureTestServices is not null)
                     {
                         builder.ConfigureTestServices(configureTestServices);
@@ -131,8 +141,10 @@ namespace IoTSharp.Test
             Assert.True(result.Data.Installed);
         }
 
+        /// <summary>验证 AssertBaseAddress 对应的测试条件和结果。</summary>
         public HttpClient CreateClient() => new() { BaseAddress = AssertBaseAddress() };
 
+        /// <summary>验证 AssertAppIsInstalledAsync 对应的测试条件和结果。</summary>
         public async Task AssertAppIsInstalledAsync()
         {
             using var client = CreateClient();
@@ -144,6 +156,7 @@ namespace IoTSharp.Test
             Assert.True(result.Data.Installed);
         }
 
+        /// <summary>验证 AssertAppAccountLoginAsync 对应的测试条件和结果。</summary>
         public async Task AssertAppAccountLoginAsync()
         {
             using var client = CreateClient();
@@ -154,6 +167,7 @@ namespace IoTSharp.Test
             Assert.Equal(AssertInstallDto().Email, result.Data.UserName);
         }
 
+        /// <summary>验证 AssertAppDevicesCreateAsync 对应的测试条件和结果。</summary>
         public async Task AssertAppDevicesCreateAsync()
         {
             using var client = CreateClient();
@@ -162,6 +176,7 @@ namespace IoTSharp.Test
             Assert.Equal((int)ApiCode.Success, result.Code);
         }
 
+        /// <summary>封装 CreateDeviceAsync 使用的测试辅助逻辑。</summary>
         public async Task<ApiResult<Device>> CreateDeviceAsync(HttpClient client, string? deviceName = null, DeviceType deviceType = DeviceType.Device)
         {
             await AuthorizeClientAsync(client);
@@ -182,6 +197,7 @@ namespace IoTSharp.Test
             return result;
         }
 
+        /// <summary>封装 GetDeviceDetailAsync 使用的测试辅助逻辑。</summary>
         public async Task<ApiResult<DeviceDetailDto>> GetDeviceDetailAsync(HttpClient client, Guid deviceId)
         {
             await AuthorizeClientAsync(client);
@@ -193,6 +209,7 @@ namespace IoTSharp.Test
             return result;
         }
 
+        /// <summary>封装 GetDeviceAccessTokenAsync 使用的测试辅助逻辑。</summary>
         public async Task<string> GetDeviceAccessTokenAsync(HttpClient client, Guid deviceId)
         {
             var result = await GetDeviceDetailAsync(client, deviceId);
@@ -201,8 +218,10 @@ namespace IoTSharp.Test
             return result.Data.IdentityId;
         }
 
+        /// <summary>封装 GetAccessTokenAsync 使用的测试辅助逻辑。</summary>
         public async Task<string> GetAccessTokenAsync()
         {
+            // 根据当前测试条件选择对应的验证路径。
             if (_loginResult?.Data?.Token?.access_token is { Length: > 0 } token)
             {
                 return token;
@@ -215,6 +234,7 @@ namespace IoTSharp.Test
             return loginResult.Data.Token.access_token;
         }
 
+        /// <summary>验证 AuthorizeClientAsync 对应的测试场景。</summary>
         public async Task AuthorizeClientAsync(HttpClient client)
         {
             var token = await GetAccessTokenAsync();
@@ -231,8 +251,10 @@ namespace IoTSharp.Test
             await InitializeApplicationAsync(profile);
         }
 
+        /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
         protected async Task StopApplicationAsync()
         {
+            // 根据当前测试条件选择对应的验证路径。
             if (_host is null)
             {
                 return;
@@ -244,8 +266,10 @@ namespace IoTSharp.Test
             _baseAddress = null;
         }
 
+        /// <summary>验证 LoginAsync 对应的测试场景。</summary>
         public async Task<ApiResult<LoginResult>> LoginAsync(HttpClient client)
         {
+            // 根据当前测试条件选择对应的验证路径。
             if (_loginResult is not null)
             {
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _loginResult.Data!.Token!.access_token);
@@ -279,6 +303,7 @@ namespace IoTSharp.Test
             return result;
         }
 
+        /// <summary>封装 SeedCaptcha 使用的测试辅助逻辑。</summary>
         private (string ClientId, int Move) SeedCaptcha()
         {
             using var scope = Services.CreateScope();
@@ -294,35 +319,41 @@ namespace IoTSharp.Test
             return (clientId, move);
         }
 
+        /// <summary>验证 AssertHost 对应的测试条件和结果。</summary>
         private IHost AssertHost()
         {
             Assert.NotNull(_host);
             return _host!;
         }
 
+        /// <summary>验证 AssertBaseAddress 对应的测试条件和结果。</summary>
         private Uri AssertBaseAddress()
         {
             Assert.NotNull(_baseAddress);
             return _baseAddress!;
         }
 
+        /// <summary>验证 AssertInstallDto 对应的测试条件和结果。</summary>
         private InstallDto AssertInstallDto()
         {
             Assert.NotNull(InstallDto);
             return InstallDto!;
         }
 
+        /// <summary>验证 ResolveBaseAddress 对应的测试场景。</summary>
         private static Uri ResolveBaseAddress(IHost host)
         {
             var server = host.Services.GetRequiredService<IServer>();
             var addresses = server.Features.Get<IServerAddressesFeature>()?.Addresses;
             var address = addresses?.FirstOrDefault();
 
+            // 根据当前测试条件选择对应的验证路径。
             if (string.IsNullOrWhiteSpace(address))
             {
                 throw new InvalidOperationException("The test host did not publish a server address.");
             }
 
+            // 根据当前测试条件选择对应的验证路径。
             if (address.Contains("[::]", StringComparison.Ordinal))
             {
                 address = address.Replace("[::]", "127.0.0.1", StringComparison.Ordinal);

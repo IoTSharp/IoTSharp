@@ -14,6 +14,7 @@ using Testcontainers.SonnetDB;
 
 namespace IoTSharp.Test;
 
+/// <summary>集中验证 SonnetDbAppFixture 相关的测试行为。</summary>
 public class SonnetDbAppFixture : AppInstance
 {
     internal const string ConfigurationLeaseQualificationVariable = "IOTSHARP_SONNETDB_LEASE_QUALIFICATION";
@@ -75,6 +76,7 @@ public class SonnetDbAppFixture : AppInstance
     /// <summary>在需要资格验证的测试宿主中注册远程租约候选。</summary>
     protected virtual void ConfigureLeaseQualificationServices(IServiceCollection services)
     {
+        // 根据当前测试条件选择对应的验证路径。
         if (Environment.GetEnvironmentVariable(ConfigurationLeaseQualificationVariable) == "1")
         {
             services.Replace(ServiceDescriptor.Scoped(sp => new ConfigurationOperationLeaseService(
@@ -87,6 +89,7 @@ public class SonnetDbAppFixture : AppInstance
     /// </summary>
     protected override async Task DisposeTestResourcesAsync()
     {
+        // 根据当前测试条件选择对应的验证路径。
         if (_sonnetDb is not null)
         {
             await _sonnetDb.DisposeAsync();

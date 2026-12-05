@@ -45,11 +45,13 @@ public static class AppFixtureProfileCatalog
 
     public static IReadOnlyCollection<string> SupportedProfiles => new List<string>(Profiles.Keys);
 
+    /// <summary>封装 Get 使用的测试辅助逻辑。</summary>
     public static AppFixtureProfileDefinition Get(string name)
         => Profiles.TryGetValue(name, out var profile)
             ? profile
             : throw new InvalidOperationException($"Unknown provider profile '{name}'. Supported values are {string.Join(", ", Profiles.Keys)}.");
 
+    /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
     private static async Task InitializePostgreSqlTimescaleRedisRabbitAsync(AppFixture fixture)
     {
         var postgres = new PostgreSqlBuilder("timescale/timescaledb-ha:pg17").Build();
@@ -76,6 +78,7 @@ public static class AppFixtureProfileCatalog
         });
     }
 
+    /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
     private static async Task InitializeSqliteInfluxRedisRabbitAsync(AppFixture fixture)
     {
         var dataDirectory = fixture.CreateDataDirectory();
@@ -102,6 +105,7 @@ public static class AppFixtureProfileCatalog
         });
     }
 
+    /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
     private static async Task InitializeMySqlInfluxInMemoryAsync(AppFixture fixture)
     {
         var mysql = new MySqlBuilder("mysql:8.4").Build();
@@ -124,6 +128,7 @@ public static class AppFixtureProfileCatalog
         });
     }
 
+    /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
     private static async Task InitializePostgreSqlTimescaleRedisKafkaAsync(AppFixture fixture)
     {
         var postgres = new PostgreSqlBuilder("timescale/timescaledb-ha:pg17").Build();
@@ -150,11 +155,13 @@ public static class AppFixtureProfileCatalog
         });
     }
 
+    /// <summary>封装 NormalizeInfluxAddress 使用的测试辅助逻辑。</summary>
     private static string NormalizeInfluxAddress(string address)
         => address.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || address.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             ? address.TrimEnd('/')
             : $"http://{address.TrimEnd('/')}";
 
+    /// <summary>管理测试运行资源的初始化、启动、重启或释放过程。</summary>
     private static async Task InitializeSonnetDbAsync(AppFixture fixture)
     {
         var image = Environment.GetEnvironmentVariable("SONNETDB_TEST_IMAGE");
@@ -201,9 +208,11 @@ public static class AppFixtureProfileCatalog
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class AppFixtureProfileFactAttribute : FactAttribute
 {
+    /// <summary>验证 AppFixtureProfileFactAttribute 对应的测试场景。</summary>
     public AppFixtureProfileFactAttribute(string profileName)
     {
         var selected = Environment.GetEnvironmentVariable(AppFixture.ProfileEnvironmentVariable);
+        // 根据当前测试条件选择对应的验证路径。
         if (!string.Equals(selected, profileName, StringComparison.OrdinalIgnoreCase))
         {
             Skip = $"Set {AppFixture.ProfileEnvironmentVariable}={profileName} to run this profile-specific test.";

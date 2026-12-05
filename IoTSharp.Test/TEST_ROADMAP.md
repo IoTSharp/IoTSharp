@@ -56,8 +56,36 @@ profile 连接串和中间件选择集中在 `AppFixtureProfileCatalog`，测试
 - `AppFixture.cs`：持有应用宿主、容器和临时目录生命周期。
 - `AppFixtureProfileCatalog.cs`：集中定义 provider profile 和容器 builder。
 - `IoTSharpBusinessTestSuite.cs`：跨 profile 复用的业务测试。
-- `ProviderMatrixBusinessTests.cs`：把通用 fixture 绑定到业务测试套件。
-- `TestProfileContractTests.cs`：验证当前 profile 配置契约和枚举能力边界。
+- `Integration/ProviderMatrix/ProviderMatrixBusinessTests.cs`：把通用 fixture 绑定到业务测试套件。
+- `Contracts/Profiles/TestProfileContractTests.cs`：验证当前 profile 配置契约和枚举能力边界。
+
+## 目录布局
+
+测试项目根目录集中放置测试宿主、通用 fixture、profile 定义、provider 组合启动参数和程序集级测试集合定义。这样需要调整测试启动方式时，可以在根目录定位共享入口。
+
+功能测试按业务边界和测试范围分级存放：
+
+- `Api` 按账户、告警、授权、合约、运维和冒烟测试划分。
+- `Configuration` 按配置属性和配置租约划分。
+- `Contracts` 放置跨模块语义合约和测试 profile 合约。
+- `Dashboard/Trends` 放置趋势查询和采集器测试。
+- `Devices` 按证书和设备健康检查划分。
+- `Edge` 按 Edge 合约和任务并发划分。
+- `Integration` 放置 provider 矩阵、Release Center 和 SonnetDB 端到端测试。
+- `Persistence/SonnetDB` 放置 SonnetDB provider、迁移、升级和存储测试。
+- `ReleaseCenter/Receipts` 放置发布任务回执来源和审计测试。
+- `Runtime` 按事件总线、脚本解释器和序列化划分。
+- `Tenancy/Storage` 放置租户 Blob 路径测试。
+- `Transport` 按 CoAP、MQTT 和多协议端到端入口划分。
+
+目录层级表达测试范围，所有测试仍属于 `IoTSharp.Test` 程序集，并按目录映射到对应子命名空间。既有测试集合和 profile 规则继续集中复用，便于按新的 fully qualified name、profile 和集合规则执行。
+
+## 命名空间和注释约定
+
+- 子目录对应 `IoTSharp.Test` 下的同名命名空间，例如 `Transport/Coap` 使用 `IoTSharp.Test.Transport.Coap`。
+- 根目录的共享宿主、fixture、profile 和程序集集合定义使用 `IoTSharp.Test`。
+- 测试类、fixture 类、辅助类和方法使用中文 XML 注释说明测试目的、资源生命周期或辅助行为。
+- profile 选择、权限判断、协议分派、重试、回滚、异常清理等关键分支使用中文行内注释说明分支意图。
 
 ## 执行命令
 

@@ -12,6 +12,7 @@ public static class IntegrationTestCollectionNames
     public const string ProviderMatrixApplication = "ProviderMatrixApplication";
 }
 
+/// <summary>集中验证 ProviderMatrixApplicationCollection 相关的测试行为。</summary>
 [CollectionDefinition(IntegrationTestCollectionNames.ProviderMatrixApplication, DisableParallelization = true)]
 public sealed class ProviderMatrixApplicationCollection : ICollectionFixture<AppFixture>
 {

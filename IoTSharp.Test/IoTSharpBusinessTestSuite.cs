@@ -31,9 +31,11 @@ using EdgeTaskType = IoTSharp.Contracts.EdgeTaskType;
 
 namespace IoTSharp.Test;
 
+/// <summary>集中验证 IoTSharpBusinessTestSuite 相关的测试行为。</summary>
 public abstract class IoTSharpBusinessTestSuite<TFixture>
     where TFixture : AppInstance
 {
+    /// <summary>验证 IoTSharpBusinessTestSuite 对应的测试场景。</summary>
     protected IoTSharpBusinessTestSuite(TFixture fixture)
     {
         Fixture = fixture;
@@ -41,12 +43,15 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
 
     protected TFixture Fixture { get; }
 
+    /// <summary>验证 AssertAppIsInstalledAsync 对应的测试条件和结果。</summary>
     [Fact]
     public Task AppIsInstalled() => Fixture.AssertAppIsInstalledAsync();
 
+    /// <summary>验证 AssertAppAccountLoginAsync 对应的测试条件和结果。</summary>
     [Fact]
     public Task AppAccountLogin() => Fixture.AssertAppAccountLoginAsync();
 
+    /// <summary>验证 Devices_CanCreateReadUpdateAndDelete 对应的测试场景。</summary>
     [Fact]
     public async Task Devices_CanCreateReadUpdateAndDelete()
     {
@@ -84,6 +89,7 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.True(deleteResult.Data);
     }
 
+    /// <summary>验证 Devices_CreatedFromProductKeyHaveManageableIdentity 对应的测试场景。</summary>
     [Fact]
     public async Task Devices_CreatedFromProductKeyHaveManageableIdentity()
     {
@@ -123,6 +129,7 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.Equal(ProductToken, detail.Data.IdentityValue);
     }
 
+    /// <summary>验证 ProductAndAssetBindings_PreserveDeviceBusinessContext 对应的测试场景。</summary>
     [Fact]
     public async Task ProductAndAssetBindings_PreserveDeviceBusinessContext()
     {
@@ -234,6 +241,7 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.Equal(0, afterRemove.Data!.total);
     }
 
+    /// <summary>验证 Telemetry_HttpIngestStoresLatestAndHistory 对应的测试场景。</summary>
     [Fact]
     public async Task Telemetry_HttpIngestStoresLatestAndHistory()
     {
@@ -264,6 +272,7 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.Contains(historyResponse.Data, x => x.KeyName == "temperature" && ToDouble(x.Value) == 22.5);
     }
 
+    /// <summary>验证 EdgeRuntime_CanRegisterHeartbeatReportCapabilitiesAndPullCollectionConfig 对应的测试场景。</summary>
     [Fact]
     public async Task EdgeRuntime_CanRegisterHeartbeatReportCapabilitiesAndPullCollectionConfig()
     {
@@ -439,6 +448,7 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
             ]
         });
         var savedConfig = await ReadApiResultAsync<EdgeCollectionConfigurationDto>(saveConfig);
+        // 根据当前测试条件选择对应的验证路径。
         if (Fixture.Profile?.DataBase == DataBaseType.SonnetDB)
         {
             // 上游事务租约合同验收前，SonnetDB 可以注册 EdgeNode，配置写入必须拒绝。见 #1269。
@@ -498,6 +508,7 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.Equal(templateId.ToString("D"), activeAssignment.SourceId);
     }
 
+    /// <summary>验证 EdgeTask_CanDispatchPullAcceptAndRejectInvalidTransition 对应的测试场景。</summary>
     [Fact]
     public async Task EdgeTask_CanDispatchPullAcceptAndRejectInvalidTransition()
     {
@@ -606,13 +617,16 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.Equal(EdgeTaskStatus.Running, latest.Data!.Status);
     }
 
+    /// <summary>封装 WaitForTelemetryLatestAsync 使用的测试辅助逻辑。</summary>
     private static async Task<List<TelemetryDataDto>> WaitForTelemetryLatestAsync(HttpClient client, Guid deviceId, string keys)
     {
         ApiResult<List<TelemetryDataDto>>? result = null;
 
+        // 遍历测试数据或重试窗口，覆盖该范围内的场景。
         for (var attempt = 0; attempt < 30; attempt++)
         {
             result = await GetApiResultAsync<List<TelemetryDataDto>>(client, $"/api/Devices/{deviceId}/TelemetryLatest/{keys}");
+            // 根据当前测试条件选择对应的验证路径。
             if (result?.Data?.Any() == true)
             {
                 return result.Data;
@@ -627,12 +641,14 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         return result.Data!;
     }
 
+    /// <summary>封装 GetApiResultAsync 使用的测试辅助逻辑。</summary>
     private static async Task<ApiResult<T>> GetApiResultAsync<T>(HttpClient client, string requestUri)
     {
         var response = await client.GetAsync(requestUri);
         return await ReadApiResultAsync<T>(response);
     }
 
+    /// <summary>封装 ReadApiResultAsync 使用的测试辅助逻辑。</summary>
     private static async Task<ApiResult<T>> ReadApiResultAsync<T>(HttpResponseMessage response)
     {
         var body = await response.Content.ReadAsStringAsync();
@@ -645,8 +661,10 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         return result!;
     }
 
+    /// <summary>封装 ToDouble 使用的测试辅助逻辑。</summary>
     private static double ToDouble(object? value)
     {
+        // 根据当前测试条件选择对应的验证路径。
         if (value is JsonElement element)
         {
             return element.ValueKind == JsonValueKind.String
