@@ -1479,6 +1479,9 @@ namespace IoTSharp.Controllers
         [HttpPost]
         public async Task<ApiResult<PagedData<BaseEventDto>>> FlowEvents([FromBody] EventParam m)
         {
+            m ??= new EventParam();
+            m.Offset = Math.Max(m.Offset, 0);
+            m.Limit = Math.Clamp(m.Limit < 1 ? 10 : m.Limit, 1, 100);
             var profile = this.GetUserProfile();
             Expression<Func<BaseEvent, bool>> condition = x => x.EventStaus > -1 && x.Tenant.Id == profile.Tenant;
             if (IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this))

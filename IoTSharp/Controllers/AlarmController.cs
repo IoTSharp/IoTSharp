@@ -80,6 +80,9 @@ namespace IoTSharp.Controllers
         [HttpPost]
         public async Task<ApiResult<PagedData<AlarmDto>>> List([FromBody] AlarmParam m)
         {
+            m ??= new AlarmParam();
+            m.Offset = Math.Max(m.Offset, 0);
+            m.Limit = Math.Clamp(m.Limit < 1 ? 10 : m.Limit, 1, 100);
             var profile = this.GetUserProfile();
 
             Expression<Func<Alarm, bool>> condition = x =>
@@ -101,7 +104,7 @@ namespace IoTSharp.Controllers
             if (m.StartDateTime != null && m.StartDateTime.Length == 2)
             {
                 condition = condition.And(x =>
-                    x.StartDateTime > m.StartDateTime[0] && x.EndDateTime < m.StartDateTime[1]);
+                    x.StartDateTime > m.StartDateTime[0] && x.StartDateTime < m.StartDateTime[1]);
             }
 
             if (m.EndDateTime != null && m.EndDateTime.Length == 2)

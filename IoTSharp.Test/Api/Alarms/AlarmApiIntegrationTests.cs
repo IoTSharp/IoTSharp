@@ -77,6 +77,24 @@ public sealed class AlarmApiIntegrationTests
         var clearedAlarm = await FindAlarmAsync(client, alarmType);
         Assert.Equal(AlarmStatus.Cleared_Act, clearedAlarm.AlarmStatus);
         Assert.NotEqual(default, clearedAlarm.ClearDateTime);
+
+        using var filteredResponse = await client.PostAsJsonAsync("/api/alarm/list", new
+        {
+            offset = 0,
+            limit = 0,
+            AlarmStatus = -1,
+            Serverity = -1,
+            OriginatorType = (int)OriginatorType.Device,
+            OriginatorId = device.Id,
+            StartDateTime = new[] { alarm.StartDateTime.AddMinutes(-1), alarm.StartDateTime.AddMinutes(1) },
+            ClearDateTime = new[] { clearedAlarm.ClearDateTime.AddMinutes(-1), clearedAlarm.ClearDateTime.AddMinutes(1) }
+        });
+        var filtered = await ReadApiResultAsync<PagedData<AlarmDto>>(filteredResponse);
+        Assert.Contains(filtered.Data!.rows, row => row.Id == alarm.Id);
+
+        using var emptyFilterResponse = await client.PostAsJsonAsync("/api/alarm/list", new { });
+        var emptyFilter = await ReadApiResultAsync<PagedData<AlarmDto>>(emptyFilterResponse);
+        Assert.Contains(emptyFilter.Data!.rows, row => row.Id == alarm.Id);
     }
 
     /// <summary>封装 FindAlarmAsync 使用的测试辅助逻辑。</summary>

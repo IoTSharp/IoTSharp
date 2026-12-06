@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check out the JsonDB dependency
-        run: git submodule update --init IoTSharp.Data.JsonDB
+        run: git submodule update --init --recursive
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v5
         with:

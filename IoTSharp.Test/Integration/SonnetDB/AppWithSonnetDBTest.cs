@@ -491,7 +491,7 @@ public sealed class AppWithSonnetDBTest
             {
                 RuleId = ruleId,
                 Offset = 0,
-                Limit = 10
+                Limit = 0
             }),
             result => result.Data?.rows.Any(item => item.RuleId == ruleId) == true,
             "rule chain event");

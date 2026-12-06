@@ -1,5 +1,15 @@
 # IoTSharp 本次路线规划交接
 
+## 2026-12-06（Asia/Shanghai）#105 查询合同与 #100 递归 CI 门禁推进
+
+- 继续 O1 生产启用前的正确性门禁，未创建或修改 Product、Asset、Device 生产对象，也未启动 O2 到 O5 现场操作。
+- #105 修正告警 `StartDateTime` 上界比较，统一告警和规则事件列表的空请求、负偏移和 `limit=0` 归一化；`AlarmParam` 的状态、严重程度和来源类型默认筛选改为 `-1`，空筛选不会误收窄到枚举值 0。
+- 新增告警集成回归，覆盖 `ClearDateTime`、开始时间范围、空筛选和 `limit=0`；SonnetDB 规则事件回归路径使用 `Limit = 0` 验证空页保护。
+- #100 的 `full-ci`、常规 `dotnet-build` 和 `provider-matrix` 工作流改用 `git submodule update --init --recursive`，未改变测试、发布或运行时任务结构。
+- 本地 Release 编译通过，0 个错误；指定文件的格式校验通过；最新 `AlarmApiIntegrationTests` 为 1/1 PASS。完整 GitHub Actions、干净 checkout、JsonDB 专项和 provider matrix 仍未在本地或远端执行，记录为 UNKNOWN/NOT_RUN。
+- 生产地址、现网租户、LaneApp 业务清单、责任人、真实 Edge、采集配置、灰度和回滚证据仍缺失，O1 继续为 `🚧`，O2 到 O4 为 `⬜`，O5 保持 `⏸️`。
+- 当前交付批次仅包含本轮 #105 源码/测试与 #100 工作流修改，Git 提交与远端回执由本轮交付记录确认。
+
 ## 2026-12-06（Asia/Shanghai）路线图反驳审查与分层重排
 
 - 重新核对了根路线图、领域约束、生产闭环验收和 RuleChain 当前实现边界。结论是 O1 Product/Asset/Device、O2 真实 Gateway/EdgeNode、O3 Collection 配置收敛、O4 灰度与回滚仍先于完整 RuleChain M6。

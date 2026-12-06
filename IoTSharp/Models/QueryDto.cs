@@ -26,11 +26,11 @@ namespace IoTSharp.Controllers.Models
     public class AlarmParam : QueryDto
     {
         public Guid? OriginatorId { get; set; }
-        public int Serverity { get; set; }
-        public int AlarmStatus { get; set; }
+        public int Serverity { get; set; } = -1;
+        public int AlarmStatus { get; set; } = -1;
         public DateTime[] ClearDateTime { get; set; }
         public DateTime[] StartDateTime { get; set; }
-        public int OriginatorType { get; set; }
+        public int OriginatorType { get; set; } = -1;
 
 
         public DateTime[] EndDateTime { get; set; }
