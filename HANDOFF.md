@@ -1,5 +1,14 @@
 # IoTSharp 本次路线规划交接
 
+## 2026-12-08（Asia/Shanghai）O1 #101/#104/#106/#110/#111 推进
+
+- 继续按 O1 → O2 → O3 → O4 → O5 顺序推进，未创建或修改真实 Product、Asset、Device 生产对象，未启动现场、部署、灰度或回滚操作。
+- #101 现有范围测试保持 1/1 PASS。补充的属性策略单元测试与既有 MCP scope 测试合计 8/8 PASS。当前仍没有 MCP HTTP JSON-RPC tools/list/tools/call 回归、持久化 MCP AuditLog、真实跨租户客户端探测或生产审计回读，均为 UNKNOWN。
+- #106 新增共享 AttributeExposurePolicy，按规范化键名识别 password、secret、token、credential、certificate、private key 和 connection string 等敏感语义。管理端属性投影、MCP 属性读取、设备 token HTTP 属性读取、MQTT attribute request/XML/Binary 读取和 Product token 属性聚合过滤敏感值。设备 token lookup 增加软删除设备过滤，MQTT XML/Binary 请求增加设备范围条件。普通属性继续返回，敏感属性返回空值或不出现在设备属性结果中。
+- #104/#111 修正在线看板在线设备数和属性数的刷新路径，真实查询成功时返回计数，首次无缓存或刷新失败时保留空值。DeviceDetailDto.Connected 改为可空，缺少连接快照时不再落成离线。状态、新鲜度、质量、维护态和全量在线率的统一合同仍未完成。
+- #110 现有调查材料仍只能作为历史背景。2,809 个 Device、1 个 LaneApp Product、0 个 Asset、外设身份、Product 能力字典、Asset 层级、设备绑定、点位语义、责任人和维护口径仍需业务评审或现场回执，不能据此进入 O2。
+- 验证命令为 dotnet build IoTSharp\\IoTSharp.csproj -c Release --no-restore --disable-build-servers -m:1 -nr:false -p:UseSharedCompilation=false -p:GeneratePackageOnBuild=false -p:ShouldRunNpmInstall=false -p:ShouldRunBuildScript=false -p:StaticWebAssetsEnabled=false -v:minimal，结果 PASS，0 错误、1 个既有 CA1416 警告。定向测试为 dotnet test IoTSharp.Test\\IoTSharp.Test.csproj -c Release --no-restore --disable-build-servers -m:1 -nr:false -p:UseSharedCompilation=false -p:GeneratePackageOnBuild=false -p:ShouldRunNpmInstall=false -p:ShouldRunBuildScript=false -p:StaticWebAssetsEnabled=false --filter FullyQualifiedName~AttributeExposurePolicyTests|FullyQualifiedName~DeviceMcpScopeTests，结果 8/8 PASS。
+- 当前提交只包含本轮控制面和合同修复。存量明文凭据盘点、轮换、身份详情/Asset/Edge DTO 凭据出口、token 错误日志回显、Product token 明文详情、完整 HTTP/MQTT/Product 端到端回归和现场证据仍需单独收口，不能把本地测试提升为 O1 生产完成。工作树状态、提交和远端同步结果以本轮最终 Git 回执为准。
 ## 2026-12-07（Asia/Shanghai）#101 MCP scope 门禁推进
 
 - #101 修正 MCP API key scope 查询，改用 CustomerId/TenantId 标量范围，owner 或 AISettings 缺失时 fail-closed，并排除软删除设备。

@@ -27,8 +27,8 @@ namespace IoTSharp.Extensions
                 HomeKanbanDto m = new();
                 m.DeviceCount = _context.Device.Count(c => c.Tenant.Id == tid && !c.Deleted);
                 m.EventCount = _context.BaseEvents.Count(c => c.Tenant.Id == tid && c.CreaterDateTime > today && c.EventStaus > -1);
-                m.OnlineDeviceCount = 0;
-                m.AttributesDataCount = 0;
+                m.OnlineDeviceCount = null;
+                m.AttributesDataCount = null;
                 m.AlarmsCount = _context.Alarms.Count(c => c.Tenant.Id == tid && c.StartDateTime > today);
                 var tenantValue = tid.ToString();
                 var tuc = from t in _context.UserClaims where t.ClaimType == IoTSharpClaimTypes.Tenant && t.ClaimValue == tenantValue select t;
@@ -68,8 +68,31 @@ namespace IoTSharp.Extensions
             m.DeviceCount = deviceCountResult.Value;
             allSucceeded &= deviceCountResult.Success;
 
-            m.OnlineDeviceCount = fallback.OnlineDeviceCount;
-            m.AttributesDataCount = fallback.AttributesDataCount;
+            var onlineResult = await ExecuteKanbanQueryAsync(
+                "OnlineDeviceCount",
+                async token => (int?)await _context.AttributeLatest.CountAsync(a => a.KeyName == Constants._Active
+                    && a.Value_Boolean == true
+                    && _context.Device.Any(device => device.Id == a.DeviceId
+                        && device.TenantId == tid
+                        && !device.Deleted), token).ConfigureAwait(false),
+                fallback.OnlineDeviceCount,
+                tid,
+                cancellationToken,
+                logger).ConfigureAwait(false);
+            m.OnlineDeviceCount = onlineResult.Value;
+            allSucceeded &= onlineResult.Success;
+
+            var attributesResult = await ExecuteKanbanQueryAsync(
+                "AttributesDataCount",
+                async token => (int?)await _context.AttributeLatest.CountAsync(a => _context.Device.Any(device => device.Id == a.DeviceId
+                    && device.TenantId == tid
+                    && !device.Deleted), token).ConfigureAwait(false),
+                fallback.AttributesDataCount,
+                tid,
+                cancellationToken,
+                logger).ConfigureAwait(false);
+            m.AttributesDataCount = attributesResult.Value;
+            allSucceeded &= attributesResult.Success;
 
             var eventResult = await ExecuteKanbanQueryAsync(
                 "EventCount",

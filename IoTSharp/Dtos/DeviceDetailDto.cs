@@ -55,7 +55,8 @@ namespace IoTSharp.Dtos
         /// <summary>
         /// 是否在线
         /// </summary>
-        public bool Connected { get; set; }
+        /// <summary>连接状态，缺少有效快照时为空。</summary>
+        public bool? Connected { get; set; }
         /// <summary>
         /// 最后上线时间
         /// </summary>

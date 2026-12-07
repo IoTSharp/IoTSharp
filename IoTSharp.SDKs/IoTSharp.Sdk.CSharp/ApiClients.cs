@@ -25101,7 +25101,7 @@ namespace IoTSharp.Sdk.Http
         public System.DateTime? LastActivityDateTime { get; set; }
 
         [System.Text.Json.Serialization.JsonPropertyName("connected")]
-        public bool Connected { get; set; }
+        public bool? Connected { get; set; }
 
         [System.Text.Json.Serialization.JsonPropertyName("lastConnectDateTime")]
         public System.DateTime? LastConnectDateTime { get; set; }
@@ -27790,10 +27790,10 @@ namespace IoTSharp.Sdk.Http
         public int EventCount { get; set; }
 
         [System.Text.Json.Serialization.JsonPropertyName("onlineDeviceCount")]
-        public int OnlineDeviceCount { get; set; }
+        public int? OnlineDeviceCount { get; set; }
 
         [System.Text.Json.Serialization.JsonPropertyName("attributesDataCount")]
-        public int AttributesDataCount { get; set; }
+        public int? AttributesDataCount { get; set; }
 
         [System.Text.Json.Serialization.JsonPropertyName("deviceCount")]
         public int DeviceCount { get; set; }

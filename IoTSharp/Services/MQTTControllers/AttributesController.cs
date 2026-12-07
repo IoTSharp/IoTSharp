@@ -133,13 +133,18 @@ namespace IoTSharp.Services.MQTTControllers
                 using (var scope = _scopeFactor.CreateScope())
                 using (var _dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>())
                 {
-                    var qf = from at in _dbContext.AttributeLatest where at.Type == DataType.XML && at.KeyName == keyname select at;
-                    await qf.LoadAsync();
+                    var qf = from at in _dbContext.AttributeLatest
+                             where at.DeviceId == device.Id
+                                 && at.Type == DataType.XML
+                                 && at.KeyName == keyname
+                             select at;
+                    var attribute = (await qf.ToListAsync())
+                        .FirstOrDefault(at => AttributeExposurePolicy.CanExposeValue(at.KeyName, includeSensitiveValues: false));
                     var responseTopic = requestContext.ResolveResponseTopic($"devices/me/attributes/response/{requestid}");
                     await Server.PublishAsync(
                         MqttExtension.ServerSenderClientId,
                         responseTopic,
-                        qf.FirstOrDefault()?.Value_XML,
+                        attribute?.Value_XML,
                         requestContext,
                         contentType: "application/xml");
                 }
@@ -158,13 +163,18 @@ namespace IoTSharp.Services.MQTTControllers
                 using (var scope = _scopeFactor.CreateScope())
                 using (var _dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>())
                 {
-                    var qf = from at in _dbContext.AttributeLatest where at.Type == DataType.Binary && at.KeyName == keyname select at;
-                    await qf.LoadAsync();
+                    var qf = from at in _dbContext.AttributeLatest
+                             where at.DeviceId == device.Id
+                                 && at.Type == DataType.Binary
+                                 && at.KeyName == keyname
+                             select at;
+                    var attribute = (await qf.ToListAsync())
+                        .FirstOrDefault(at => AttributeExposurePolicy.CanExposeValue(at.KeyName, includeSensitiveValues: false));
                     var responseTopic = requestContext.ResolveResponseTopic($"devices/me/attributes/response/{requestid}");
                     await Server.PublishAsync(
                         MqttExtension.ServerSenderClientId,
                         responseTopic,
-                        qf.FirstOrDefault()?.Value_Binary,
+                        attribute?.Value_Binary,
                         requestContext);
                 }
             }
@@ -186,8 +196,12 @@ namespace IoTSharp.Services.MQTTControllers
                     Dictionary<string, object> reps = new Dictionary<string, object>();
                     var reqid = requestid;
                     List<AttributeLatest> datas = new List<AttributeLatest>();
-                    var qf = from at in _dbContext.AttributeLatest where at.DeviceId == device.Id && reqlist.Contains(at.KeyName) select at.AttributeToKeyValue();
-                    var _dts = await qf.ToListAsync();
+                    var _dts = (await _dbContext.AttributeLatest
+                        .Where(at => at.DeviceId == device.Id && reqlist.Contains(at.KeyName))
+                        .ToListAsync())
+                        .Where(at => AttributeExposurePolicy.CanExposeValue(at.KeyName, includeSensitiveValues: false))
+                        .Select(at => at.AttributeToKeyValue())
+                        .ToList();
                     foreach (var kv in _dts)
                     {
                         reps.Add(kv.Key, kv.Value);

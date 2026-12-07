@@ -220,7 +220,7 @@ namespace IoTSharp.Controllers
                     }
                     else if (a.KeyName == Constants._Connected)
                     {
-                        dev.Connected = (bool)a.Value_Boolean;
+                        dev.Connected = a.Value_Boolean;
                     }
                     else if (a.KeyName == Constants._LastConnectDateTime)
                     {
@@ -267,7 +267,7 @@ namespace IoTSharp.Controllers
                     }
                     else if (a.KeyName == Constants._Connected)
                     {
-                        dev.Connected = (bool)a.Value_Boolean;
+                        dev.Connected = a.Value_Boolean;
                     }
                     else if (a.KeyName == Constants._LastConnectDateTime)
                     {
@@ -550,20 +550,22 @@ namespace IoTSharp.Controllers
             }
             else
             {
-                var devid = from t in _context.AttributeLatest
-                            .AsNoTracking()
-                            where t.Catalog == DataCatalog.AttributeLatest
-                                && t.DeviceId == deviceId
-                            select new AttributeDataDto()
-                            {
-                                DataSide = t.DataSide,
-                                DateTime = t.DateTime,
-                                KeyName = t.KeyName,
-                                DataType = t.Type,
-                                DeviceId = t.DeviceId,
-                                Value = t.ToObject()
-                            };
-                return new ApiResult<List<AttributeDataDto>>(ApiCode.Success, "Ok", await devid.ToListAsync());
+                var latest = await _context.AttributeLatest
+                    .AsNoTracking()
+                    .Where(t => t.Catalog == DataCatalog.AttributeLatest && t.DeviceId == deviceId)
+                    .ToListAsync();
+                var devid = latest.Select(t => new AttributeDataDto
+                {
+                    DataSide = t.DataSide,
+                    DateTime = t.DateTime,
+                    KeyName = t.KeyName,
+                    DataType = t.Type,
+                    DeviceId = t.DeviceId,
+                    Value = AttributeExposurePolicy.CanExposeValue(t.KeyName, includeSensitiveValues: false)
+                        ? t.ToObject()
+                        : null
+                }).ToList();
+                return new ApiResult<List<AttributeDataDto>>(ApiCode.Success, "Ok", devid);
             }
         }
 
@@ -582,17 +584,23 @@ namespace IoTSharp.Controllers
             var tenantWide = User.IsInRole(nameof(UserRole.TenantAdmin));
             var accessible = _context.Device.Where(d => !d.Deleted && d.TenantId == profile.Tenant
                 && (tenantWide || d.CustomerId == profile.Customer)).Select(d => d.Id);
-            return new ApiResult<List<AttributeDataDto>>(ApiCode.Success, "Ok", await _context.AttributeLatest.Where(p =>
-                dto.deviceIds.Any(c => c == p.DeviceId) && accessible.Contains(p.DeviceId) && dto.keyNames.Contains(p.KeyName)).Select(t =>
-                new AttributeDataDto()
-                {
-                    DeviceId = t.DeviceId,
-                    DataSide = t.DataSide,
-                    DateTime = t.DateTime,
-                    KeyName = t.KeyName,
-                    DataType = t.Type,
-                    Value = t.ToObject()
-                }).ToListAsync());
+            var latest = await _context.AttributeLatest
+                .Where(p => dto.deviceIds.Any(c => c == p.DeviceId)
+                    && accessible.Contains(p.DeviceId)
+                    && dto.keyNames.Contains(p.KeyName))
+                .ToListAsync();
+            var result = latest.Select(t => new AttributeDataDto
+            {
+                DeviceId = t.DeviceId,
+                DataSide = t.DataSide,
+                DateTime = t.DateTime,
+                KeyName = t.KeyName,
+                DataType = t.Type,
+                Value = AttributeExposurePolicy.CanExposeValue(t.KeyName, includeSensitiveValues: false)
+                    ? t.ToObject()
+                    : null
+            }).ToList();
+            return new ApiResult<List<AttributeDataDto>>(ApiCode.Success, "Ok", result);
         }
 
 
@@ -617,9 +625,22 @@ namespace IoTSharp.Controllers
             else
             {
                 string[] keyarys = keys.Split(',', ' ', ';');
-                var kv = from t in _context.AttributeLatest.AsNoTracking() where t.Catalog == DataCatalog.AttributeLatest && t.DeviceId == deviceId && keyarys.Contains(t.KeyName) select new AttributeDataDto() { DataSide = t.DataSide, DateTime = t.DateTime, KeyName = t.KeyName, DataType = t.Type, Value = t.ToObject() };
-
-                return new ApiResult<List<AttributeDataDto>>(ApiCode.Success, "Ok", await kv.ToListAsync());
+                var latest = await _context.AttributeLatest.AsNoTracking()
+                    .Where(t => t.Catalog == DataCatalog.AttributeLatest
+                        && t.DeviceId == deviceId
+                        && keyarys.Contains(t.KeyName))
+                    .ToListAsync();
+                var result = latest.Select(t => new AttributeDataDto
+                {
+                    DataSide = t.DataSide,
+                    DateTime = t.DateTime,
+                    KeyName = t.KeyName,
+                    DataType = t.Type,
+                    Value = AttributeExposurePolicy.CanExposeValue(t.KeyName, includeSensitiveValues: false)
+                        ? t.ToObject()
+                        : null
+                }).ToList();
+                return new ApiResult<List<AttributeDataDto>>(ApiCode.Success, "Ok", result);
             }
         }
 
@@ -1280,8 +1301,13 @@ namespace IoTSharp.Controllers
                 try
                 {
                     var attributes = from dev in _context.AttributeLatest where dev.DeviceId == deviceId select dev;
-                    var fs = from at in await attributes.ToListAsync() where at.DataSide == dataSide && keys.Split(',', options: StringSplitOptions.RemoveEmptyEntries).Contains(at.KeyName) select at;
-                    return Ok(new ApiResult<AttributeLatest[]>(ApiCode.Success, "Ok", fs.ToArray()));
+                    var requestedKeys = keys.Split(',', options: StringSplitOptions.RemoveEmptyEntries);
+                    var fs = (await attributes.ToListAsync())
+                        .Where(at => at.DataSide == dataSide
+                            && requestedKeys.Contains(at.KeyName)
+                            && AttributeExposurePolicy.CanExposeValue(at.KeyName, includeSensitiveValues: false))
+                        .ToArray();
+                    return Ok(new ApiResult<AttributeLatest[]>(ApiCode.Success, "Ok", fs));
                 }
                 catch (Exception ex)
                 {

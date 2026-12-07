@@ -900,9 +900,11 @@ namespace IoTSharp.Controllers
 
                 // Collect device keys needed
                 var deviceIds = mappings.Select(m => m.DeviceId).Distinct().ToList();
-                var deviceAttrs = await _context.AttributeLatest
+                var deviceAttrs = (await _context.AttributeLatest
                     .Where(a => deviceIds.Contains(a.DeviceId) && a.DataSide == dataSide)
-                    .ToListAsync();
+                    .ToListAsync())
+                    .Where(a => AttributeExposurePolicy.CanExposeValue(a.KeyName, includeSensitiveValues: false))
+                    .ToList();
 
                 // Build result: map device key values back to Product key names
                 var result = mappings

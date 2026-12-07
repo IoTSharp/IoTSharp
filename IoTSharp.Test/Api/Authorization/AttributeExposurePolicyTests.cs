@@ -1,0 +1,34 @@
+using IoTSharp.Extensions;
+using Xunit;
+
+namespace IoTSharp.Test.Api.Authorization;
+
+/// <summary>验证普通属性与连接凭据的默认暴露边界。</summary>
+public sealed class AttributeExposurePolicyTests
+{
+    [Theory]
+    [InlineData("temperature", false)]
+    [InlineData("areaNo", false)]
+    [InlineData("mqtt_password", true)]
+    [InlineData("access-token", true)]
+    [InlineData("clientCertificatePem", true)]
+    [InlineData("connection_string", true)]
+    public void IsSensitiveKey_UsesNormalizedCredentialFragments(string keyName, bool expected)
+    {
+        Assert.Equal(expected, AttributeExposurePolicy.IsSensitiveKey(keyName));
+    }
+
+    [Fact]
+    public void FilterValues_PreservesOrdinaryValuesAndRemovesSensitiveValues()
+    {
+        var values = AttributeExposurePolicy.FilterValues(
+        [
+            new("temperature", (object)23.5),
+            new("device_password", (object)"secret")
+        ]);
+
+        var ordinary = Assert.Single(values);
+        Assert.Equal("temperature", ordinary.Key);
+        Assert.Equal(23.5, ordinary.Value);
+    }
+}

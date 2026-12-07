@@ -1,5 +1,6 @@
 ﻿using IoTSharp.Contracts;
 using IoTSharp.Data;
+using IoTSharp.Extensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -229,12 +230,20 @@ namespace IoTSharp.McpTools
         private Dictionary<string, object> ReadDeviceAttributes(Guid deviceId)
             => _context.AttributeLatest.AsNoTracking()
                 .Where(a => a.DeviceId == deviceId)
+                .ToList()
+                .Where(a => AttributeExposurePolicy.CanExposeValue(a.KeyName, includeSensitiveValues: false))
                 .ToDictionary(x => x.KeyName, x => x.ToObject());
 
         private object ReadDeviceAttribute(Guid deviceId, string attributeName)
         {
             var attribute = _context.AttributeLatest.AsNoTracking()
                 .FirstOrDefault(a => a.DeviceId == deviceId && a.KeyName == attributeName);
+            if (attribute is not null
+                && !AttributeExposurePolicy.CanExposeValue(attribute.KeyName, includeSensitiveValues: false))
+            {
+                return null;
+            }
+
             return attribute?.ToObject();
         }
 
