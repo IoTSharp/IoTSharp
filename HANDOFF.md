@@ -1,5 +1,12 @@
 # IoTSharp 本次路线规划交接
 
+## 2026-12-07（Asia/Shanghai）#101 MCP scope 门禁推进
+
+- #101 修正 MCP API key scope 查询，改用 CustomerId/TenantId 标量范围，owner 或 AISettings 缺失时 fail-closed，并排除软删除设备。
+- 保留旧按名称工具作为兼容入口，重复名称或无对象返回空结果；新增按稳定设备 ID读取状态、全部属性和单个属性的 MCP 工具，跨范围设备返回空结果。
+- 新增 SQLite provider profile 回归测试，覆盖 CustomerAdmin、TenantAdmin、同名种子、跨租户设备、软删除设备和孤儿 API key 的授权查询。测试结果为 1/1 PASS，Release 编译通过，0 个错误。
+- 本批只验证本地控制面授权查询，不实现持久化 MCP AuditLog，也未覆盖 MCP JSON-RPC 工具级回归、分页/稳定 ID边界或生产跨租户探测和审计回读。O1 仍为 `🚧`，O2 到 O4 为 `⬜`，O5 保持 `⏸️`。
+
 ## 2026-12-06（Asia/Shanghai）#105 查询合同与 #100 递归 CI 门禁推进
 
 - 继续 O1 生产启用前的正确性门禁，未创建或修改 Product、Asset、Device 生产对象，也未启动 O2 到 O5 现场操作。

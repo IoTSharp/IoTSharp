@@ -47,36 +47,90 @@ namespace IoTSharp.McpTools
             return data;
         }
 
+        /// <summary>
+        /// 分页读取当前 MCP API key 可见的设备，并返回稳定设备 ID。
+        /// </summary>
+        /// <param name="offset">页索引，从 0 开始。</param>
+        /// <param name="limit">每页条数，范围为 1 到 100。</param>
+        /// <param name="_server">MCP 服务上下文。</param>
+        /// <returns>当前授权范围内的一页设备。</returns>
+        [McpServerTool(Name = "DevicesListPaged"), Description("Get a page of devices with stable IDs.")]
+        public List<MCPDeviceDto> DevicesListPaged(int offset, int limit, McpServer _server)
+        {
+            offset = Math.Max(offset, 0);
+            limit = Math.Clamp(limit < 1 ? 10 : limit, 1, 100);
+            return QueryByApiKey(_server)
+                .OrderBy(device => device.Id)
+                .Skip(offset * limit)
+                .Take(limit)
+                .Select(device => new MCPDeviceDto(device.Name, device.Id, device.DeviceType))
+                .ToList();
+        }
+
         private IQueryable<Device> QueryByApiKey(McpServer _server)
         {
-            IQueryable<Device> query = null;
-            var _API_KEY = _server.ServerOptions.Capabilities!.Experimental["API_KEY"].ToString();
-            var ais = _context.AISettings.FirstOrDefault(a => a.MCP_API_KEY == _API_KEY);
-            if (ais == null || !ais.Enable)
+            var apiKey = _server.ServerOptions.Capabilities?.Experimental is { } experimental
+                && experimental.TryGetValue("API_KEY", out var value)
+                ? value?.ToString()
+                : null;
+            return QueryByApiKey(apiKey);
+        }
+
+        /// <summary>
+        /// 根据 MCP API key 构造经过租户或客户范围限制的设备查询。
+        /// </summary>
+        /// <param name="apiKey">MCP API key。</param>
+        /// <returns>仅包含启用设备且属于 key 所属范围的查询。</returns>
+        /// <exception cref="UnauthorizedAccessException">API key 无效、禁用或找不到所属租户/客户时抛出。</exception>
+        internal IQueryable<Device> QueryByApiKey(string apiKey)
+        {
+            if (string.IsNullOrWhiteSpace(apiKey))
             {
                 throw new UnauthorizedAccessException("API_KEY is not valid");
             }
-            else
-            {
 
-                if (ais.Role == UserRole.CustomerAdmin)
-                {
-                    var qc = from c in _context.Customer.Include(c1 => c1.AISettings) where c.AISettings.Id == ais.Id select c;
-                    var customer = qc.FirstOrDefault();
-                    query = from c in _context.Device.Include(c => c.Customer) where c.Customer == customer select c;
-                }
-                else if (ais.Role == UserRole.TenantAdmin)
-                {
-                    var qt = from t in _context.Tenant.Include(t1 => t1.AISettings) where t.AISettings.Id == ais.Id select t;
-                    var tenant = qt.FirstOrDefault();
-                    query = from c in _context.Device.Include(c => c.Tenant) where c.Tenant == tenant select c;
-                }
-                else
-                {
-                    throw new ArgumentException($"The role {ais.Role} is not valid");
-                }
+            var settings = _context.AISettings.AsNoTracking()
+                .Where(a => a.MCP_API_KEY == apiKey)
+                .Take(2)
+                .ToList();
+            if (settings.Count != 1 || !settings[0].Enable)
+            {
+                throw new UnauthorizedAccessException("API_KEY is not valid");
             }
-            return query;
+
+            var ais = settings[0];
+
+            if (ais.Role == UserRole.CustomerAdmin)
+            {
+                var customerId = _context.Customer.AsNoTracking()
+                    .Where(c => !c.Deleted && c.AISettings != null && c.AISettings.Id == ais.Id)
+                    .Select(c => (Guid?)c.Id)
+                    .SingleOrDefault();
+                if (!customerId.HasValue)
+                {
+                    throw new UnauthorizedAccessException("API_KEY owner is not valid");
+                }
+
+                return _context.Device.AsNoTracking()
+                    .Where(c => !c.Deleted && c.CustomerId == customerId.Value);
+            }
+
+            if (ais.Role == UserRole.TenantAdmin)
+            {
+                var tenantId = _context.Tenant.AsNoTracking()
+                    .Where(t => !t.Deleted && t.AISettings != null && t.AISettings.Id == ais.Id)
+                    .Select(t => (Guid?)t.Id)
+                    .SingleOrDefault();
+                if (!tenantId.HasValue)
+                {
+                    throw new UnauthorizedAccessException("API_KEY owner is not valid");
+                }
+
+                return _context.Device.AsNoTracking()
+                    .Where(c => !c.Deleted && c.TenantId == tenantId.Value);
+            }
+
+            throw new ArgumentException($"The role {ais.Role} is not valid");
         }
 
         /// <summary>
@@ -89,11 +143,21 @@ namespace IoTSharp.McpTools
         public bool? GetDeviceStatus([Description("name of device")] string deviceName, McpServer _server)
         {
             var query = QueryByApiKey(_server);
-            var f = from c in query where c.Name == deviceName select c;
-            var devid = f.FirstOrDefault()?.Id;
-            var al = from a in _context.AttributeLatest where devid == a.DeviceId && (a.KeyName == Constants._Active) select a;
-            var result = (bool)(al.FirstOrDefault()?.Value_Boolean);
-            return result;
+            var deviceId = ResolveUniqueDeviceId(query, deviceName);
+            return deviceId.HasValue ? ReadDeviceStatus(deviceId.Value) : null;
+        }
+
+        /// <summary>
+        /// 按稳定设备 ID 读取当前连接状态，跨范围或软删除设备返回空值。
+        /// </summary>
+        /// <param name="deviceId">设备 ID。</param>
+        /// <param name="_server">MCP 服务上下文。</param>
+        /// <returns>设备状态，没有可见设备或状态属性时返回空值。</returns>
+        [McpServerTool, Description("Get the current connection status of a device by stable ID.")]
+        public bool? GetDeviceStatusById(Guid deviceId, McpServer _server)
+        {
+            var device = QueryByApiKey(_server).FirstOrDefault(c => c.Id == deviceId);
+            return device is null ? null : ReadDeviceStatus(device.Id);
         }
 
         /// <summary>
@@ -108,11 +172,21 @@ namespace IoTSharp.McpTools
             , McpServer _server)
         {
             var query = QueryByApiKey(_server);
-            var f = from c in query where c.Name == deviceName select c;
-            var devid = f.FirstOrDefault()?.Id;
-            var al = from a in _context.AttributeLatest where devid == a.DeviceId select a;// new KeyValuePair<string,object>( a.KeyName,a.ToObject());
-            var result = al.ToDictionary(x => x.KeyName, x => x.ToObject());
-            return result;
+            var deviceId = ResolveUniqueDeviceId(query, deviceName);
+            return deviceId.HasValue ? ReadDeviceAttributes(deviceId.Value) : new Dictionary<string, object>();
+        }
+
+        /// <summary>
+        /// 按稳定设备 ID读取当前属性快照，跨范围或软删除设备返回空字典。
+        /// </summary>
+        /// <param name="deviceId">设备 ID。</param>
+        /// <param name="_server">MCP 服务上下文。</param>
+        /// <returns>设备当前属性快照。</returns>
+        [McpServerTool, Description("Get device attributes by stable ID.")]
+        public Dictionary<string, object> GetDeviceAttributesById(Guid deviceId, McpServer _server)
+        {
+            var device = QueryByApiKey(_server).FirstOrDefault(c => c.Id == deviceId);
+            return device is null ? new Dictionary<string, object>() : ReadDeviceAttributes(device.Id);
         }
 
         /// <summary>
@@ -128,10 +202,49 @@ namespace IoTSharp.McpTools
             [Description("name of attribute")] string attributeName, McpServer _server)
         {
             var query = QueryByApiKey(_server);
-            var f = from c in query where c.Name == deviceName select c;
-            var devid = f.FirstOrDefault()?.Id;
-            var al = from a in _context.AttributeLatest where devid == a.DeviceId && a.KeyName == attributeName select a;// new KeyValuePair<string,object>( a.KeyName,a.ToObject());
-            return al.FirstOrDefault()?.ToObject();
+            var deviceId = ResolveUniqueDeviceId(query, deviceName);
+            return deviceId.HasValue ? ReadDeviceAttribute(deviceId.Value, attributeName) : null;
+        }
+
+        /// <summary>
+        /// 按稳定设备 ID读取单个属性，跨范围或软删除设备返回空值。
+        /// </summary>
+        /// <param name="deviceId">设备 ID。</param>
+        /// <param name="attributeName">属性名称。</param>
+        /// <param name="_server">MCP 服务上下文。</param>
+        /// <returns>属性值，没有可见设备或属性时返回空值。</returns>
+        [McpServerTool, Description("Get a device attribute by stable ID.")]
+        public object GetDeviceAttributeById(Guid deviceId, string attributeName, McpServer _server)
+        {
+            var device = QueryByApiKey(_server).FirstOrDefault(c => c.Id == deviceId);
+            return device is null ? null : ReadDeviceAttribute(device.Id, attributeName);
+        }
+
+        private bool? ReadDeviceStatus(Guid deviceId)
+            => _context.AttributeLatest.AsNoTracking()
+                .Where(a => a.DeviceId == deviceId && a.KeyName == Constants._Active)
+                .Select(a => a.Value_Boolean)
+                .FirstOrDefault();
+
+        private Dictionary<string, object> ReadDeviceAttributes(Guid deviceId)
+            => _context.AttributeLatest.AsNoTracking()
+                .Where(a => a.DeviceId == deviceId)
+                .ToDictionary(x => x.KeyName, x => x.ToObject());
+
+        private object ReadDeviceAttribute(Guid deviceId, string attributeName)
+        {
+            var attribute = _context.AttributeLatest.AsNoTracking()
+                .FirstOrDefault(a => a.DeviceId == deviceId && a.KeyName == attributeName);
+            return attribute?.ToObject();
+        }
+
+        private static Guid? ResolveUniqueDeviceId(IQueryable<Device> query, string deviceName)
+        {
+            var ids = query.Where(c => c.Name == deviceName)
+                .Select(c => c.Id)
+                .Take(2)
+                .ToList();
+            return ids.Count == 1 ? ids[0] : null;
         }
     }
 }
