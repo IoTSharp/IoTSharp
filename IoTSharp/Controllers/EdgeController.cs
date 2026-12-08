@@ -71,7 +71,6 @@ namespace IoTSharp.Controllers
             query.Limit = query.Limit < 5 ? 5 : query.Limit;
 
             var gateways = await _context.Device
-                .Include(c => c.DeviceIdentity)
                 .Include(c => c.Customer)
                 .Include(c => c.Tenant)
                 .Where(c => c.Customer.Id == profile.Customer && c.Tenant.Id == profile.Tenant && !c.Deleted && c.DeviceType == DeviceType.Gateway)
@@ -81,7 +80,6 @@ namespace IoTSharp.Controllers
 
             var nodes = await _context.EdgeNodes
                 .Include(c => c.Gateway)
-                .ThenInclude(c => c.DeviceIdentity)
                 .Where(c => c.CustomerId == profile.Customer && c.TenantId == profile.Tenant && !c.Deleted && !c.Gateway.Deleted && c.Gateway.DeviceType == DeviceType.Gateway)
                 .ToListAsync();
 
@@ -113,7 +111,6 @@ namespace IoTSharp.Controllers
         {
             var profile = this.GetUserProfile();
             var gateway = await _context.Device
-                .Include(c => c.DeviceIdentity)
                 .Include(c => c.Customer)
                 .Include(c => c.Tenant)
                 .FirstOrDefaultAsync(c => c.Id == id && c.Customer.Id == profile.Customer && c.Tenant.Id == profile.Tenant && !c.Deleted && c.DeviceType == DeviceType.Gateway);
@@ -312,7 +309,7 @@ namespace IoTSharp.Controllers
             var gateway = await GetGatewayByAccessTokenAsync(access_token);
             if (gateway == null)
             {
-                return Ok(new ApiResult<EdgeRegistrationResultDto>(ApiCode.NotFoundDevice, $"{access_token} not a gateway's access token", null));
+                return Ok(new ApiResult<EdgeRegistrationResultDto>(ApiCode.NotFoundDevice, "gateway access token not found", null));
             }
 
             var now = DateTime.UtcNow;
@@ -377,7 +374,7 @@ namespace IoTSharp.Controllers
             var gateway = await GetGatewayByAccessTokenAsync(access_token);
             if (gateway == null)
             {
-                return Ok(new ApiResult(ApiCode.NotFoundDevice, $"{access_token} not a gateway's access token"));
+                return Ok(new ApiResult(ApiCode.NotFoundDevice, "gateway access token not found"));
             }
 
             if (request != null && !IsSupportedEdgeRuntimeContract(request.ContractVersion))
@@ -455,7 +452,7 @@ namespace IoTSharp.Controllers
             var gateway = await GetGatewayByAccessTokenAsync(access_token);
             if (gateway == null)
             {
-                return Ok(new ApiResult(ApiCode.NotFoundDevice, $"{access_token} not a gateway's access token"));
+                return Ok(new ApiResult(ApiCode.NotFoundDevice, "gateway access token not found"));
             }
 
             if (request != null && !IsSupportedEdgeCapabilityContract(request.ContractVersion))
@@ -606,7 +603,7 @@ namespace IoTSharp.Controllers
             var gateway = await GetGatewayByAccessTokenAsync(access_token);
             if (gateway == null)
             {
-                return Ok(new ApiResult<EdgeCollectionConfigurationDto>(ApiCode.NotFoundDevice, $"{access_token} not a gateway's access token", null));
+                return Ok(new ApiResult<EdgeCollectionConfigurationDto>(ApiCode.NotFoundDevice, "gateway access token not found", null));
             }
 
             var pullResult = await PullCollectionConfigForGatewayAsync(gateway.Id);
@@ -622,7 +619,7 @@ namespace IoTSharp.Controllers
             var gateway = await GetGatewayByAccessTokenAsync(access_token);
             if (gateway == null)
             {
-                return Ok(new ApiResult<EdgeCollectionConfigurationPullResultDto>(ApiCode.NotFoundDevice, $"{access_token} not a gateway's access token", null));
+                return Ok(new ApiResult<EdgeCollectionConfigurationPullResultDto>(ApiCode.NotFoundDevice, "gateway access token not found", null));
             }
 
             var pullResult = await PullCollectionConfigForGatewayAsync(gateway.Id);
@@ -645,7 +642,6 @@ namespace IoTSharp.Controllers
         private async Task<Device> GetGatewayForProfileAsync(Guid id, Guid tenantId, Guid customerId)
         {
             return await _context.Device
-                .Include(c => c.DeviceIdentity)
                 .FirstOrDefaultAsync(c => c.Id == id && c.Customer.Id == customerId && c.Tenant.Id == tenantId && !c.Deleted && c.DeviceType == DeviceType.Gateway);
         }
 
@@ -1319,7 +1315,6 @@ namespace IoTSharp.Controllers
 
             var node = await _context.EdgeNodes
                 .Include(c => c.Gateway)
-                .ThenInclude(c => c.DeviceIdentity)
                 .FirstOrDefaultAsync(c => c.GatewayId == gateway.Id && !c.Deleted);
 
             if (node != null)
@@ -1333,10 +1328,9 @@ namespace IoTSharp.Controllers
                 return node;
             }
 
-            if (gateway.Tenant == null || gateway.Customer == null || gateway.DeviceIdentity == null)
+            if (gateway.Tenant == null || gateway.Customer == null)
             {
                 gateway = await _context.Device
-                    .Include(c => c.DeviceIdentity)
                     .Include(c => c.Customer)
                     .Include(c => c.Tenant)
                     .FirstOrDefaultAsync(c => c.Id == gateway.Id);
@@ -1387,7 +1381,8 @@ namespace IoTSharp.Controllers
                 Id = node.Id,
                 GatewayId = node.GatewayId,
                 Name = string.IsNullOrWhiteSpace(node.Name) ? gateway.Name : node.Name,
-                AccessToken = gateway.DeviceIdentity?.IdentityId,
+                // 管理端查询的认证凭据由设备身份接口单独提供。
+                AccessToken = null,
                 Timeout = gateway.Timeout,
                 Active = runtimeStatus.Active,
                 LastActivityDateTime = runtimeStatus.LastActivityDateTime,

@@ -16,6 +16,7 @@ using IoTSharp.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using EdgeTaskAuditLogDto = IoTSharp.Dtos.EdgeTaskAuditLogDto;
 
 namespace IoTSharp.Test.ReleaseCenter.Receipts;
 
@@ -70,6 +71,7 @@ public sealed class ReceiptProvenanceTests
         Assert.DoesNotContain("edge-runtime:", audit.UserName, StringComparison.OrdinalIgnoreCase);
         Assert.False(await db.AuditLog.AsNoTracking().AnyAsync(log => log.ObjectID == task.Request.TaskId
             && log.ActionName == "EdgeTaskTerminalReceipt", cancellation.Token));
+        await AssertAuditReadbackAsync(management, audit, cancellation.Token);
     }
 
     /// <summary>
@@ -82,6 +84,10 @@ public sealed class ReceiptProvenanceTests
         using var management = CreateClient();
         var task = await PrepareRunningTaskAsync(management, cancellation.Token);
         using var runtime = CreateClient();
+        using var anonymousResponse = await runtime.PostAsJsonAsync(
+            "/api/EdgeTask/Receipt", CreateTerminalReceipt(task.Request, ManagementSource), cancellation.Token);
+        Assert.Equal((int)ApiCode.InValidData, (await ReadApiResultAsync<EdgeTaskReceiptDto>(anonymousResponse, cancellation.Token)).Code);
+
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/EdgeTask/Receipt")
         {
             Content = JsonContent.Create(CreateTerminalReceipt(task.Request, ManagementSource))
@@ -102,6 +108,7 @@ public sealed class ReceiptProvenanceTests
         Assert.StartsWith("edge-runtime:", audit.UserName);
         Assert.False(await db.AuditLog.AsNoTracking().AnyAsync(log => log.ObjectID == task.Request.TaskId
             && log.ActionName == "EdgeTaskManagementReceipt", cancellation.Token));
+        await AssertAuditReadbackAsync(management, audit, cancellation.Token);
     }
 
     /// <summary>
@@ -306,6 +313,24 @@ public sealed class ReceiptProvenanceTests
         AssertProvenance(JsonSerializer.Deserialize<EdgeTaskReceiptDto>(receipt.Payload, JsonOptions)!.Metadata, source, actorId);
         var task = await context.EdgeTasks.AsNoTracking().SingleAsync(item => item.Id == taskId, cancellationToken);
         AssertProvenance(JsonSerializer.Deserialize<EdgeTaskReceiptDto>(task.LastReceiptPayload, JsonOptions)!.Metadata, source, actorId);
+    }
+
+    /// <summary>
+    /// 通过授权管理端接口回读刚持久化的审计，核对任务、动作和操作者。
+    /// </summary>
+    /// <param name="management">当前任务范围内的管理客户端。</param>
+    /// <param name="audit">从数据库核对过主体 ID 的审计记录。</param>
+    /// <param name="cancellationToken">测试墙钟取消信号。</param>
+    private static async Task AssertAuditReadbackAsync(HttpClient management, AuditLog audit, CancellationToken cancellationToken)
+    {
+        using var response = await management.GetAsync($"/api/EdgeTask/{audit.ObjectID}/Audit", cancellationToken);
+        var result = await ReadApiResultAsync<List<EdgeTaskAuditLogDto>>(response, cancellationToken);
+        Assert.Equal((int)ApiCode.Success, result.Code);
+        var row = Assert.Single(result.Data!, item => item.ActionName == audit.ActionName);
+        Assert.Equal(audit.Id, row.Id);
+        Assert.Equal(audit.ObjectID, row.TaskId);
+        Assert.Equal(audit.UserName, row.UserName);
+        Assert.Equal(nameof(EdgeTaskStatus.Succeeded), row.ActionResult);
     }
 
     /// <summary>

@@ -277,16 +277,23 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
     public async Task EdgeRuntime_CanRegisterHeartbeatReportCapabilitiesAndPullCollectionConfig()
     {
         using var client = Fixture.CreateClient();
-        var created = await Fixture.CreateDeviceAsync(client, $"edge-{Guid.NewGuid():N}", DeviceType.Gateway);
+        using var runtime = Fixture.CreateClient();
+        var gatewayName = $"edge-{Guid.NewGuid():N}";
+        var created = await Fixture.CreateDeviceAsync(client, gatewayName, DeviceType.Gateway);
         var deviceId = created.Data!.Id;
-        var token = await Fixture.GetDeviceAccessTokenAsync(client, deviceId);
+        var identity = await GetApiResultAsync<DeviceIdentity>(client, $"/api/Devices/{deviceId}/Identity");
+        Assert.Equal((int)ApiCode.Success, identity.Code);
+        Assert.Equal(IdentityType.AccessToken, identity.Data!.IdentityType);
+        var token = identity.Data.IdentityId;
+        Assert.False(string.IsNullOrWhiteSpace(token));
+        var instanceId = Guid.NewGuid().ToString("N");
 
-        var register = await client.PostAsJsonAsync($"/api/Edge/{token}/Register", new EdgeRegistrationDto
+        using var register = await runtime.PostAsJsonAsync($"/api/Edge/{token}/Register", new EdgeRegistrationDto
         {
             RuntimeType = "iotedge-csharp-aot",
             RuntimeName = "test-edge",
             Version = "1.0.0-test",
-            InstanceId = Guid.NewGuid().ToString("N"),
+            InstanceId = instanceId,
             Platform = "test",
             HostName = "test-host",
             IpAddress = "127.0.0.1",
@@ -299,7 +306,7 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.Equal(deviceId, registerResult.Data.EdgeNodeId);
         Assert.Equal(deviceId, registerResult.Data.GatewayId);
 
-        var heartbeat = await client.PostAsJsonAsync($"/api/Edge/{token}/Heartbeat", new EdgeHeartbeatDto
+        using var heartbeat = await runtime.PostAsJsonAsync($"/api/Edge/{token}/Heartbeat", new EdgeHeartbeatDto
         {
             Status = "Running",
             Healthy = true,
@@ -307,9 +314,9 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
             IpAddress = "127.0.0.2",
             Metrics = new Dictionary<string, object> { ["cpu"] = 0.25 }
         });
-        await ReadApiResultAsync<object>(heartbeat);
+        Assert.Equal((int)ApiCode.Success, (await ReadApiResultAsync<object>(heartbeat)).Code);
 
-        var capabilities = await client.PostAsJsonAsync($"/api/Edge/{token}/Capabilities", new EdgeCapabilityReportDto
+        using var capabilities = await runtime.PostAsJsonAsync($"/api/Edge/{token}/Capabilities", new EdgeCapabilityReportDto
         {
             ContractVersion = EdgeNodeContractVersions.EdgeCapabilityV1,
             Protocols = ["modbus"],
@@ -338,16 +345,17 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
             ],
             Metadata = new Dictionary<string, object> { ["driver"] = "test" }
         });
-        await ReadApiResultAsync<object>(capabilities);
+        Assert.Equal((int)ApiCode.Success, (await ReadApiResultAsync<object>(capabilities)).Code);
 
         await Fixture.AuthorizeClientAsync(client);
-        var listed = await GetApiResultAsync<PagedData<EdgeNodeDto>>(client, "/api/Edge?limit=10");
+        var listed = await GetApiResultAsync<PagedData<EdgeNodeDto>>(client, $"/api/Edge?name={gatewayName}&limit=10");
         Assert.NotNull(listed);
         Assert.Equal((int)ApiCode.Success, listed!.Code);
         Assert.NotNull(listed.Data);
         var edgeRow = Assert.Single(listed.Data!.rows, x => x.Id == deviceId);
         Assert.Equal("Running", edgeRow.Status);
         Assert.True(edgeRow.Healthy);
+        Assert.Null(edgeRow.AccessToken);
         Assert.Equal("Running", edgeRow.RuntimeStatus.Status);
         Assert.True(edgeRow.RuntimeStatus.Healthy);
         Assert.Equal(EdgeNodeContractVersions.EdgeCapabilityV1, edgeRow.Capability.ContractVersion);
@@ -363,11 +371,21 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.NotNull(runtimeStatus.Data);
         Assert.Equal(deviceId, runtimeStatus.Data!.EdgeNodeId);
         Assert.Equal(deviceId, runtimeStatus.Data.GatewayId);
+        Assert.Equal(instanceId, runtimeStatus.Data.InstanceId);
+        Assert.Equal("iotedge-csharp-aot", runtimeStatus.Data.RuntimeType);
+        Assert.Equal("test-edge", runtimeStatus.Data.RuntimeName);
+        Assert.Equal("1.0.0-test", runtimeStatus.Data.Version);
+        Assert.Equal("test-host", runtimeStatus.Data.HostName);
         Assert.Equal("Running", runtimeStatus.Data.Status);
         Assert.Equal("127.0.0.2", runtimeStatus.Data.IpAddress);
         Assert.True(runtimeStatus.Data.Healthy);
         Assert.Equal(123, runtimeStatus.Data.UptimeSeconds);
-        Assert.True(runtimeStatus.Data.Metrics.ContainsKey("cpu"));
+        Assert.Equal(0.25, ToDouble(runtimeStatus.Data.Metrics["cpu"]));
+        Assert.NotNull(runtimeStatus.Data.LastRegistrationDateTime);
+        Assert.NotNull(runtimeStatus.Data.LastHeartbeatDateTime);
+        Assert.True(runtimeStatus.Data.LastHeartbeatDateTime >= runtimeStatus.Data.LastRegistrationDateTime);
+        Assert.Equal(runtimeStatus.Data.LastHeartbeatDateTime, edgeRow.RuntimeStatus.LastHeartbeatDateTime);
+        Assert.Equal(instanceId, edgeRow.RuntimeStatus.InstanceId);
 
         var capability = await GetApiResultAsync<EdgeCapabilityDto>(client, $"/api/Edge/{deviceId}/Capability");
         Assert.NotNull(capability);
@@ -375,9 +393,22 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.NotNull(capability.Data);
         Assert.Equal(deviceId, capability.Data!.EdgeNodeId);
         Assert.Equal(deviceId, capability.Data.GatewayId);
+        Assert.Equal(instanceId, capability.Data.InstanceId);
         Assert.Equal(EdgeNodeContractVersions.EdgeCapabilityV1, capability.Data.ContractVersion);
         Assert.Contains("collection", capability.Data.Features);
+        Assert.Contains(ReportTriggerType.OnChange, capability.Data.SupportedReportTriggers);
+        var taskCapability = Assert.Single(capability.Data.TaskCapabilities,
+            item => item.TaskType == nameof(EdgeTaskType.HealthProbe));
+        Assert.Equal(EdgeNodeContractVersions.EdgeTaskV1, taskCapability.ContractVersion);
+        Assert.False(taskCapability.SupportsProgress);
         Assert.Contains(capability.Data.CompatibleContracts, contract => contract.ContractVersion == EdgeNodeContractVersions.EdgeTaskV1);
+
+        var detail = await GetApiResultAsync<EdgeNodeDto>(client, $"/api/Edge/{deviceId}");
+        Assert.Equal((int)ApiCode.Success, detail.Code);
+        Assert.Null(detail.Data!.AccessToken);
+        Assert.Equal(edgeRow.GatewayId, detail.Data.GatewayId);
+        Assert.Equal(instanceId, detail.Data.RuntimeStatus.InstanceId);
+        Assert.Equal(capability.Data.ContractVersion, detail.Data.Capability.ContractVersion);
 
         var templateId = Guid.NewGuid();
         var saveConfig = await client.PutAsJsonAsync($"/api/Edge/{deviceId}/CollectionConfig", new EdgeCollectionConfigurationUpdateDto
@@ -506,6 +537,29 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.Equal(versionRow.ConfigurationHash, activeAssignment.ConfigurationHash);
         Assert.Equal("ProductCollectionTemplate", activeAssignment.SourceType);
         Assert.Equal(templateId.ToString("D"), activeAssignment.SourceId);
+
+        var runtimePull = await GetApiResultAsync<EdgeCollectionConfigurationPullResultDto>(
+            runtime, $"/api/Edge/{token}/CollectionConfig/Pull");
+        Assert.Equal((int)ApiCode.Success, runtimePull.Code);
+        Assert.Equal(deviceId, runtimePull.Data!.GatewayId);
+        Assert.Equal(deviceId, runtimePull.Data.EdgeNodeId);
+        Assert.Equal(versionRow.Id, runtimePull.Data.ConfigurationVersionId);
+        Assert.Equal(versionRow.Version, runtimePull.Data.ConfigurationVersion);
+        Assert.Equal(versionRow.ConfigurationHash, runtimePull.Data.ConfigurationHash);
+        Assert.Equal(activeAssignment.Id, runtimePull.Data.Assignment!.Id);
+        Assert.Equal("boiler-modbus", Assert.Single(runtimePull.Data.Configuration.Tasks).TaskKey);
+
+        var status = await GetApiResultAsync<EdgeCollectionVersionStatusDto>(client, $"/api/Edge/{deviceId}/CollectionVersionStatus");
+        Assert.Equal((int)ApiCode.Success, status.Code);
+        Assert.Equal(activeAssignment.Id, status.Data!.AssignmentId);
+        Assert.Equal(versionRow.Id, status.Data.TargetConfigurationVersionId);
+        Assert.Equal(versionRow.Version, status.Data.TargetConfigurationVersion);
+        Assert.Equal(versionRow.ConfigurationHash, status.Data.TargetConfigurationHash);
+        Assert.Equal(runtimePull.Data.PulledAt, status.Data.LastPulledAt);
+        Assert.Null(status.Data.CurrentConfigurationVersion);
+        Assert.Empty(status.Data.CurrentConfigurationHash);
+        Assert.True(status.Data.HasDifference);
+        Assert.False(status.Data.IsTargetApplied);
     }
 
     /// <summary>验证 EdgeTask_CanDispatchPullAcceptAndRejectInvalidTransition 对应的测试场景。</summary>
@@ -651,10 +705,8 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
     /// <summary>封装 ReadApiResultAsync 使用的测试辅助逻辑。</summary>
     private static async Task<ApiResult<T>> ReadApiResultAsync<T>(HttpResponseMessage response)
     {
-        var body = await response.Content.ReadAsStringAsync();
-        var headers = string.Join("; ", response.Headers.Select(header => $"{header.Key}={string.Join(",", header.Value)}"));
-        var contentHeaders = string.Join("; ", response.Content.Headers.Select(header => $"{header.Key}={string.Join(",", header.Value)}"));
-        Assert.True(response.IsSuccessStatusCode, $"{response.RequestMessage?.Method} {response.RequestMessage?.RequestUri} => {(int)response.StatusCode} {response.ReasonPhrase}; Headers=[{headers}]; ContentHeaders=[{contentHeaders}]: {body}");
+        // 执行端请求路径可能携带凭据，失败时只输出 HTTP 方法和状态码。
+        Assert.True(response.IsSuccessStatusCode, $"{response.RequestMessage?.Method} returned HTTP {(int)response.StatusCode}.");
 
         var result = await response.Content.ReadFromJsonAsync<ApiResult<T>>();
         Assert.NotNull(result);

@@ -42,7 +42,6 @@ using Quartz.AspNetCore;
 using SonnetDB.Quartz;
 using Storage.Net;
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -202,6 +201,8 @@ namespace IoTSharp
             }));
             services.AddLogging(loggingBuilder =>
                 {
+                    // 请求开始和结束日志由宿主在路由前生成，可能包含路径中的认证凭据。
+                    loggingBuilder.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
                     loggingBuilder.AddRinLogger();
                     loggingBuilder.AddPrettyConsole();
                 }
@@ -374,18 +375,10 @@ namespace IoTSharp
                 });
             }
 
-            services.AddMcpServer()
+            services.AddHttpContextAccessor();
+            services.AddMcpServer(options => options.InitializationTimeout = TimeSpan.FromSeconds(600))
              .WithHttpTransport(options =>
              {
-                 options.ConfigureSessionOptions += async (context, serverOptions, token) =>
-                 {
-                     var api_key = context.Request.RouteValues["api_key"]?.ToString()?.ToLower() ?? "none";
-                     serverOptions.InitializationTimeout = TimeSpan.FromSeconds(600);
-                     serverOptions.Capabilities!.Experimental = new Dictionary<string, object>();
-                     serverOptions.Capabilities.Experimental.Add("API_KEY", api_key);
-                     await Task.CompletedTask;
-                 };
-
                  options.Stateless = true;
              })
              .WithPromptsFromAssembly()

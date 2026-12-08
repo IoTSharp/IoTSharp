@@ -1,5 +1,12 @@
 # IoTSharp 本次路线规划交接
 
+## 2026-12-09（Asia/Shanghai）#101/#106 和 O2 至 O4 本地回归
+
+- #101 修复 MCP HTTP 初始化回调访问未初始化的 Capabilities 导致 HTTP 500。路由 API key 由工具从当前 HTTP 请求读取，初始化响应的能力声明不含凭据。SQLite HTTP 回归覆盖 tools/list、tools/call、稳定 ID、分页、重名、缺失对象和两个种子租户的双向隔离。
+- #106 完成 Asset 设备关系、Edge 列表和详情凭据脱敏。Edge 接入向导从设备身份入口读取 AccessToken，示例 URL 使用占位符。设备和 Edge 的无效令牌响应保持 HTTP 状态及业务码，RPC 应用日志记录安全的设备标识和错误类型。设备管理身份数据、Product token 管理详情及 Edge 注册成功响应仍是现有兼容出口。
+- O2/O3 增加运行时和管理端读回、版本与哈希、回执认证主体和审计。O4 覆盖三批软件发布的暂停、恢复、确认及审计，修正 CurrentBatchNo 将未下发批次计入的问题。配置回滚核对唯一有效 assignment 及版本 ID、哈希与审计。
+- Release 定向回归 68/68 PASS，0 跳过。Vue 接入向导通过 SFC 解析、脚本和模板编译。现场业务、真实运行时、真实点位、观察窗口及真实发布和回滚继续登记在[最终验证路线图](docs/roadmaps/final-validation-roadmap.md)。持久化 MCP AuditLog 与生产回读仍待独立验证。
+
 ## 2026-12-08（Asia/Shanghai）O1 #101/#104/#106/#110/#111 推进
 
 - 继续按 O1 → O2 → O3 → O4 → O5 顺序推进，未创建或修改真实 Product、Asset、Device 生产对象，未启动现场、部署、灰度或回滚操作。

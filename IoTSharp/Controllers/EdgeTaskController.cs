@@ -1874,7 +1874,7 @@ namespace IoTSharp.Controllers
             plan.RunningTaskCount = tasks.Count(IsActiveReleaseTaskStatus);
             plan.SucceededTaskCount = tasks.Count(item => item.Status is ReleaseTaskStatus.Succeeded or ReleaseTaskStatus.RolledBack);
             plan.FailedTaskCount = tasks.Count(IsFailedReleaseTaskStatus);
-            plan.CurrentBatchNo = tasks.Count == 0 ? plan.CurrentBatchNo : Math.Max(plan.CurrentBatchNo, tasks.Max(item => item.BatchNo));
+            plan.CurrentBatchNo = tasks.Where(item => item.EdgeTaskId.HasValue).Select(item => item.BatchNo).DefaultIfEmpty(0).Max();
             plan.UpdatedAt = normalizedAt;
             plan.UpdatedBy = "edge-task-receipt";
 

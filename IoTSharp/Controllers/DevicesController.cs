@@ -1200,18 +1200,17 @@ namespace IoTSharp.Controllers
         public async Task<ActionResult<string>> Rpc(string access_token, string method, int timeout, object args)
         {
             ActionResult<string> result = null;
-            _logger.LogInformation($"RPC  access_token:{access_token}   method:{method}  timeout: {timeout}  ");
             var (ok, dev) = _context.GetDeviceByToken(access_token);
             if (ok)
             {
-                _logger.LogInformation($"RPC 通过 access_token:{access_token}  无法找到设备。  ");
-                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, $"{access_token} not a device's access token", new Dic(new DicKV[] { new DicKV("access_token", access_token) })));
+                _logger.LogInformation("RPC device authentication failed");
+                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, "device access token not found", null));
             }
             else
             {
                 try
                 {
-                    _logger.LogInformation($"RPC 通过 access_token:{access_token}  找到设备{dev.Name}  ");
+                    _logger.LogInformation("RPC request accepted for device {DeviceId}", dev.Id);
                     var rpcClient = new RpcClient(_mqtt, _logger);
                     var _timeout = TimeSpan.FromSeconds(timeout);
                     var qos = MqttQualityOfServiceLevel.AtMostOnce;
@@ -1230,18 +1229,18 @@ namespace IoTSharp.Controllers
                         response = await rpcClient.ExecuteAsync(_timeout, dev.Id.ToString(), method, payload, qos);
                     }
                     await rpcClient.DisconnectAsync();
-                    _logger.LogInformation($"RPC  设备{dev.Name} 调用完成 {System.Text.Encoding.UTF8.GetString(response)}");
+                    _logger.LogInformation("RPC completed for device {DeviceId}", dev.Id);
                     result = Ok(System.Text.Encoding.UTF8.GetString(response));
                 }
-                catch (MqttCommunicationTimedOutException ex1)
+                catch (MqttCommunicationTimedOutException)
                 {
-                    _logger.LogError(ex1, $"{dev.Id} RPC Timeout {ex1.Message}");
-                    result = Ok(new ApiResult(ApiCode.RPCTimeout, $"{dev.Name} RPC Timeout {ex1.Message}"));
+                    _logger.LogWarning("RPC timed out for device {DeviceId}", dev.Id);
+                    result = Ok(new ApiResult(ApiCode.RPCTimeout, "RPC timed out"));
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, $"{dev.Id} RPCFailed Timeout {ex.Message}");
-                    result = Ok(new ApiResult(ApiCode.RPCFailed, $"{dev.Id} RPCFailed {ex.Message}"));
+                    _logger.LogError("RPC failed for device {DeviceId}. ErrorType={ErrorType}", dev.Id, ex.GetType().Name);
+                    result = Ok(new ApiResult(ApiCode.RPCFailed, "RPC failed"));
                 }
             }
             return result;
@@ -1264,7 +1263,7 @@ namespace IoTSharp.Controllers
             var (ok, device) = _context.GetDeviceByToken(access_token);
             if (ok)
             {
-                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, $"{access_token} not a device's access token", new Dic(new DicKV[] { new DicKV("access_token", access_token) })));
+                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, "device access token not found", null));
             }
             else
             {
@@ -1293,7 +1292,7 @@ namespace IoTSharp.Controllers
             var (ok, device) = _context.GetDeviceByToken(access_token);
             if (ok)
             {
-                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, $"{access_token} not a device's access token", new Dic(new DicKV[] { new DicKV("access_token", access_token) })));
+                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, "device access token not found", null));
             }
             else
             {
@@ -1331,7 +1330,7 @@ namespace IoTSharp.Controllers
             var (ok, dev) = _context.GetDeviceByToken(access_token);
             if (ok)
             {
-                return Ok(new ApiResult(ApiCode.NotFoundDevice, $"{access_token} not a device's access token"));
+                return Ok(new ApiResult(ApiCode.NotFoundDevice, "device access token not found"));
             }
             else
             {
@@ -1359,7 +1358,7 @@ namespace IoTSharp.Controllers
 
             if (ok)
             {
-                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, $"{access_token} not a device's access token", new Dic(new DicKV[] { new DicKV("access_token", access_token) })));
+                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, "device access token not found", null));
             }
             else
             {
@@ -1406,7 +1405,7 @@ namespace IoTSharp.Controllers
             var (ok, _dev) = _context.GetDeviceByToken(access_token);
             if (ok)
             {
-                return NotFound(new ApiResult(ApiCode.NotFoundDevice, $"{access_token} not a gateway's access token"));
+                return NotFound(new ApiResult(ApiCode.NotFoundDevice, "gateway access token not found"));
             }
             else
             {
@@ -1439,7 +1438,7 @@ namespace IoTSharp.Controllers
             var (ok, _dev) = _context.GetDeviceByToken(access_token);
             if (ok)
             {
-                return NotFound(new ApiResult(ApiCode.NotFoundDevice, $"{access_token} not a gateway's access token"));
+                return NotFound(new ApiResult(ApiCode.NotFoundDevice, "gateway access token not found"));
             }
             else
             {

@@ -116,7 +116,6 @@ namespace IoTSharp.Controllers
                 .ToList();
             var deviceIds = grouped.Select(c => c.Key).ToList();
             var devices = _context.Device
-                .Include(c => c.DeviceIdentity)
                 .Where(c => deviceIds.Contains(c.Id)
                     && c.CustomerId == profile.Customer
                     && c.TenantId == profile.Tenant
@@ -131,7 +130,7 @@ namespace IoTSharp.Controllers
                     {
                         Id = device.Id,
                         Name = device.Name,
-                        DeviceIdentity = device.DeviceIdentity,
+                        DeviceIdentity = null,
                         DeviceType = device.DeviceType,
                         Timeout = device.Timeout,
                         Attrs = c.Where(r => r.DataCatalog == DataCatalog.AttributeLatest).Select(r => new ModelAssetAttrItem

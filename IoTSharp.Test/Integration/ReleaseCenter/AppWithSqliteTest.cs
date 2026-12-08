@@ -130,6 +130,11 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
                 $"/api/Asset/AssetRelations?assetid={asset.Id}");
             Assert.Equal(1, afterDuplicate.Data!.total);
             Assert.Equal(relation.Id, Assert.Single(afterDuplicate.Data.rows).Id);
+
+            var deviceRows = await GetApiResultAsync<PagedData<AssetDeviceItem>>(client,
+                $"/api/Asset/Relations?assetid={asset.Id}");
+            var deviceRow = Assert.Single(deviceRows.Data!.rows);
+            Assert.Null(deviceRow.DeviceIdentity);
         }
 
         /// <summary>验证 products_UpdatePersistsDefaultDeviceType 对应的测试场景。</summary>
@@ -547,14 +552,21 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             Assert.Equal(expectedSha256, parameters.RootElement.GetProperty("sha256").GetString());
         }
 
-        /// <summary>验证 ReleaseCenter_CreatePlanDispatchesGatewaySoftwareTaskAndTracksReceipts 对应的测试场景。</summary>
+        /// <summary>验证手动分批的软件发布可暂停、恢复，并持续记录执行回执和操作审计。</summary>
         [Fact]
         public async Task ReleaseCenter_CreatePlanDispatchesGatewaySoftwareTaskAndTracksReceipts()
         {
             using var client = _fixture.CreateClient();
+            using var runtimeClient = _fixture.CreateClient();
             var created = await _fixture.CreateDeviceAsync(client, $"sqlite-release-center-{Guid.NewGuid():N}", DeviceType.Gateway);
             var deviceId = created.Data!.Id;
             var token = await _fixture.GetDeviceAccessTokenAsync(client, deviceId);
+            var secondGateway = await _fixture.CreateDeviceAsync(client, $"sqlite-release-center-{Guid.NewGuid():N}", DeviceType.Gateway);
+            var secondGatewayId = secondGateway.Data!.Id;
+            var secondToken = await _fixture.GetDeviceAccessTokenAsync(client, secondGatewayId);
+            var thirdGateway = await _fixture.CreateDeviceAsync(client, $"sqlite-release-center-{Guid.NewGuid():N}", DeviceType.Gateway);
+            var thirdGatewayId = thirdGateway.Data!.Id;
+            var thirdToken = await _fixture.GetDeviceAccessTokenAsync(client, thirdGatewayId);
             await _fixture.AuthorizeClientAsync(client);
 
             var packageKey = $"iotedge-gateway-{Guid.NewGuid():N}";
@@ -586,11 +598,11 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
                 Description = "Release Center SQLite end-to-end test",
                 PlanType = ReleasePlanType.SoftwareUpdate,
                 PackageId = uploadResult.Data.Id,
-                ConfirmationPolicy = ReleaseConfirmationPolicy.None,
+                ConfirmationPolicy = ReleaseConfirmationPolicy.ManualBetweenBatches,
                 AutoStart = true,
                 Strategy = new ReleaseRolloutStrategyDto
                 {
-                    BatchSize = 0,
+                    BatchSize = 1,
                     ContinueOnFailure = false
                 },
                 Targets =
@@ -605,7 +617,9 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
                         {
                             ["scope"] = "sqlite"
                         }
-                    }
+                    },
+                    new ReleaseTargetDto { TargetType = ReleaseTargetType.Gateway, TargetId = secondGatewayId },
+                    new ReleaseTargetDto { TargetType = ReleaseTargetType.Gateway, TargetId = thirdGatewayId }
                 ],
                 Metadata = new Dictionary<string, string>
                 {
@@ -616,12 +630,15 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             Assert.Equal((int)ApiCode.Success, createResult.Code);
             Assert.NotNull(createResult.Data);
             Assert.Equal(ReleasePlanStatus.Running, createResult.Data!.Plan.Status);
-            Assert.Equal(1, createResult.Data.Plan.TotalTaskCount);
-            Assert.Equal(1, createResult.Data.Plan.PendingTaskCount);
-            var createdTask = Assert.Single(createResult.Data.Plan.Tasks);
+            Assert.Equal(1, createResult.Data.Plan.CurrentBatchNo);
+            Assert.Equal(3, createResult.Data.Plan.TotalTaskCount);
+            Assert.Equal(3, createResult.Data.Plan.PendingTaskCount);
+            var planUrl = $"/api/ReleaseCenter/Plans/{createResult.Data.Plan.Id}";
+            var createdTask = Assert.Single(createResult.Data.Plan.Tasks, task => task.BatchNo == 1);
             Assert.Equal(ReleaseTaskStatus.Pending, createdTask.Status);
             Assert.Equal(deviceId, createdTask.GatewayId.GetValueOrDefault());
             Assert.True(createdTask.EdgeTaskId.HasValue);
+            Assert.All(createResult.Data.Plan.Tasks.Where(task => task.BatchNo > 1), task => Assert.Null(task.EdgeTaskId));
             var edgeTask = Assert.Single(createResult.Data.EdgeTasks);
             Assert.Equal(EdgeTaskType.SoftwareUpdate, edgeTask.TaskType);
             Assert.Equal(createdTask.EdgeTaskId.GetValueOrDefault(), edgeTask.TaskId);
@@ -629,18 +646,19 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             Assert.Equal(createResult.Data.Plan.Id.ToString("D"), GetParameterString(edgeTask.Parameters, "releasePlanId"));
             Assert.Equal(createdTask.Id.ToString("D"), GetParameterString(edgeTask.Parameters, "releaseTaskId"));
 
-            var pulledTasks = await GetApiResultAsync<List<EdgeTaskRequestDto>>(client, $"/api/EdgeTask/Dispatch/{token}");
+            var pulledTasks = await GetApiResultAsync<List<EdgeTaskRequestDto>>(runtimeClient, $"/api/EdgeTask/Dispatch/{token}");
             Assert.Equal((int)ApiCode.Success, pulledTasks.Code);
             var pulledTask = Assert.Single(pulledTasks.Data!, task => task.TaskId == edgeTask.TaskId);
             Assert.Equal(EdgeTaskType.SoftwareUpdate, pulledTask.TaskType);
 
-            var sentPlan = await GetApiResultAsync<ReleasePlanDto>(client, $"/api/ReleaseCenter/Plans/{createResult.Data.Plan.Id}");
+            var sentPlan = await GetApiResultAsync<ReleasePlanDto>(client, planUrl);
             Assert.Equal((int)ApiCode.Success, sentPlan.Code);
-            var sentReleaseTask = Assert.Single(sentPlan.Data!.Tasks);
+            var sentReleaseTask = Assert.Single(sentPlan.Data!.Tasks, task => task.Id == createdTask.Id);
             Assert.Equal(ReleaseTaskStatus.Sent, sentReleaseTask.Status);
             Assert.Equal(ReleasePlanStatus.Running, sentPlan.Data.Status);
+            Assert.Equal(1, sentPlan.Data.CurrentBatchNo);
 
-            var accepted = await client.PostAsJsonAsync($"/api/EdgeTask/Dispatch/{token}/Accept", new EdgeTaskReceiptDto
+            using var accepted = await runtimeClient.PostAsJsonAsync($"/api/EdgeTask/Dispatch/{token}/Accept", new EdgeTaskReceiptDto
             {
                 ContractVersion = EdgeNodeContractVersions.EdgeTaskV1,
                 TaskId = edgeTask.TaskId,
@@ -649,69 +667,81 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             var acceptedResult = await ReadApiResultAsync<object>(accepted);
             Assert.Equal((int)ApiCode.Success, acceptedResult.Code);
 
-            var running = await client.PostAsJsonAsync("/api/EdgeTask/Receipt", new EdgeTaskReceiptDto
-            {
-                ContractVersion = EdgeNodeContractVersions.EdgeTaskV1,
-                TaskId = edgeTask.TaskId,
-                TargetType = pulledTask.Address.TargetType,
-                TargetKey = pulledTask.Address.TargetKey,
-                RuntimeType = EdgeRuntimeTypes.Gateway,
-                InstanceId = "sqlite-release-center-gateway",
-                Status = EdgeTaskStatus.Running,
-                Progress = 40,
-                Message = "installing",
-                ReportedAt = DateTime.UtcNow,
-                Result = new Dictionary<string, object>
-                {
-                    ["packageId"] = uploadResult.Data.Id,
-                    ["packageVersion"] = uploadResult.Data.Version,
-                    ["sha256"] = uploadResult.Data.Sha256
-                }
-            });
-            var runningResult = await ReadApiResultAsync<EdgeTaskReceiptDto>(running);
-            Assert.Equal((int)ApiCode.Success, runningResult.Code);
+            await ReportSoftwareTaskAsync(token, pulledTask, EdgeTaskStatus.Running, 40);
 
-            var runningPlan = await GetApiResultAsync<ReleasePlanDto>(client, $"/api/ReleaseCenter/Plans/{createResult.Data.Plan.Id}");
+            var runningPlan = await GetApiResultAsync<ReleasePlanDto>(client, planUrl);
             Assert.Equal((int)ApiCode.Success, runningPlan.Code);
-            var runningReleaseTask = Assert.Single(runningPlan.Data!.Tasks);
+            var runningReleaseTask = Assert.Single(runningPlan.Data!.Tasks, task => task.Id == createdTask.Id);
             Assert.Equal(ReleaseTaskStatus.Running, runningReleaseTask.Status);
             Assert.Equal(40, runningReleaseTask.Progress);
 
-            var succeeded = await client.PostAsJsonAsync("/api/EdgeTask/Receipt", new EdgeTaskReceiptDto
-            {
-                ContractVersion = EdgeNodeContractVersions.EdgeTaskV1,
-                TaskId = edgeTask.TaskId,
-                TargetType = pulledTask.Address.TargetType,
-                TargetKey = pulledTask.Address.TargetKey,
-                RuntimeType = EdgeRuntimeTypes.Gateway,
-                InstanceId = "sqlite-release-center-gateway",
-                Status = EdgeTaskStatus.Succeeded,
-                Progress = 100,
-                Message = "installed",
-                ReportedAt = DateTime.UtcNow,
-                Result = new Dictionary<string, object>
-                {
-                    ["packageId"] = uploadResult.Data.Id,
-                    ["packageVersion"] = uploadResult.Data.Version,
-                    ["sha256"] = uploadResult.Data.Sha256
-                }
-            });
-            var succeededResult = await ReadApiResultAsync<EdgeTaskReceiptDto>(succeeded);
-            Assert.Equal((int)ApiCode.Success, succeededResult.Code);
+            const string pauseReason = "Review the canary before the next batch";
+            using var pause = await client.PostAsJsonAsync($"{planUrl}/Pause", new ReleasePlanActionRequestDto { Reason = pauseReason });
+            var paused = await ReadApiResultAsync<ReleasePlanOperationResultDto>(pause);
+            Assert.Equal((int)ApiCode.Success, paused.Code);
+            Assert.Equal(ReleasePlanStatus.Paused, paused.Data!.Plan.Status);
+            Assert.Empty(paused.Data.EdgeTasks);
 
-            var completedPlan = await GetApiResultAsync<ReleasePlanDto>(client, $"/api/ReleaseCenter/Plans/{createResult.Data.Plan.Id}");
+            await ReportSoftwareTaskAsync(token, pulledTask, EdgeTaskStatus.Succeeded, 100);
+
+            using var rejectedConfirm = await client.PostAsJsonAsync($"{planUrl}/Confirm", new ReleasePlanActionRequestDto());
+            var rejectedWhilePaused = await ReadApiResultAsync<ReleasePlanOperationResultDto>(rejectedConfirm);
+            Assert.Equal((int)ApiCode.InValidData, rejectedWhilePaused.Code);
+            Assert.Equal("Release plan is paused", rejectedWhilePaused.Msg);
+            var pausedAfterCanary = await GetApiResultAsync<ReleasePlanDto>(client, planUrl);
+            Assert.Equal((int)ApiCode.Success, pausedAfterCanary.Code);
+            Assert.Equal(ReleasePlanStatus.Paused, pausedAfterCanary.Data!.Status);
+            Assert.Equal(1, pausedAfterCanary.Data.CurrentBatchNo);
+            Assert.Equal(1, pausedAfterCanary.Data.SucceededTaskCount);
+            Assert.Equal(2, pausedAfterCanary.Data.PendingTaskCount);
+            Assert.All(pausedAfterCanary.Data.Tasks.Where(task => task.BatchNo > 1), task => Assert.Null(task.EdgeTaskId));
+
+            var blockedPull = await GetApiResultAsync<List<EdgeTaskRequestDto>>(runtimeClient, $"/api/EdgeTask/Dispatch/{secondToken}");
+            Assert.Equal((int)ApiCode.Success, blockedPull.Code);
+            Assert.Empty(blockedPull.Data!);
+
+            const string resumeReason = "Canary review complete";
+            using var resume = await client.PostAsJsonAsync($"{planUrl}/Resume", new ReleasePlanActionRequestDto { Reason = resumeReason });
+            var resumed = await ReadApiResultAsync<ReleasePlanOperationResultDto>(resume);
+            Assert.Equal((int)ApiCode.Success, resumed.Code);
+            Assert.Equal(ReleasePlanStatus.Running, resumed.Data!.Plan.Status);
+            Assert.Equal(2, resumed.Data.Plan.CurrentBatchNo);
+            var secondEdgeTask = Assert.Single(resumed.Data.EdgeTasks);
+            var secondTask = Assert.Single(resumed.Data.Plan.Tasks, task => task.BatchNo == 2);
+            Assert.Equal(secondGatewayId, secondTask.GatewayId);
+            Assert.Equal(secondEdgeTask.TaskId, secondTask.EdgeTaskId);
+            Assert.Null(Assert.Single(resumed.Data.Plan.Tasks, task => task.BatchNo == 3).EdgeTaskId);
+            await CompleteSoftwareTaskAsync(secondToken, secondEdgeTask);
+
+            var afterSecondBatch = await GetApiResultAsync<ReleasePlanDto>(client, planUrl);
+            Assert.Equal((int)ApiCode.Success, afterSecondBatch.Code);
+            Assert.Equal(ReleasePlanStatus.WaitingConfirmation, afterSecondBatch.Data!.Status);
+            Assert.Equal(2, afterSecondBatch.Data.CurrentBatchNo);
+            Assert.Null(Assert.Single(afterSecondBatch.Data.Tasks, task => task.BatchNo == 3).EdgeTaskId);
+
+            using var confirm = await client.PostAsJsonAsync($"{planUrl}/Confirm", new ReleasePlanActionRequestDto());
+            var confirmed = await ReadApiResultAsync<ReleasePlanOperationResultDto>(confirm);
+            Assert.Equal((int)ApiCode.Success, confirmed.Code);
+            Assert.Equal(3, confirmed.Data!.Plan.CurrentBatchNo);
+            var thirdEdgeTask = Assert.Single(confirmed.Data.EdgeTasks);
+            var thirdTask = Assert.Single(confirmed.Data.Plan.Tasks, task => task.BatchNo == 3);
+            Assert.Equal(thirdGatewayId, thirdTask.GatewayId);
+            Assert.Equal(thirdEdgeTask.TaskId, thirdTask.EdgeTaskId);
+            await CompleteSoftwareTaskAsync(thirdToken, thirdEdgeTask);
+
+            var completedPlan = await GetApiResultAsync<ReleasePlanDto>(client, planUrl);
             Assert.Equal((int)ApiCode.Success, completedPlan.Code);
             Assert.Equal(ReleasePlanStatus.Succeeded, completedPlan.Data!.Status);
-            Assert.Equal(1, completedPlan.Data.SucceededTaskCount);
+            Assert.Equal(3, completedPlan.Data.SucceededTaskCount);
             Assert.Equal(0, completedPlan.Data.PendingTaskCount);
             Assert.Equal(0, completedPlan.Data.RunningTaskCount);
-            var completedReleaseTask = Assert.Single(completedPlan.Data.Tasks);
+            var completedReleaseTask = Assert.Single(completedPlan.Data.Tasks, task => task.Id == createdTask.Id);
             Assert.Equal(ReleaseTaskStatus.Succeeded, completedReleaseTask.Status);
             Assert.Equal(100, completedReleaseTask.Progress);
             Assert.NotNull(completedReleaseTask.CompletedAt);
             Assert.NotNull(completedPlan.Data.CompletedAt);
 
-            var receipts = await GetApiResultAsync<List<ReleaseReceiptDto>>(client, $"/api/ReleaseCenter/Plans/{completedPlan.Data.Id}/Receipts");
+            var receipts = await GetApiResultAsync<List<ReleaseReceiptDto>>(client, $"{planUrl}/Receipts");
             Assert.Equal((int)ApiCode.Success, receipts.Code);
             Assert.Contains(receipts.Data!, receipt => receipt.Status == ReleaseTaskStatus.Accepted);
             Assert.Contains(receipts.Data!, receipt => receipt.Status == ReleaseTaskStatus.Running && receipt.Progress == 40);
@@ -724,11 +754,69 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             var storedReleaseTask = await dbContext.ReleaseTasks.AsNoTracking().SingleAsync(task => task.Id == completedReleaseTask.Id);
             Assert.Equal(ReleaseTaskStatus.Succeeded, storedReleaseTask.Status);
             Assert.Equal(edgeTask.TaskId, storedReleaseTask.EdgeTaskId.GetValueOrDefault());
-            Assert.Equal(3, await dbContext.ReleaseReceipts.AsNoTracking().CountAsync(receipt => receipt.PlanId == completedPlan.Data.Id));
-            Assert.True(await dbContext.AuditLog.AsNoTracking().AnyAsync(log =>
+            Assert.Equal(9, await dbContext.ReleaseReceipts.AsNoTracking().CountAsync(receipt => receipt.PlanId == completedPlan.Data.Id));
+            var operationAudits = await dbContext.AuditLog.AsNoTracking().Where(log =>
                 log.ObjectID == completedPlan.Data.Id &&
-                log.ObjectType == ObjectType.ReleasePlan &&
-                log.ActionName == "ReleasePlanCreate"));
+                log.ObjectType == ObjectType.ReleasePlan).ToListAsync();
+            var createAudit = Assert.Single(operationAudits, log => log.ActionName == "ReleasePlanCreate");
+            Assert.NotEqual(Guid.Empty, Guid.Parse(createAudit.UserId));
+            Assert.Single(operationAudits, log => log.ActionName == "ReleasePlanConfirm");
+            AssertOperationAudit("ReleasePlanPause", ReleasePlanStatus.Paused, pauseReason);
+            AssertOperationAudit("ReleasePlanResume", ReleasePlanStatus.Running, resumeReason);
+
+            async Task CompleteSoftwareTaskAsync(string accessToken, EdgeTaskRequestDto task)
+            {
+                var dispatched = await GetApiResultAsync<List<EdgeTaskRequestDto>>(runtimeClient, $"/api/EdgeTask/Dispatch/{accessToken}");
+                Assert.Equal((int)ApiCode.Success, dispatched.Code);
+                Assert.Equal(task.TaskId, Assert.Single(dispatched.Data!).TaskId);
+                using var accept = await runtimeClient.PostAsJsonAsync($"/api/EdgeTask/Dispatch/{accessToken}/Accept", new EdgeTaskReceiptDto
+                {
+                    TaskId = task.TaskId,
+                    ReportedAt = DateTime.UtcNow
+                });
+                Assert.Equal((int)ApiCode.Success, (await ReadApiResultAsync<object>(accept)).Code);
+                await ReportSoftwareTaskAsync(accessToken, task, EdgeTaskStatus.Running, 40);
+                await ReportSoftwareTaskAsync(accessToken, task, EdgeTaskStatus.Succeeded, 100);
+            }
+
+            async Task ReportSoftwareTaskAsync(string accessToken, EdgeTaskRequestDto task, EdgeTaskStatus status, int progress)
+            {
+                using var receipt = new HttpRequestMessage(HttpMethod.Post, "/api/EdgeTask/Receipt")
+                {
+                    Content = JsonContent.Create(new EdgeTaskReceiptDto
+                    {
+                        ContractVersion = EdgeNodeContractVersions.EdgeTaskV1,
+                        TaskId = task.TaskId,
+                        TargetType = task.Address.TargetType,
+                        TargetKey = task.Address.TargetKey,
+                        RuntimeType = task.Address.RuntimeType,
+                        InstanceId = task.Address.InstanceId,
+                        Status = status,
+                        Progress = progress,
+                        ReportedAt = DateTime.UtcNow,
+                        Result = new Dictionary<string, object>
+                        {
+                            ["packageId"] = uploadResult.Data.Id,
+                            ["packageVersion"] = uploadResult.Data.Version,
+                            ["sha256"] = uploadResult.Data.Sha256
+                        }
+                    })
+                };
+                receipt.Headers.Add("X-Edge-Access-Token", accessToken);
+                using var response = await runtimeClient.SendAsync(receipt);
+                Assert.Equal((int)ApiCode.Success, (await ReadApiResultAsync<EdgeTaskReceiptDto>(response)).Code);
+            }
+
+            void AssertOperationAudit(string actionName, ReleasePlanStatus status, string reason)
+            {
+                var audit = Assert.Single(operationAudits, log => log.ActionName == actionName);
+                Assert.Equal(createAudit.UserId, audit.UserId);
+                Assert.Equal(storedPlan.TenantId, audit.TenantId);
+                Assert.Equal(storedPlan.CustomerId, audit.CustomerId);
+                Assert.Equal(status.ToString(), audit.ActionResult);
+                using var action = JsonDocument.Parse(audit.ActionData);
+                Assert.Equal(reason, action.RootElement.GetProperty("reason").GetString());
+            }
         }
 
         /// <summary>验证 DirectDeviceOtaChannel_RejectsNonOtaAndForeignTasks 对应的测试场景。</summary>
@@ -1746,12 +1834,17 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             runtimeClient.DefaultRequestHeaders.Add("X-Edge-Access-Token", token);
             await CompleteConfigurationTaskAsync(edgeTask, version);
             var forwardStatus = await GetApiResultAsync<EdgeCollectionVersionStatusDto>(client, $"/api/Edge/{gatewayId}/CollectionVersionStatus");
+            Assert.Equal((int)ApiCode.Success, forwardStatus.Code);
             Assert.True(forwardStatus.Data!.IsTargetApplied);
+            Assert.NotNull(forwardStatus.Data.AssignmentId);
+            Assert.Equal(version.Id, forwardStatus.Data.TargetConfigurationVersionId);
+            Assert.Equal(version.ConfigurationHash, forwardStatus.Data.CurrentConfigurationHash);
 
+            const string rollbackReason = "immutable configuration rollback";
             var rollback = await client.PostAsJsonAsync($"/api/ReleaseCenter/Plans/{createdPlan.Data.Plan.Id}/Rollback", new ReleasePlanActionRequestDto
             {
                 RollbackConfigurationVersionId = rollbackVersion.Id,
-                Reason = "immutable configuration rollback"
+                Reason = rollbackReason
             });
             var rollbackResult = await ReadApiResultAsync<ReleasePlanOperationResultDto>(rollback);
             Assert.Equal((int)ApiCode.Success, rollbackResult.Code);
@@ -1761,18 +1854,31 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             var rollbackEdgeTask = Assert.Single(rollbackResult.Data.EdgeTasks);
             Assert.Equal(EdgeTaskType.ConfigPullRequest, rollbackEdgeTask.TaskType);
             var pendingRollbackStatus = await GetApiResultAsync<EdgeCollectionVersionStatusDto>(client, $"/api/Edge/{gatewayId}/CollectionVersionStatus");
+            Assert.Equal((int)ApiCode.Success, pendingRollbackStatus.Code);
             Assert.Equal(rollbackVersion.Id, pendingRollbackStatus.Data!.TargetConfigurationVersionId);
+            Assert.Equal(rollbackVersion.Version, pendingRollbackStatus.Data.TargetConfigurationVersion);
+            Assert.Equal(rollbackVersion.ConfigurationHash, pendingRollbackStatus.Data.TargetConfigurationHash);
             Assert.Equal(version.Version, pendingRollbackStatus.Data.CurrentConfigurationVersion);
+            Assert.Equal(version.ConfigurationHash, pendingRollbackStatus.Data.CurrentConfigurationHash);
             Assert.False(pendingRollbackStatus.Data.IsTargetApplied);
             var pulledRollback = await GetApiResultAsync<EdgeCollectionConfigurationPullResultDto>(runtimeClient, $"/api/Edge/{token}/CollectionConfig/Pull");
+            Assert.Equal((int)ApiCode.Success, pulledRollback.Code);
             Assert.Equal(rollbackVersion.Id, pulledRollback.Data!.ConfigurationVersionId);
             Assert.Equal(rollbackVersion.ConfigurationHash, pulledRollback.Data.ConfigurationHash);
+            Assert.NotNull(pulledRollback.Data.Assignment);
+            Assert.Equal(pendingRollbackStatus.Data.AssignmentId, pulledRollback.Data.Assignment.Id);
+            Assert.Equal(rollbackEdgeTask.TaskId, pulledRollback.Data.Assignment.LastExecutionTaskId);
             Assert.Equal(1502, Assert.Single(pulledRollback.Data.Configuration.Tasks).Connection.Port);
             await GetApiResultAsync<List<EdgeTaskRequestDto>>(runtimeClient, $"/api/EdgeTask/Dispatch/{token}");
             await CompleteConfigurationTaskAsync(rollbackEdgeTask, rollbackVersion);
             var converged = await GetApiResultAsync<EdgeCollectionVersionStatusDto>(client, $"/api/Edge/{gatewayId}/CollectionVersionStatus");
+            Assert.Equal((int)ApiCode.Success, converged.Code);
             Assert.True(converged.Data!.IsTargetApplied);
             Assert.False(converged.Data.HasDifference);
+            Assert.Equal(pulledRollback.Data.Assignment.Id, converged.Data.AssignmentId);
+            Assert.Equal(rollbackVersion.Id, converged.Data.TargetConfigurationVersionId);
+            Assert.Equal(rollbackVersion.Version, converged.Data.TargetConfigurationVersion);
+            Assert.Equal(rollbackVersion.ConfigurationHash, converged.Data.TargetConfigurationHash);
             Assert.Equal(rollbackVersion.Version, converged.Data.CurrentConfigurationVersion);
             Assert.Equal(rollbackVersion.ConfigurationHash, converged.Data.CurrentConfigurationHash);
             var completedPlan = await GetApiResultAsync<ReleasePlanDto>(client, $"/api/ReleaseCenter/Plans/{createdPlan.Data.Plan.Id}");
@@ -1786,6 +1892,39 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             });
             var duplicateResult = await ReadApiResultAsync<ReleasePlanOperationResultDto>(duplicateRollback);
             Assert.Equal((int)ApiCode.InValidData, duplicateResult.Code);
+
+            var assignments = await GetApiResultAsync<PagedData<EdgeCollectionAssignmentDto>>(client, $"/api/Edge/{gatewayId}/CollectionAssignments?limit=10");
+            Assert.Equal((int)ApiCode.Success, assignments.Code);
+            var active = Assert.Single(assignments.Data!.rows, item => item.Status == EdgeCollectionAssignmentStatus.Active);
+            Assert.Equal(converged.Data.AssignmentId, active.Id);
+            Assert.Equal(rollbackVersion.Id, active.CollectionConfigurationVersionId);
+            Assert.Equal(rollbackVersion.ConfigurationHash, active.ConfigurationHash);
+            Assert.Equal(EdgeCollectionAssignmentStatus.Superseded, Assert.Single(assignments.Data.rows, item => item.Id == forwardStatus.Data.AssignmentId).Status);
+
+            using var scope = _fixture.Services.CreateScope();
+            var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var storedAssignment = await dbContext.EdgeCollectionAssignments.AsNoTracking().SingleAsync(item =>
+                item.GatewayId == gatewayId && !item.Deleted && item.Status == EdgeCollectionAssignmentStatus.Active);
+            Assert.Equal(active.Id, storedAssignment.Id);
+            Assert.Equal(rollbackVersion.Id, storedAssignment.CollectionConfigurationVersionId);
+            Assert.Equal(rollbackVersion.ConfigurationHash, storedAssignment.ConfigurationHash);
+            Assert.Equal(rollbackVersion.Version, storedAssignment.AppliedConfigurationVersion);
+            Assert.Equal(rollbackVersion.ConfigurationHash, storedAssignment.AppliedConfigurationHash);
+            Assert.Equal(rollbackEdgeTask.TaskId, storedAssignment.LastExecutionTaskId);
+            Assert.Equal(EdgeTaskStatus.Succeeded, storedAssignment.LastExecutionStatus);
+
+            var rollbackAudit = await dbContext.AuditLog.AsNoTracking().SingleAsync(log =>
+                log.ObjectID == completedPlan.Data.Id && log.ObjectType == ObjectType.ReleasePlan && log.ActionName == "ReleasePlanRollback");
+            var createAudit = await dbContext.AuditLog.AsNoTracking().SingleAsync(log =>
+                log.ObjectID == completedPlan.Data.Id && log.ObjectType == ObjectType.ReleasePlan && log.ActionName == "ReleasePlanCreate");
+            Assert.NotEqual(Guid.Empty, Guid.Parse(createAudit.UserId));
+            Assert.Equal(createAudit.UserId, rollbackAudit.UserId);
+            Assert.Equal(createAudit.TenantId, rollbackAudit.TenantId);
+            Assert.Equal(createAudit.CustomerId, rollbackAudit.CustomerId);
+            Assert.Equal(ReleasePlanStatus.RollingBack.ToString(), rollbackAudit.ActionResult);
+            using var auditData = JsonDocument.Parse(rollbackAudit.ActionData);
+            Assert.Equal(rollbackVersion.Id, auditData.RootElement.GetProperty("rollbackConfigurationVersionId").GetGuid());
+            Assert.Equal(rollbackReason, auditData.RootElement.GetProperty("reason").GetString());
 
             // 完成配置任务回执，验证目标版本和执行状态能够闭合。
             async Task CompleteConfigurationTaskAsync(EdgeTaskRequestDto task, CollectionConfigurationVersionDto targetVersion)

@@ -6,9 +6,9 @@ using System.Threading.Tasks;
 using IoTSharp.Contracts;
 using IoTSharp.Data;
 using IoTSharp.McpTools;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace IoTSharp.Test.Api.Authorization;
@@ -110,7 +110,7 @@ public sealed class DeviceMcpScopeTests
             otherTenantDevice, orphanSettings);
         await context.SaveChangesAsync();
 
-        var tool = new DeviceTool(context, NullLogger<DeviceTool>.Instance, null!);
+        var tool = new DeviceTool(context, new HttpContextAccessor());
         var customerDeviceIds = tool.QueryByApiKey(customerKey).Select(device => device.Id).ToList();
         var tenantDeviceIds = tool.QueryByApiKey(tenantKey).Select(device => device.Id).ToList();
 

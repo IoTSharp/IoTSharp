@@ -45,7 +45,7 @@
 							</div>
 							<el-descriptions :column="1" border>
 								<el-descriptions-item label="节点名称">{{ edgeRef.name || '--' }}</el-descriptions-item>
-								<el-descriptions-item label="DeviceId">{{ edgeRef.id || '--' }}</el-descriptions-item>
+								<el-descriptions-item label="DeviceId">{{ gatewayId || '--' }}</el-descriptions-item>
 								<el-descriptions-item label="AccessToken">{{ accessToken || '--' }}</el-descriptions-item>
 								<el-descriptions-item label="Register">{{ registerUrl }}</el-descriptions-item>
 								<el-descriptions-item label="Capabilities">{{ capabilitiesUrl }}</el-descriptions-item>
@@ -127,12 +127,14 @@ const apiBaseUrl = computed(() => {
 	const baseUrl = (import.meta.env.VITE_API_URL || window.location.origin || '').replace(/\/$/, '');
 	return baseUrl || window.location.origin;
 });
-const accessToken = computed(() => identityRef.value?.identityId || edgeRef.value?.accessToken || '');
+// 认证凭据只从明确的 Identity 入口读取，列表和详情字段不作为回退来源。
+const accessToken = computed(() => (identityRef.value?.identityType === 'AccessToken' ? identityRef.value.identityId || '' : ''));
+const gatewayId = computed(() => edgeRef.value?.gatewayId || edgeRef.value?.id);
 const runtimeType = computed(() => String(edgeRef.value?.runtimeType || runtimeTypeRef.value || 'gateway').toLowerCase());
 const runtimeTypeLabel = computed(() => 'Gateway');
-const registerUrl = computed(() => `${apiBaseUrl.value}/api/Edge/${accessToken.value || '{accessToken}'}/Register`);
-const capabilitiesUrl = computed(() => `${apiBaseUrl.value}/api/Edge/${accessToken.value || '{accessToken}'}/Capabilities`);
-const heartbeatUrl = computed(() => `${apiBaseUrl.value}/api/Edge/${accessToken.value || '{accessToken}'}/Heartbeat`);
+const registerUrl = computed(() => `${apiBaseUrl.value}/api/Edge/{accessToken}/Register`);
+const capabilitiesUrl = computed(() => `${apiBaseUrl.value}/api/Edge/{accessToken}/Capabilities`);
+const heartbeatUrl = computed(() => `${apiBaseUrl.value}/api/Edge/{accessToken}/Heartbeat`);
 
 const registerPayloadText = computed(() =>
 	JSON.stringify(
@@ -221,13 +223,13 @@ const openDialog = async (edge: Record<string, any>, runtimeTypeHint = 'gateway'
 	dialogVisible.value = true;
 	identityRef.value = null;
 
-	if (!edgeRef.value?.id) {
+	if (!gatewayId.value) {
 		return;
 	}
 
 	loading.value = true;
 	try {
-		const response = await edgeApi().getDeviceIdentity(edgeRef.value.id);
+		const response = await edgeApi().getDeviceIdentity(gatewayId.value);
 		identityRef.value = response.data ?? null;
 	}
 	catch {

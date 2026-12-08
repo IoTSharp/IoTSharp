@@ -1477,7 +1477,7 @@ namespace IoTSharp.Controllers
             plan.RunningTaskCount = tasks.Count(IsActiveTaskStatus);
             plan.SucceededTaskCount = tasks.Count(task => task.Status is ReleaseTaskStatus.Succeeded or ReleaseTaskStatus.RolledBack);
             plan.FailedTaskCount = tasks.Count(IsFailedTaskStatus);
-            plan.CurrentBatchNo = tasks.Count == 0 ? plan.CurrentBatchNo : Math.Max(plan.CurrentBatchNo, tasks.Max(task => task.BatchNo));
+            plan.CurrentBatchNo = tasks.Where(task => task.EdgeTaskId.HasValue).Select(task => task.BatchNo).DefaultIfEmpty(0).Max();
             plan.UpdatedAt = now;
 
             if (preservePaused && plan.Status == ReleasePlanStatus.Paused)
