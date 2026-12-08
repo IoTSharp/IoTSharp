@@ -55,6 +55,8 @@
     <PackageVersion Include="EntityFrameworkCore.ClickHouse" Version="3.0.3" />
     <PackageVersion Include="Figgle" Version="0.6.6" />
     <PackageVersion Include="Figgle.Fonts" Version="0.6.6" />
+    <PackageVersion Include="GraphQL.DataLoader" Version="8.8.5" />
+    <PackageVersion Include="GraphQL.Server.Transports.AspNetCore" Version="8.3.3" />
     <PackageVersion Include="hyjiacan.pinyin4net" Version="4.1.1" />
     <PackageVersion Include="InfluxDB.Client" Version="5.1.0" />
     <PackageVersion Include="IoTSharp.CoAP.NET" Version="3.0.1" />

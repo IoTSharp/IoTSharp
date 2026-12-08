@@ -1,0 +1,28 @@
+using IoTSharp.Contracts;
+using System;
+using System.Collections.Generic;
+
+namespace IoTSharp.GraphQL;
+
+internal sealed record PageRequest(int Offset, int First);
+internal sealed record ManagementPage<T>(IReadOnlyList<T> Items, int TotalCount);
+
+internal sealed record ProductItem(Guid Id, string Name, string Description);
+internal sealed record AssetItem(Guid Id, string Name, string AssetType, string Description);
+internal sealed record DeviceItem(Guid Id, string Name, DeviceType DeviceType, Guid? ProductId, Guid? GatewayId)
+{
+    public bool? Active { get; set; }
+    public bool? Connected { get; set; }
+    public DateTime? LastActivityDateTime { get; set; }
+    public DateTime? LastConnectDateTime { get; set; }
+    public DateTime? LastDisconnectDateTime { get; set; }
+}
+
+internal sealed record EdgeNodeItem(Guid Id, Guid GatewayId, string Name, string RuntimeType,
+    string Version, string Status, bool? Healthy, DateTime? LastHeartbeatDateTime);
+
+internal sealed record ReleasePlanItem(Guid Id, string Name, ReleasePlanType PlanType, ReleasePlanStatus Status,
+    int TotalTaskCount, int SucceededTaskCount, int FailedTaskCount, DateTime UpdatedAt);
+
+internal sealed record LatestAttribute(string Key, DataSide DataSide, DataType DataType, DateTime DateTime, string Value);
+internal sealed record AlarmSummary(int ActiveCount, int UnacknowledgedCount);

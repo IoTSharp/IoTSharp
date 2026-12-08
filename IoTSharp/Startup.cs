@@ -11,6 +11,7 @@ using IoTSharp.EventBus.CAP;
 using IoTSharp.EventBus.SonnetMQ;
 using IoTSharp.FlowRuleEngine;
 using IoTSharp.Gateways;
+using IoTSharp.GraphQL;
 using IoTSharp.HealthChecks;
 using IoTSharp.Interpreter;
 using IoTSharp.McpTools;
@@ -375,6 +376,7 @@ namespace IoTSharp
                 });
             }
 
+            services.AddManagementGraphQL();
             services.AddHttpContextAccessor();
             services.AddMcpServer(options => options.InitializationTimeout = TimeSpan.FromSeconds(600))
              .WithHttpTransport(options =>
@@ -486,6 +488,7 @@ namespace IoTSharp
                 });
                 endpoints.MapHealthChecksUI();
                 endpoints.MapControllers();
+                endpoints.MapManagementGraphQL();
                 endpoints.MapDefaultControllerRoute();
                 endpoints.MapRazorPages();
                 endpoints.MapMcp("/mcp/{api_key}");

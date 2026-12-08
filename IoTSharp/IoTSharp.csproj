@@ -69,6 +69,8 @@
 		<PackageReference Include="EasyCaching.Serialization.SystemTextJson" />
 		<PackageReference Include="Figgle" />
 		<PackageReference Include="Figgle.Fonts" />
+		<PackageReference Include="GraphQL.DataLoader" />
+		<PackageReference Include="GraphQL.Server.Transports.AspNetCore" />
 		<PackageReference Include="hyjiacan.pinyin4net" />
 		<PackageReference Include="Jdenticon-net" />
 		<PackageReference Include="Jdenticon.AspNetCore" />
