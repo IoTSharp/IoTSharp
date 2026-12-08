@@ -4,6 +4,7 @@
 
 - 继续按 O1 → O2 → O3 → O4 → O5 顺序推进，未创建或修改真实 Product、Asset、Device 生产对象，未启动现场、部署、灰度或回滚操作。
 - #101 现有范围测试保持 1/1 PASS。补充的属性策略单元测试与既有 MCP scope 测试合计 8/8 PASS。当前仍没有 MCP HTTP JSON-RPC tools/list/tools/call 回归、持久化 MCP AuditLog、真实跨租户客户端探测或生产审计回读，均为 UNKNOWN。
+- FV O2/O3/O4 本地控制面和契约定向回归共 33/33 PASS，覆盖 SQLite HTTP fixture 中的 Edge 注册/心跳/能力/管理端状态读取/Collection 配置拉取、回执合同、任务并发、Collection 配置版本和哈希、Release Center 计划/任务/回执、配置 rollback 与 OTA rollback 约束。该结果属于本地 SQLite 和合同验证，真实运行时、真实点位、canary 观察窗口和现场 rollback 后健康仍为 UNKNOWN/NOT_RUN。
 - #106 新增共享 AttributeExposurePolicy，按规范化键名识别 password、secret、token、credential、certificate、private key 和 connection string 等敏感语义。管理端属性投影、MCP 属性读取、设备 token HTTP 属性读取、MQTT attribute request/XML/Binary 读取和 Product token 属性聚合过滤敏感值。设备 token lookup 增加软删除设备过滤，MQTT XML/Binary 请求增加设备范围条件。普通属性继续返回，敏感属性返回空值或不出现在设备属性结果中。
 - #104/#111 修正在线看板在线设备数和属性数的刷新路径，真实查询成功时返回计数，首次无缓存或刷新失败时保留空值。DeviceDetailDto.Connected 改为可空，缺少连接快照时不再落成离线。状态、新鲜度、质量、维护态和全量在线率的统一合同仍未完成。
 - #110 现有调查材料仍只能作为实现和验证准备的历史背景。2,809 个 Device、1 个 LaneApp Product、0 个 Asset、外设身份、Product 能力字典、Asset 层级、设备绑定、点位语义、责任人和维护口径转入[最终验证路线图](docs/roadmaps/final-validation-roadmap.md)。缺少业务评审或现场回执时，O2 控制面、契约和测试工作继续推进，生产完成状态保持 UNKNOWN。

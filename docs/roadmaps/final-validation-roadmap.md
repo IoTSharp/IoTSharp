@@ -6,6 +6,12 @@
 
 实现轨道可以持续推进。缺少真实业务清单、评审回执、真机窗口或现场日志时，对应生产验证项记录为 `UNKNOWN`、`NOT_RUN` 或 `BLOCKED`，不把它们改写成 PASS，也不暂停无关的可编码工作。
 
+## 当前实现验证快照（2026-12-08）
+
+- 本地 FV O2/O3/O4 定向回归共 33/33 PASS，覆盖 SQLite HTTP fixture 中的 Edge 注册、心跳、能力、管理端状态读取和 Collection 配置拉取、Edge 回执合同、Edge 任务并发、Collection 配置版本与哈希、Release Center 计划、任务、回执、配置 rollback 和 OTA rollback 约束。
+- 本地结果属于控制面、契约和 SQLite 集成验证。O2 真实运行时注册与连续心跳、O3 真实点位采集与执行端哈希收敛、O4 真实 canary 观察窗口与 rollback 后健康结果仍为 `UNKNOWN` 或 `NOT_RUN`。
+- 验证命令使用 `IoTSharp.Test` Release 配置、禁用静态 Web 资源构建，并按 Edge/O2、Collection/O3、Release/O4 测试名过滤。编译输出包含既有警告，测试退出码为 0。
+
 ## FV-0 证据准备
 
 - 冻结目标租户、业务范围、Product 能力字典、Asset 层级、Device 绑定、外设身份、点位语义、责任人和维护口径。
