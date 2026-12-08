@@ -245,26 +245,27 @@ Deliver:
 ## Immediate Execution Focus
 
 The platform control-plane/API baseline through Release Center exists. The next
-gap is production business modeling and actual enablement, not another broad
-round of feature development. The complete Release Center workbench, runtime
-switching, failure recovery and field rollback remain O4 evidence items.
+gap is production business modeling and actual enablement, while the coding and
+contract tracks continue independently. The complete Release Center workbench,
+runtime switching, failure recovery and field rollback remain final validation
+items.
 
-Work must proceed in this order:
+Implementation work proceeds through the O1 to O5 capability sequence. Product,
+Asset and Device contracts, Gateway/EdgeNode contracts, Collection Template
+versions, Release Center behavior and RuleChain evidence can be developed and
+verified with local, contract, provider and controlled test fixtures while the
+final validation route is being prepared.
 
-1. Model real Product capabilities and Asset ownership, then bind Devices to the
-   correct Product and Asset business context.
-2. Connect a real Gateway/EdgeNode runtime and verify registration, heartbeat,
-   capability reporting, task receipt, and diagnostics with runtime evidence.
-3. Create an approved Collection Template and immutable configuration version,
-   then deploy it to that runtime and verify current/target version convergence.
-4. Use Release Center to complete one controlled canary release and rollback,
-   retaining target scope, approval, task, receipt, audit, and post-rollback
-   evidence.
-5. Only after that production loop is proven, enhance RuleChain trace, version,
-   audit, and backpressure behavior.
+The final validation route is maintained in
+[docs/roadmaps/final-validation-roadmap.md](docs/roadmaps/final-validation-roadmap.md).
+It collects the approved business list, business review, real runtime,
+real-device, observation-window, canary and rollback evidence required before a
+production completion claim. Missing final-validation evidence records
+UNKNOWN, NOT_RUN or BLOCKED for that validation item and does not pause
+unrelated implementation work.
 
 The completed M1-M5 implementation milestones describe available platform
 capabilities. They are not evidence that a real production model, runtime,
-configuration, canary release, or rollback has been completed. Do not advance a
-later step based only on API availability, local tests, mock receipts, or a
-healthy process.
+configuration, canary release, or rollback has been completed. Do not convert
+API availability, local tests, mock receipts or a healthy process into a
+production claim.

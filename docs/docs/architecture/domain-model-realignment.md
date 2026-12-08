@@ -443,7 +443,7 @@ Edge 页面围绕运行时闭环组织：
 
 ## 当前生产启用顺序
 
-M1~M5 已完成的是平台能力基线，不能据此宣称生产业务闭环已经完成。下一阶段按以下顺序执行，且每一步都以前一步的真实业务数据和运行证据为准：
+M1~M5 已完成的是平台能力基线，不能据此宣称生产业务闭环已经完成。实现工作按以下能力顺序推进，最终业务和现场证据集中在[最终验证路线图](../../roadmaps/final-validation-roadmap.md)中核对：
 
 1. 整理 Product 能力模型和 Asset 归属：选择一个明确业务范围，确认 Product 能力项、Asset 层级、Device 绑定、责任人和数据点语义。
 2. 接入真实 Gateway/EdgeNode：验证注册、连续心跳、能力、版本、任务接收和诊断，不以模拟回执代替执行端证据。
@@ -451,4 +451,4 @@ M1~M5 已完成的是平台能力基线，不能据此宣称生产业务闭环�
 4. 使用 Release Center 完成一次受控灰度发布和回滚：提前确认灰度范围、成功阈值、观察窗口、暂停条件和回滚基线，保留审批、任务、回执、审计及回滚后验证。
 5. 最后增强 RuleChain trace、版本、审计与背压，并用真实规则流量验证，而不是把灰度或回滚编排放入规则链。
 
-当前只进入第 1 步。业务清单和归属未确认前，不为追求进度虚构 Product、Asset、Device 或生产发布记录。具体状态以根 [ROADMAP.md](../../../ROADMAP.md) 为准，详细任务和依赖以 [详细路线图](../../roadmaps/iotsharp-roadmap-details.md) 为准，现场证据以 [生产闭环验收](../operations/production-loop-acceptance.md) 为准。
+当前继续推进第 1 步的实现和验证准备。业务清单和归属未确认前，不为追求进度虚构 Product、Asset、Device 或生产发布记录。具体实现状态以根 [ROADMAP.md](../../../ROADMAP.md) 为准，详细任务和依赖以 [详细路线图](../../roadmaps/iotsharp-roadmap-details.md) 为准，最终业务和现场证据以[最终验证路线图](../../roadmaps/final-validation-roadmap.md)为准，生产验收模板以[生产闭环验收](../operations/production-loop-acceptance.md)为准。
