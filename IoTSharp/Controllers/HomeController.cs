@@ -34,9 +34,9 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<HomeKanbanDto>> KanBan([FromServices] OnlineDemoSettings demo = null)
         {
             var profile = this.GetUserProfile();
+            var tenantWide = User.IsInRole(nameof(UserRole.TenantAdmin));
             if (demo?.IsDemo(User) == true)
             {
-                var tenantWide = User.IsInRole(nameof(UserRole.TenantAdmin));
                 var token = HttpContext.RequestAborted;
                 var devices = _context.Device.Where(d => d.TenantId == profile.Tenant && !d.Deleted
                     && (tenantWide || d.CustomerId == profile.Customer)).Select(d => d.Id);
@@ -58,7 +58,11 @@ namespace IoTSharp.Controllers
                 };
                 return new ApiResult<HomeKanbanDto>(ApiCode.Success, "OK", demoData);
             }
-            var data = await _caching.GetKanBanCacheAsync(profile.Tenant, _context, HttpContext.RequestAborted);
+            var data = await _caching.GetKanBanCacheAsync(
+                profile.Tenant,
+                _context,
+                HttpContext.RequestAborted,
+                customerId: tenantWide ? null : profile.Customer);
             return new ApiResult<HomeKanbanDto>(ApiCode.Success, "OK", data);
         }
         [AllowAnonymous]

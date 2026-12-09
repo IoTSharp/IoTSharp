@@ -21,6 +21,12 @@ internal static class SonnetDbWriteRecovery
     internal static bool WasRejected(Exception exception)
         => Enabled.Value && Classify(exception) == Outcome.Rejected;
 
+    internal static bool IsTelemetryRulesRejected(Exception exception)
+        => FindServerException(exception)?.Error == TelemetryRulesRejected;
+
+    internal static bool IsTelemetryStoragePartial(Exception exception)
+        => FindServerException(exception)?.Error == TelemetryStoragePartial;
+
     internal static bool IsTransientDatabaseError(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
@@ -53,21 +59,23 @@ internal static class SonnetDbWriteRecovery
 
     internal static Outcome Classify(Exception exception)
     {
+        var server = FindServerException(exception);
+        if (server?.Error == Partial || server?.Error == TelemetryStoragePartial)
+            return Outcome.Partial;
+        if (server?.Error == Required || server?.Error == TelemetryRulesRejected)
+            return Outcome.Rejected;
+        return Outcome.None;
+    }
+
+    private static SndbServerException? FindServerException(Exception exception)
+    {
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
             if (current is SndbServerException server)
-            {
-                if (server.Error == Partial)
-                    return Outcome.Partial;
-                if (server.Error == Required)
-                    return Outcome.Rejected;
-                if (server.Error == TelemetryStoragePartial)
-                    return Outcome.Partial;
-                if (server.Error == TelemetryRulesRejected)
-                    return Outcome.Rejected;
-            }
+                return server;
         }
-        return Outcome.None;
+
+        return null;
     }
 
     internal enum Outcome

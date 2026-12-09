@@ -41,9 +41,28 @@ namespace IoTSharp.Extensions
             return kbc.Value;
         }
 
-        public static async Task<HomeKanbanDto> GetKanBanCacheAsync(this IEasyCachingProvider _caching, Guid tid, ApplicationDbContext _context, CancellationToken cancellationToken = default, ILogger logger = null)
+        /// <summary>读取指定租户或客户的看板统计，并仅在同一范围内回退到上一次快照。</summary>
+        /// <param name="customerId">客户范围。为空时读取整个租户，供租户管理员和预热任务使用。</param>
+        public static Task<HomeKanbanDto> GetKanBanCacheAsync(
+            this IEasyCachingProvider _caching,
+            Guid tid,
+            ApplicationDbContext _context,
+            CancellationToken cancellationToken = default,
+            ILogger logger = null)
+            => GetKanBanCacheAsync(_caching, tid, _context, cancellationToken, logger, customerId: null);
+
+        public static async Task<HomeKanbanDto> GetKanBanCacheAsync(
+            this IEasyCachingProvider _caching,
+            Guid tid,
+            ApplicationDbContext _context,
+            CancellationToken cancellationToken,
+            ILogger logger = null,
+            Guid? customerId = null)
         {
-            var cacheKey = $"{nameof(HomeKanbanDto)}{tid}";
+            var allCustomers = !customerId.HasValue;
+            var scopedCustomerId = customerId.GetValueOrDefault();
+            var tenantCacheKey = $"{nameof(HomeKanbanDto)}{tid}";
+            var cacheKey = allCustomers ? tenantCacheKey : $"{tenantCacheKey}:customer:{scopedCustomerId}";
             var staleCacheKey = $"{cacheKey}:stale";
             var cached = await _caching.GetAsync<HomeKanbanDto>(cacheKey, cancellationToken).ConfigureAwait(false);
             if (cached.HasValue)
@@ -55,12 +74,14 @@ namespace IoTSharp.Extensions
             var fallback = stale.HasValue ? stale.Value : new HomeKanbanDto();
             var today = DateTime.Today.ToUniversalTime();
             var tenantValue = tid.ToString();
+            var devices = _context.Device.Where(device => device.TenantId == tid && !device.Deleted
+                && (allCustomers || device.CustomerId == scopedCustomerId));
             var allSucceeded = true;
             HomeKanbanDto m = new();
 
             var deviceCountResult = await ExecuteKanbanQueryAsync(
                 "DeviceCount",
-                token => _context.Device.CountAsync(c => c.Tenant.Id == tid && !c.Deleted, token),
+                token => devices.CountAsync(token),
                 fallback.DeviceCount,
                 tid,
                 cancellationToken,
@@ -72,9 +93,7 @@ namespace IoTSharp.Extensions
                 "OnlineDeviceCount",
                 async token => (int?)await _context.AttributeLatest.CountAsync(a => a.KeyName == Constants._Active
                     && a.Value_Boolean == true
-                    && _context.Device.Any(device => device.Id == a.DeviceId
-                        && device.TenantId == tid
-                        && !device.Deleted), token).ConfigureAwait(false),
+                    && devices.Any(device => device.Id == a.DeviceId), token).ConfigureAwait(false),
                 fallback.OnlineDeviceCount,
                 tid,
                 cancellationToken,
@@ -84,9 +103,8 @@ namespace IoTSharp.Extensions
 
             var attributesResult = await ExecuteKanbanQueryAsync(
                 "AttributesDataCount",
-                async token => (int?)await _context.AttributeLatest.CountAsync(a => _context.Device.Any(device => device.Id == a.DeviceId
-                    && device.TenantId == tid
-                    && !device.Deleted), token).ConfigureAwait(false),
+                async token => (int?)await _context.AttributeLatest.CountAsync(a =>
+                    devices.Any(device => device.Id == a.DeviceId), token).ConfigureAwait(false),
                 fallback.AttributesDataCount,
                 tid,
                 cancellationToken,
@@ -96,7 +114,8 @@ namespace IoTSharp.Extensions
 
             var eventResult = await ExecuteKanbanQueryAsync(
                 "EventCount",
-                token => _context.BaseEvents.CountAsync(c => c.Tenant.Id == tid && c.CreaterDateTime > today && c.EventStaus > -1, token),
+                token => _context.BaseEvents.CountAsync(c => c.Tenant.Id == tid && c.CreaterDateTime > today
+                    && c.EventStaus > -1 && (allCustomers || c.Customer.Id == scopedCustomerId), token),
                 fallback.EventCount,
                 tid,
                 cancellationToken,
@@ -106,7 +125,12 @@ namespace IoTSharp.Extensions
 
             var alarmsResult = await ExecuteKanbanQueryAsync(
                 "AlarmsCount",
-                token => _context.Alarms.CountAsync(c => c.Tenant.Id == tid && c.StartDateTime > today, token),
+                token => allCustomers
+                    ? _context.Alarms.CountAsync(c => c.Tenant.Id == tid && c.StartDateTime > today, token)
+                    : _context.Alarms.CountAsync(c => c.Tenant.Id == tid && c.StartDateTime > today
+                        && (c.Customer.Id == scopedCustomerId
+                            || _context.Device.Any(device => device.Id == c.OriginatorId
+                                && device.CustomerId == scopedCustomerId)), token),
                 fallback.AlarmsCount,
                 tid,
                 cancellationToken,
@@ -118,9 +142,18 @@ namespace IoTSharp.Extensions
                 "UserCount",
                 token =>
                 {
-                    var tuc = from t in _context.UserClaims where t.ClaimType == IoTSharpClaimTypes.Tenant && t.ClaimValue == tenantValue select t;
-                    var uq = from u in _context.Users where tuc.Any(c => c.UserId == u.Id) select u;
-                    return uq.CountAsync(token);
+                    if (allCustomers)
+                    {
+                        var tenantClaims = _context.UserClaims.Where(c =>
+                            c.ClaimType == IoTSharpClaimTypes.Tenant && c.ClaimValue == tenantValue);
+                        return _context.Users.CountAsync(u => tenantClaims.Any(c => c.UserId == u.Id), token);
+                    }
+
+                    return _context.Relationship
+                        .Where(r => r.Tenant.Id == tid && r.Customer.Id == scopedCustomerId && r.IdentityUser != null)
+                        .Select(r => r.IdentityUser.Id)
+                        .Distinct()
+                        .CountAsync(token);
                 },
                 fallback.UserCount,
                 tid,
@@ -131,7 +164,8 @@ namespace IoTSharp.Extensions
 
             var productResult = await ExecuteKanbanQueryAsync(
                 "ProductCount",
-                token => _context.Products.CountAsync(c => c.Tenant.Id == tid && !c.Deleted, token),
+                token => _context.Products.CountAsync(c => c.Tenant.Id == tid && !c.Deleted
+                    && (allCustomers || c.Customer.Id == scopedCustomerId), token),
                 fallback.ProductCount,
                 tid,
                 cancellationToken,
@@ -141,7 +175,8 @@ namespace IoTSharp.Extensions
 
             var rulesResult = await ExecuteKanbanQueryAsync(
                 "RulesCount",
-                token => _context.FlowRules.CountAsync(c => c.Tenant.Id == tid && c.RuleStatus > -1, token),
+                token => _context.FlowRules.CountAsync(c => c.Tenant.Id == tid && c.RuleStatus > -1
+                    && (allCustomers || c.Customer.Id == scopedCustomerId), token),
                 fallback.RulesCount,
                 tid,
                 cancellationToken,

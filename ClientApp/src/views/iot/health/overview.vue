@@ -55,6 +55,21 @@
 				/>
 			</section>
 
+			<section v-if="selectedDevice" class="health-panel" aria-labelledby="health-timeline-heading">
+				<header class="health-panel__header">
+					<h2 id="health-timeline-heading">设备最近状态时间线</h2>
+					<span class="health-id">{{ selectedDevice.name || selectedDevice.id }}</span>
+				</header>
+				<ol class="health-timeline">
+					<li v-for="item in selectedTimeline" :key="item.label" class="health-timeline__item">
+						<span>{{ item.label }}</span>
+						<time v-if="item.date" :datetime="item.date">{{ formatDate(item.date) }}</time>
+						<span v-else>未知</span>
+					</li>
+				</ol>
+				<p class="health-id health-timeline__source">来源为设备最新属性快照，每类仅显示最近一次记录。</p>
+			</section>
+
 			<section class="health-panel" aria-labelledby="health-edge-heading">
 				<header class="health-panel__header">
 					<h2 id="health-edge-heading">EdgeNode 最近上报</h2>
@@ -99,7 +114,7 @@
 
 <script setup lang="ts">
 import dayjs from 'dayjs';
-import { onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getDeviceHealth, getEdgeHealth, type DeviceHealthRow, type EdgeHealthRow } from '/@/api/health';
 import ConsolePageShell from '/@/components/console/ConsolePageShell.vue';
@@ -123,6 +138,25 @@ const draftAssetId = ref('');
 const filterError = ref('');
 const devices = reactive<Snapshot<DeviceHealthRow>>({ items: [], total: 0, page: 1, loading: false, failed: false, readAt: null, requestId: 0 });
 const edges = reactive<Snapshot<EdgeHealthRow>>({ items: [], total: 0, page: 1, loading: false, failed: false, readAt: null, requestId: 0 });
+
+const selectedDevice = computed(() => {
+	const deviceId = queryText(route.query.device).toLowerCase();
+	return devices.items.find((device) => device.id.toLowerCase() === deviceId);
+});
+
+const selectedTimeline = computed(() => {
+	const device = selectedDevice.value;
+	if (!device) return [];
+	const timestamps = [
+		{ label: '最近活动', date: device.lastActivityDateTime },
+		{ label: '最后连接', date: device.lastConnectDateTime },
+		{ label: '最后断开', date: device.lastDisconnectDateTime },
+	];
+	return timestamps.map(({ label, date }) => {
+		const timestamp = date ? Date.parse(date) : NaN;
+		return Number.isFinite(timestamp) ? { label, date, timestamp } : { label, date: null, timestamp: -Infinity };
+	}).sort((left, right) => right.timestamp - left.timestamp);
+});
 
 function formatDate(value: string | Date | null) {
 	return value && dayjs(value).isValid() ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '未知';
@@ -238,4 +272,8 @@ onMounted(() => { void loadEdges(1); });
 .health-id { display: block; overflow-wrap: anywhere; }
 .health-link { align-self: center; color: var(--iotsharp-data-accent, var(--iotsharp-accent)); text-decoration: underline; }
 .health-error { color: var(--iotsharp-danger); font-size: 13px; }
+.health-timeline { margin: 0; padding-left: 20px; color: var(--iotsharp-ink); }
+.health-timeline__item { padding-block: 4px; font-size: 13px; }
+.health-timeline__item span + * { margin-inline-start: 12px; color: var(--iotsharp-text-soft); }
+.health-timeline__source { margin: 6px 0 0; }
 </style>

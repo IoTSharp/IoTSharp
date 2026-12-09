@@ -75,6 +75,8 @@ This project follows a lightweight Keep a Changelog style. Version numbers in th
 - Improved Docker Desktop extension local build validation behavior for non-Marketplace development flows.
 - Preserved database-generated keys for ASP.NET Identity role and user claims in fresh SonnetDB installations.
 - Added a configurable dual-stack MQTT bind address while preserving the existing all-interface default and disabling IPv6 when an IPv4-specific address is selected.
+- Fixed SonnetMQ consumer failure handling: restored IoTSharp-owned retry/`.errors` dead-letter behavior, separated explicit rejection, partial writes, and rule-stage rejection, and parked partial telemetry in `.recovery` for ingestion-key replay.
+- Fixed customer-scoped dashboard alarm counts while preserving the original six-parameter `GetKanBanCacheAsync` CLR overload and internal `HomeKanbanDto` setters for compatibility.
 
 ## [3.5.0] - 2026-03-20
 

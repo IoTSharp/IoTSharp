@@ -443,6 +443,56 @@ namespace IoTSharp.Controllers
             return Ok(new ApiResult(ApiCode.Success, "OK"));
         }
 
+        /// <summary>
+        /// 按健康观测合同读取 HealthProbe 任务的执行状态回执。
+        /// </summary>
+        /// <param name="id">已授权的 Gateway 标识。</param>
+        /// <param name="limit">返回条数上限，范围为 1 到 100。</param>
+        /// <returns>按服务器接收时间倒序排列的观测。</returns>
+        [HttpGet("{id:guid}/HealthObservations")]
+        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        public async Task<ApiResult<List<HealthObservationDto>>> GetHealthObservations(Guid id, [FromQuery] int limit = 100)
+        {
+            var profile = this.GetUserProfile();
+            var gateway = await GetGatewayForProfileAsync(id, profile.Tenant, profile.Customer);
+            if (gateway is null)
+            {
+                return new ApiResult<List<HealthObservationDto>>(ApiCode.NotFoundDevice, "Edge node not found", null);
+            }
+
+            limit = Math.Clamp(limit, 1, 100);
+            var records = await _context.EdgeTaskReceipts.AsNoTracking()
+                .Where(receipt => receipt.GatewayId == gateway.Id && !receipt.Deleted
+                    && receipt.TenantId == profile.Tenant && receipt.CustomerId == profile.Customer
+                    && receipt.ReceivedAt != default && receipt.Id != Guid.Empty && !receipt.Task.Deleted
+                    && receipt.Task.TaskType == EdgeTaskType.HealthProbe && receipt.Task.GatewayId == gateway.Id
+                    && (receipt.Task.TargetType == EdgeTaskTargetType.EdgeNode || receipt.Task.TargetType == EdgeTaskTargetType.GatewayRuntime)
+                    && receipt.Task.TenantId == profile.Tenant && receipt.Task.CustomerId == profile.Customer)
+                .OrderByDescending(receipt => receipt.ReceivedAt)
+                .ThenBy(receipt => receipt.Id)
+                .Take(limit)
+                .Select(receipt => new { receipt.Id, receipt.ReceivedAt, receipt.Status })
+                .ToListAsync(HttpContext.RequestAborted);
+            var observations = records
+                .Select(receipt => new HealthObservationDto
+                {
+                    ObservationId = $"edge-task-receipt:{receipt.Id:D}",
+                    DeviceId = gateway.Id,
+                    SemanticId = "iotsharp.edge.health-probe.execution-status",
+                    Source = new HealthObservationSourceDto
+                    {
+                        Type = HealthObservationSourceType.External,
+                        Id = "iotsharp:edge-task-receipt"
+                    },
+                    // 历史回执的 ReportedAt 可能由平台补齐，不能当作运行时采样时间。
+                    ReceivedAt = DateTime.SpecifyKind(receipt.ReceivedAt, DateTimeKind.Utc),
+                    StatusCode = receipt.Status.ToString(),
+                    Value = JsonSerializer.SerializeToElement(receipt.Status.ToString())
+                })
+                .ToList();
+            return new ApiResult<List<HealthObservationDto>>(ApiCode.Success, "OK", observations);
+        }
+
         [AllowAnonymous]
         [HttpPost("{access_token}/Capabilities")]
         [ProducesResponseType(StatusCodes.Status200OK)]

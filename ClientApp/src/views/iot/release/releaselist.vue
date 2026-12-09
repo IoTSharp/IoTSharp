@@ -103,6 +103,29 @@
 					<el-button v-if="canRollback(selectedPlan)" type="danger" plain @click="runAction(selectedPlan, 'rollback')">回滚</el-button>
 				</div>
 				<el-alert v-if="selectedPlan.description" :title="selectedPlan.description" type="info" :closable="false" class="detail-alert" />
+				<section class="detail-section" aria-labelledby="release-batch-heading">
+					<div class="detail-section__head">
+						<h4 id="release-batch-heading">批次观察</h4>
+						<el-button link type="primary" :loading="detailLoading || receiptLoading" @click="openDetail(selectedPlan)">刷新详情</el-button>
+					</div>
+					<template v-if="!detailLoading && !detailFailed">
+						<ul v-if="batchObservations.length" class="batch-list" aria-labelledby="release-batch-heading" tabindex="0">
+							<li v-for="batch in batchObservations" :key="batch.key">
+								<span><strong>{{ batch.isRollback ? '回滚批次' : '发布批次' }} {{ batch.batchNo }}</strong> · {{ batch.taskCount }} 项</span>
+								<span class="batch-statuses">
+									<span v-for="[status, count] in batch.statusCounts" :key="status" class="console-status" :class="statusClass(status)">{{ statusLabel(status) }} {{ count }}</span>
+								</span>
+								<span class="detail-section__count">
+									<template v-if="receiptLoading">正在读取回执…</template>
+									<template v-else-if="receiptFailed">回执读取失败</template>
+									<template v-else-if="batch.lastReceivedAt">已加载回执最近接收于 {{ formatDate(batch.lastReceivedAt) }}</template>
+									<template v-else>无已加载回执</template>
+								</span>
+							</li>
+						</ul>
+						<p v-else class="detail-notice">暂无批次任务</p>
+					</template>
+				</section>
 				<div v-if="!detailLoading && !detailFailed" role="region" aria-label="目标任务和回执" tabindex="0">
 					<h4>目标任务</h4>
 					<el-table :data="selectedPlan.tasks || []" size="small">
@@ -177,7 +200,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useMediaQuery } from '@vueuse/core';
 import ConsolePageShell from '/@/components/console/ConsolePageShell.vue';
-import { releaseApi, type CollectionConfigurationVersion, type ReleasePackage, type ReleasePlan, type ReleasePlanActionRequest, type ReleasePlanCreateRequest, type ReleasePlanType, type ReleaseConfirmationPolicy, type ReleaseReceipt, type ReleaseTargetType } from '/@/api/release';
+import { releaseApi, type CollectionConfigurationVersion, type ReleasePackage, type ReleasePlan, type ReleasePlanActionRequest, type ReleasePlanCreateRequest, type ReleasePlanType, type ReleaseConfirmationPolicy, type ReleaseReceipt, type ReleaseTargetType, type ReleaseTaskStatus } from '/@/api/release';
 
 const api = releaseApi();
 const isNarrow = useMediaQuery('(max-width: 767px)');
@@ -240,6 +263,39 @@ const metrics = computed(() => [
 	{ label: '本页待确认', value: plans.value.filter((item) => item.status === 'WaitingConfirmation').length, hint: '需人工确认后继续下发。', tone: 'warning' as const },
 	{ label: '本页失败或回滚失败', value: plans.value.filter((item) => item.status === 'Failed' || item.status === 'RollbackFailed').length, hint: '可打开详情核查回执。', tone: 'danger' as const },
 ]);
+interface BatchObservation {
+	key: string;
+	batchNo: number;
+	isRollback: boolean;
+	taskCount: number;
+	statusCounts: Map<ReleaseTaskStatus, number>;
+	lastReceivedAt?: string;
+}
+
+/** 使用计划任务的原始状态计数，并按任务 ID 关联本次读取的执行回执。 */
+const batchObservations = computed(() => {
+	const batches = new Map<string, BatchObservation>();
+	const batchByTask = new Map<string, BatchObservation>();
+	for (const task of selectedPlan.value?.tasks ?? []) {
+		const key = `${task.isRollback ? 'rollback' : 'release'}-${task.batchNo}`;
+		let batch = batches.get(key);
+		if (!batch) {
+			batch = { key, batchNo: task.batchNo, isRollback: task.isRollback, taskCount: 0, statusCounts: new Map() };
+			batches.set(key, batch);
+		}
+		batch.taskCount += 1;
+		batch.statusCounts.set(task.status, (batch.statusCounts.get(task.status) ?? 0) + 1);
+		batchByTask.set(task.id, batch);
+	}
+	for (const receipt of receipts.value) {
+		const batch = batchByTask.get(receipt.releaseTaskId);
+		const receivedAt = Date.parse(receipt.receivedAt);
+		if (batch && Number.isFinite(receivedAt) && (!batch.lastReceivedAt || receivedAt > Date.parse(batch.lastReceivedAt))) {
+			batch.lastReceivedAt = receipt.receivedAt;
+		}
+	}
+	return Array.from(batches.values()).sort((left, right) => left.batchNo - right.batchNo);
+});
 const resultSummary = computed(() => {
 	if (loading.value) return '正在加载发布计划…';
 	if (total.value) return '共 ' + total.value + ' 项计划';
@@ -437,6 +493,23 @@ onMounted(() => { loadPlans(); loadPackages(); });
 .detail-section__head h4 { margin:0; }
 .detail-section__count { color:var(--iotsharp-text-soft); font-size:12px; }
 .detail-notice { color:var(--iotsharp-text-soft); font-size:13px; }
+.batch-list {
+	max-height: 16rem;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+	border-block: 1px solid var(--iotsharp-border);
+}
+.batch-list li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 14px;
+	padding: 8px 4px;
+}
+.batch-list li + li { border-top: 1px solid var(--iotsharp-border); }
+.batch-statuses { display: flex; flex-wrap: wrap; gap: 4px; }
 .form-hint { color:var(--iotsharp-text-muted); font-size:12px; line-height:1.5; }
 .form-hint.inline { margin-left:10px; }
 .inline-form-control { display:flex; align-items:center; gap:8px; width:100%; }

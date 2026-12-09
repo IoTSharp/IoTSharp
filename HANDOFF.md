@@ -1,5 +1,12 @@
 # IoTSharp 本次路线规划交接
 
+## 2026-12-10（Asia/Shanghai）构建问题修复与最终本地回归
+
+- 修复 SonnetMQ 普通失败重试/`.errors` 死信、部分遥测写入 `.recovery` 停放与 ingestion-key 重放、规则阶段拒绝停位；恢复测试覆盖 5/5 PASS。
+- 修复客户看板告警计数与旧 `GetKanBanCacheAsync` CLR 重载兼容；健康观测、发布观测和客户隔离改动保持在同一交付批次。
+- 最终本地证据：平台测试 350 PASS、13 SKIP；JsonDB 55/55 PASS；完整 solution Release build PASS（0 错误、既有 CA1416 警告）；ClientApp Vite production build PASS；本批 C# 定向 format PASS，暂存区 `git diff --cached --check` PASS。
+- 全仓 `dotnet format` 仍会命中未改动历史文件的既有格式/行尾问题；GitHub Actions（.NET 10/Node 22 轴）、provider matrix、生产/现场验收仍为 UNKNOWN/NOT_RUN。
+
 ## 2026-12-09（Asia/Shanghai）并行推进 #111/#112/#140
 
 - 按 O1 主线并行推进三个实现项。#111 新增 `health-observation-v1` 合同，关联 Device、semantic-core 点位和采集来源，保留采样/接收/失效时间、质量和映射版本；缺少足够时间证据时新鲜度为 `Unknown`。合同 DTO、JSON Schema、示例和合同测试已加入 `IoTSharp.Contracts` 与 `IoTSharp.Test`。

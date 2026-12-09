@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using IoTSharp.Contracts;
 using IoTSharp.Data;
@@ -43,9 +44,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
 
     private async Task RunSubscriptionWorkerAsync(SonnetMqSubscription subscription, CancellationToken stoppingToken)
     {
+        int recoveryDelaySeconds = 1;
         var progress = new SubscriptionProgress();
-        bool orderedData = subscription.Kind is SonnetMqEventKinds.TelemetryData
-            or SonnetMqEventKinds.AttributeData;
+        bool orderedData = IsOrderedData(subscription);
         while (!stoppingToken.IsCancellationRequested)
         {
             bool confirming = progress.PendingAck.HasValue;
@@ -79,12 +80,65 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 }
 
                 bool processed = await PullAndDispatchAsync(subscription, progress, stoppingToken);
+                recoveryDelaySeconds = 1;
                 if (!processed)
                     await Task.Delay(Math.Max(1, _options.IdleDelayMilliseconds), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (Exception ex) when (!confirming && SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.Partial)
+            {
+                if (subscription.Kind == SonnetMqEventKinds.TelemetryRecovery)
+                {
+                    progress.DeliveryActive = false;
+                    _logger.LogWarning(
+                        ex,
+                        "SonnetMQ recovery message remains parked after a partial write. Topic={Topic}, offset={Offset}.",
+                        subscription.Topic,
+                        progress.DispatchOffset);
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(5, recoveryDelaySeconds)), stoppingToken);
+                    recoveryDelaySeconds = Math.Min(30, recoveryDelaySeconds * 2);
+                }
+                else if (subscription.Kind == SonnetMqEventKinds.TelemetryData
+                    && SonnetDbWriteRecovery.IsTelemetryStoragePartial(ex)
+                    && progress.ActiveMessages is { Count: > 0 } messages)
+                {
+                    await ParkTelemetryForRecoveryAsync(progress, messages, stoppingToken);
+                }
+                else
+                {
+                    _logger.LogCritical(
+                        ex,
+                        "SonnetMQ subscription halted for reconciliation. Topic={Topic}, firstUnconfirmedOffset={Offset}, error={Error}.",
+                        subscription.Topic,
+                        progress.DispatchOffset,
+                        ex.InnerException?.GetType().Name ?? SonnetDbWriteRecovery.Partial);
+                    progress.Halted = true;
+                }
+            }
+            catch (Exception ex) when (!confirming && SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.Rejected)
+            {
+                if (SonnetDbWriteRecovery.IsTelemetryRulesRejected(ex))
+                {
+                    _logger.LogCritical(
+                        ex,
+                        "SonnetMQ subscription halted after storage completed but telemetry rules were rejected. Topic={Topic}, offset={Offset}.",
+                        subscription.Topic,
+                        progress.DispatchOffset);
+                    progress.Halted = true;
+                    continue;
+                }
+
+                progress.DeliveryActive = false;
+                _logger.LogWarning(
+                    "SonnetMQ kept the current consumer position while storage recovers. Topic={Topic}, error={Error}, retryDelaySeconds={RetryDelaySeconds}.",
+                    subscription.Topic,
+                    SonnetDbWriteRecovery.Required,
+                    recoveryDelaySeconds);
+                await Task.Delay(TimeSpan.FromSeconds(recoveryDelaySeconds), stoppingToken);
+                recoveryDelaySeconds = Math.Min(30, recoveryDelaySeconds * 2);
             }
             catch (Exception ex)
             {
@@ -124,8 +178,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 Math.Max(1, _options.PullBatchSize),
                 cancellationToken);
         }
-        if (progress.NextOffset is long expected && subscription.Kind is SonnetMqEventKinds.TelemetryData
-            or SonnetMqEventKinds.AttributeData)
+        if (progress.NextOffset is long expected && IsOrderedData(subscription))
         {
             progress.DispatchOffset = expected;
             for (int index = 0; index < messages.Count; index++)
@@ -145,8 +198,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             return false;
 
         progress.DeliveryActive = true;
+        progress.ActiveMessages = messages;
         progress.DispatchOffset = messages[0].Offset;
-        if (subscription.Kind == SonnetMqEventKinds.TelemetryData)
+        if (subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery)
             await DispatchTelemetryBatchAsync(subscription, messages, progress, cancellationToken);
         else
             await DispatchMessagesIndividuallyAsync(subscription, messages, progress, cancellationToken);
@@ -259,27 +313,90 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         Exception exception,
         CancellationToken cancellationToken)
     {
-        if (progress.PendingAck is long acknowledgedOffset)
+        int maxAttempts = Math.Max(1, _options.MaxDeliveryAttempts);
+        if (progress.FailedOffset != message.Offset)
         {
-            long next = await AckAsync(subscription, acknowledgedOffset, cancellationToken);
-            progress.PendingAck = null;
-            progress.NextOffset = next;
+            progress.FailedOffset = message.Offset;
+            progress.FailedAttempts = 0;
         }
-        var result = await _client.NackAsync(
-            subscription.Topic,
-            _options.ConsumerGroup,
-            message.Offset,
-            Truncate(exception.Message, 1024),
-            cancellationToken);
-        progress.NextOffset = result.NextOffset;
+        if (progress.FailedAttempts < maxAttempts)
+            progress.FailedAttempts++;
+        int attempts = progress.FailedAttempts;
+
         progress.DeliveryActive = false;
-        _logger.LogWarning(
+        if (attempts < maxAttempts)
+        {
+            _logger.LogWarning(
+                exception,
+                "SonnetMQ event dispatch failed. It will be retried. topic={Topic}, offset={Offset}, attempt={Attempt}, maxAttempts={MaxAttempts}",
+                message.Topic,
+                message.Offset,
+                attempts,
+                maxAttempts);
+            return;
+        }
+
+        await PublishDeadLetterAsync(subscription, message, exception, attempts, cancellationToken);
+        progress.Complete(message.Offset);
+        _logger.LogError(
             exception,
-            "SonnetMQ event dispatch was rejected by the consumer. The queue will redeliver or dead-letter it. topic={Topic}, offset={Offset}, deliveryAttempt={DeliveryAttempt}, deadLettered={DeadLettered}.",
+            "SonnetMQ event dispatch failed permanently and was moved to dead letter. topic={Topic}, offset={Offset}, attempts={Attempts}",
             message.Topic,
             message.Offset,
-            result.DeliveryAttempt,
-            result.DeadLettered);
+            attempts);
+    }
+
+    private async Task PublishDeadLetterAsync(
+        SonnetMqSubscription subscription,
+        SndbMqMessage message,
+        Exception exception,
+        int attempts,
+        CancellationToken cancellationToken)
+    {
+        string deadLetterTopic = subscription.Topic + _options.DeadLetterTopicSuffix;
+        var deadLetter = new SonnetMqDeadLetterMessage(
+            subscription.Topic,
+            message.Offset,
+            subscription.Kind,
+            message.TimestampUtc,
+            DateTimeOffset.UtcNow,
+            attempts,
+            message.Headers,
+            exception.GetType().FullName ?? exception.GetType().Name,
+            exception.Message,
+            Truncate(exception.ToString(), Math.Max(256, _options.DeadLetterStackTraceMaxChars)),
+            Convert.ToBase64String(message.Payload));
+
+        byte[] payload = Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(deadLetter));
+        await _client.PublishAsync(deadLetterTopic, payload, new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["content-type"] = "application/json",
+            ["x-sonnetmq-dead-letter"] = "true"
+        }, cancellationToken);
+    }
+
+    private async Task ParkTelemetryForRecoveryAsync(
+        SubscriptionProgress progress,
+        IReadOnlyList<SndbMqMessage> messages,
+        CancellationToken cancellationToken)
+    {
+        foreach (var message in messages)
+        {
+            var headers = new Dictionary<string, string>(message.Headers, StringComparer.Ordinal)
+            {
+                ["x-sonnetmq-recovery"] = "true",
+                ["x-original-topic"] = message.Topic,
+                ["x-original-offset"] = message.Offset.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            };
+            await _client.PublishAsync(
+                SonnetMqEventBusTopics.TelemetryRecovery,
+                message.Payload,
+                headers,
+                cancellationToken);
+        }
+
+        progress.DeliveryActive = false;
+        progress.Complete(messages[^1].Offset);
     }
 
     private async Task RetryAtQueueAsync(
@@ -333,12 +450,17 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         public long? PendingAck { get; set; }
         public long? NextOffset { get; set; }
         public long DispatchOffset { get; set; }
+        public long? FailedOffset { get; set; }
+        public int FailedAttempts { get; set; }
+        public IReadOnlyList<SndbMqMessage>? ActiveMessages { get; set; }
         public bool DeliveryActive { get; set; }
         public bool Halted { get; set; }
 
         public void Complete(long offset)
         {
             PendingAck = offset;
+            if (FailedOffset <= offset)
+                FailedOffset = null;
         }
     }
 
@@ -380,12 +502,29 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
     private static PlayloadData ReadTelemetryData(SndbMqMessage message)
     {
         var data = ReadData(message);
-        data.IngestionKey = BuildTelemetryIngestionKey(message);
-        data.IsRecoveryReplay = message.Headers.TryGetValue("x-delivery-attempt", out var attempt)
+        var sourceTopic = message.Topic;
+        var sourceOffset = message.Offset;
+        var isRecovery = false;
+        if (message.Headers.TryGetValue("x-original-topic", out var originalTopic)
+            && message.Headers.TryGetValue("x-original-offset", out var originalOffsetText)
+            && long.TryParse(originalOffsetText, out var originalOffset))
+        {
+            sourceTopic = originalTopic!;
+            sourceOffset = originalOffset;
+            isRecovery = true;
+        }
+
+        data.IngestionKey = BuildTelemetryIngestionKey(sourceTopic, sourceOffset);
+        data.IsRecoveryReplay = isRecovery || (message.Headers.TryGetValue("x-delivery-attempt", out var attempt)
             && int.TryParse(attempt, out var deliveryAttempt)
-            && deliveryAttempt > 0;
+            && deliveryAttempt > 0);
         return data;
     }
+
+    private static bool IsOrderedData(SonnetMqSubscription subscription)
+        => subscription.Kind is SonnetMqEventKinds.TelemetryData
+            or SonnetMqEventKinds.TelemetryRecovery
+            or SonnetMqEventKinds.AttributeData;
 
     private static string BuildTelemetryIngestionKey(SndbMqMessage message)
         => BuildTelemetryIngestionKey(message.Topic, message.Offset);
@@ -403,5 +542,18 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
 
         return value[..maxLength];
     }
+
+    private sealed record SonnetMqDeadLetterMessage(
+        string SourceTopic,
+        long SourceOffset,
+        string Kind,
+        DateTimeOffset SourceTimestampUtc,
+        DateTimeOffset FailedAtUtc,
+        int Attempts,
+        IReadOnlyDictionary<string, string> Headers,
+        string ErrorType,
+        string ErrorMessage,
+        string StackTrace,
+        string PayloadBase64);
 
 }

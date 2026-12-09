@@ -19,6 +19,7 @@ using IoTSharp.Dtos;
 using IoTSharp.Models;
 using IoTSharp.Services;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -593,6 +594,81 @@ public sealed class TenantCustomerScopeTests
             HttpContext = new DefaultHttpContext { User = principal }
         };
         return controller;
+    }
+
+    /// <summary>普通首页使用独立客户缓存，租户管理员仍可读取本租户汇总。</summary>
+    [Fact(Timeout = 30000)]
+    public async Task HomeKanban_NonDemoCountsAndCachesByCustomer()
+    {
+        var seeded = await SeedAsync();
+        var timestamp = DateTime.UtcNow.AddSeconds(1);
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var ownerA = await db.Customer.Include(c => c.Tenant).SingleAsync(c => c.Id == seeded.CustomerA.Id);
+            var ownerA2 = await db.Customer.Include(c => c.Tenant).SingleAsync(c => c.Id == seeded.CustomerA2.Id);
+            var foreign = await db.Customer.Include(c => c.Tenant).SingleAsync(c => c.Id == seeded.CustomerB.Id);
+            AddMetrics(ownerA);
+            AddMetrics(ownerA2);
+            AddMetrics(ownerA2);
+            AddMetrics(foreign);
+            await db.SaveChangesAsync();
+
+            void AddMetrics(Customer owner)
+            {
+                var device = new Device { Name = "Kanban device", Tenant = owner.Tenant, Customer = owner };
+                var account = new IdentityUser { UserName = $"kanban-{Guid.NewGuid():N}" };
+                db.AddRange(device, account,
+                    new Relationship { Tenant = owner.Tenant, Customer = owner, IdentityUser = account },
+                    new IdentityUserClaim<string> { UserId = account.Id, ClaimType = IoTSharpClaimTypes.Tenant, ClaimValue = owner.Tenant.Id.ToString() },
+                    new Product { Name = "Kanban product", Tenant = owner.Tenant, Customer = owner },
+                    new BaseEvent { EventName = "Kanban event", CreaterDateTime = timestamp, Tenant = owner.Tenant, Customer = owner },
+                    new Alarm
+                    {
+                        OriginatorId = device.Id,
+                        OriginatorType = OriginatorType.Device,
+                        AlarmType = "Kanban alarm",
+                        StartDateTime = timestamp,
+                        Tenant = owner.Tenant,
+                        Customer = owner
+                    },
+                    new FlowRule { Name = "Kanban rule", RuleStatus = 0, Tenant = owner.Tenant, Customer = owner });
+                db.AttributeLatest.Add(new AttributeLatest
+                {
+                    Catalog = DataCatalog.AttributeLatest,
+                    DeviceId = device.Id,
+                    KeyName = Constants._Active,
+                    Type = DataType.Boolean,
+                    DataSide = DataSide.ServerSide,
+                    DateTime = timestamp,
+                    Value_Boolean = true
+                });
+            }
+        }
+
+        await AssertCountsAsync(seeded.TenantA.Id, seeded.CustomerA.Id, UserRole.TenantAdmin, 3);
+        await AssertCountsAsync(seeded.TenantA.Id, seeded.CustomerA.Id, UserRole.NormalUser, 1);
+        await AssertCountsAsync(seeded.TenantA.Id, seeded.CustomerA2.Id, UserRole.CustomerAdmin, 2);
+        await AssertCountsAsync(seeded.TenantB.Id, seeded.CustomerB.Id, UserRole.CustomerAdmin, 1);
+        await AssertCountsAsync(seeded.TenantA.Id, seeded.CustomerA.Id, UserRole.CustomerAdmin, 1);
+        await AssertCountsAsync(seeded.TenantA.Id, seeded.CustomerA2.Id, UserRole.TenantAdmin, 3);
+
+        async Task AssertCountsAsync(Guid tenantId, Guid customerId, UserRole role, int expected)
+        {
+            using var scope = _fixture.Services.CreateScope();
+            var controller = CreateController<HomeController>(scope.ServiceProvider, Principal(tenantId, customerId, role));
+            var result = await controller.KanBan();
+            Assert.Equal((int)ApiCode.Success, result.Code);
+            var snapshot = Assert.IsType<HomeKanbanDto>(result.Data);
+            Assert.Equal(expected, snapshot.DeviceCount);
+            Assert.Equal(expected, snapshot.OnlineDeviceCount);
+            Assert.Equal(expected, snapshot.AttributesDataCount);
+            Assert.Equal(expected, snapshot.EventCount);
+            Assert.Equal(expected, snapshot.AlarmsCount);
+            Assert.Equal(expected, snapshot.UserCount);
+            Assert.Equal(expected, snapshot.ProductCount);
+            Assert.Equal(expected, snapshot.RulesCount);
+        }
     }
 
     /// <summary>
