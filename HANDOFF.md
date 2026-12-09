@@ -5,7 +5,7 @@
 - 修复 SonnetMQ 普通失败重试/`.errors` 死信、部分遥测写入 `.recovery` 停放与 ingestion-key 重放、规则阶段拒绝停位；恢复测试覆盖 5/5 PASS。
 - 修复客户看板告警计数与旧 `GetKanBanCacheAsync` CLR 重载兼容；健康观测、发布观测和客户隔离改动保持在同一交付批次。
 - 最终本地证据：平台测试 350 PASS、13 SKIP；JsonDB 55/55 PASS；完整 solution Release build PASS（0 错误、既有 CA1416 警告）；ClientApp Vite production build PASS；本批 C# 定向 format PASS，暂存区 `git diff --cached --check` PASS。
-- 全仓 `dotnet format` 仍会命中未改动历史文件的既有格式/行尾问题；GitHub Actions（.NET 10/Node 22 轴）、provider matrix、生产/现场验收仍为 UNKNOWN/NOT_RUN。
+- 全仓 `dotnet format` 仍会命中未改动历史文件的既有格式/行尾问题；推送后的 GitHub `CI` workflow（.NET 10 build/basic tests + JsonDB tests）PASS；Node 22/24 前端 workflow、provider matrix、full-ci、生产/现场验收仍为 UNKNOWN/NOT_RUN。
 
 ## 2026-12-09（Asia/Shanghai）并行推进 #111/#112/#140
 
