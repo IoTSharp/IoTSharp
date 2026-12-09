@@ -110,8 +110,26 @@
 					<el-table-column prop="targetType" label="目标类型" width="130" />
 					<el-table-column prop="targetKey" label="目标" min-width="180" show-overflow-tooltip />
 					<el-table-column label="状态" width="120"><template #default="{ row }"><span class="console-status" :class="statusClass(row.status)">{{ statusLabel(row.status) }}</span></template></el-table-column>
-						<el-table-column prop="message" label="回执" min-width="180" show-overflow-tooltip />
+						<el-table-column prop="message" label="最近消息" min-width="180" show-overflow-tooltip />
 					</el-table>
+					<div class="detail-section">
+						<div class="detail-section__head">
+							<h4>执行回执</h4>
+							<span v-if="receipts.length && !receiptLoading && !receiptFailed" class="detail-section__count">显示 {{ receipts.length }} 条，最多显示最近 500 条</span>
+						</div>
+						<p v-if="receiptLoading" class="detail-notice" role="status">正在读取执行回执…</p>
+						<div v-else-if="receiptFailed" class="detail-alert" role="alert">
+							执行回执读取失败。<el-button link type="primary" @click="loadReceipts(selectedPlan.id)">重试</el-button>
+						</div>
+						<el-empty v-else-if="receipts.length === 0" description="暂无执行端回执" />
+						<el-table v-else :data="receipts" size="small" row-key="id">
+							<el-table-column label="状态" width="120"><template #default="{ row }"><span class="console-status" :class="statusClass(row.status)">{{ statusLabel(row.status) }}</span></template></el-table-column>
+							<el-table-column label="进度" width="80"><template #default="{ row }">{{ row.progress == null ? '—' : `${row.progress}%` }}</template></el-table-column>
+							<el-table-column prop="message" label="执行端消息" min-width="180" show-overflow-tooltip />
+							<el-table-column label="EdgeTask ID" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.edgeTaskId ?? '—' }}</template></el-table-column>
+							<el-table-column label="上报时间" width="180"><template #default="{ row }">{{ formatDate(row.reportedAt) }}</template></el-table-column>
+						</el-table>
+					</div>
 				</div>
 			</template>
 		</el-drawer>
@@ -159,7 +177,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useMediaQuery } from '@vueuse/core';
 import ConsolePageShell from '/@/components/console/ConsolePageShell.vue';
-import { releaseApi, type CollectionConfigurationVersion, type ReleasePackage, type ReleasePlan, type ReleasePlanActionRequest, type ReleasePlanCreateRequest, type ReleasePlanType, type ReleaseConfirmationPolicy, type ReleaseTargetType } from '/@/api/release';
+import { releaseApi, type CollectionConfigurationVersion, type ReleasePackage, type ReleasePlan, type ReleasePlanActionRequest, type ReleasePlanCreateRequest, type ReleasePlanType, type ReleaseConfirmationPolicy, type ReleaseReceipt, type ReleaseTargetType } from '/@/api/release';
 
 const api = releaseApi();
 const isNarrow = useMediaQuery('(max-width: 767px)');
@@ -168,8 +186,11 @@ const loaded = ref(false);
 const loadFailed = ref(false);
 const detailLoading = ref(false);
 const detailFailed = ref(false);
+const receiptLoading = ref(false);
+const receiptFailed = ref(false);
 let latestListRequest = 0;
 let latestDetailRequest = 0;
+let latestReceiptRequest = 0;
 const creating = ref(false);
 const plans = ref<ReleasePlan[]>([]);
 const packages = ref<ReleasePackage[]>([]);
@@ -181,6 +202,7 @@ const pageSize = 10;
 const draftName = ref('');
 const appliedName = ref('');
 const selectedPlan = ref<ReleasePlan>();
+const receipts = ref<ReleaseReceipt[]>([]);
 const detailVisible = ref(false);
 const createVisible = ref(false);
 const createForm = reactive({ name: '', planType: 'SoftwareUpdate' as ReleasePlanType, packageId: '', configurationVersionId: '', targetType: 'EdgeNode' as ReleaseTargetType, targetIds: '', confirmationPolicy: 'ManualBetweenBatches' as ReleaseConfirmationPolicy, batchSize: 1, continueOnFailure: false, autoStart: true });
@@ -263,18 +285,39 @@ async function loadPackages() {
 async function openDetail(row: ReleasePlan) {
 	const requestId = ++latestDetailRequest;
 	selectedPlan.value = row;
+	receipts.value = [];
 	detailVisible.value = true;
 	detailLoading.value = true;
 	detailFailed.value = false;
+	const receiptRequest = loadReceipts(row.id);
 	try {
-		const response: any = await api.getPlan(row.id);
+		const response = await api.getPlan(row.id);
 		if (requestId !== latestDetailRequest || !detailVisible.value) return;
 		if (response?.data) selectedPlan.value = response.data;
 		else detailFailed.value = true;
 	} catch {
-		if (requestId === latestDetailRequest) detailFailed.value = true;
+		if (requestId === latestDetailRequest && detailVisible.value) detailFailed.value = true;
 	} finally {
-		if (requestId === latestDetailRequest) detailLoading.value = false;
+		if (requestId === latestDetailRequest && detailVisible.value) detailLoading.value = false;
+	}
+	await receiptRequest;
+}
+
+/** 详情加载与手动重试共用请求序号，切换计划后忽略旧回执。 */
+async function loadReceipts(planId: string) {
+	const requestId = ++latestReceiptRequest;
+	const isCurrent = () => requestId === latestReceiptRequest && detailVisible.value && selectedPlan.value?.id === planId;
+	receiptLoading.value = true;
+	receiptFailed.value = false;
+	try {
+		const response = await api.listReceipts(planId);
+		if (!isCurrent()) return;
+		if (Array.isArray(response?.data)) receipts.value = response.data;
+		else receiptFailed.value = true;
+	} catch {
+		if (isCurrent()) receiptFailed.value = true;
+	} finally {
+		if (isCurrent()) receiptLoading.value = false;
 	}
 }
 
@@ -389,6 +432,11 @@ onMounted(() => { loadPlans(); loadPackages(); });
 }
 .detail-actions { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
 .detail-alert { margin-bottom:18px; }
+.detail-section { margin-top: 22px; }
+.detail-section__head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+.detail-section__head h4 { margin:0; }
+.detail-section__count { color:var(--iotsharp-text-soft); font-size:12px; }
+.detail-notice { color:var(--iotsharp-text-soft); font-size:13px; }
 .form-hint { color:var(--iotsharp-text-muted); font-size:12px; line-height:1.5; }
 .form-hint.inline { margin-left:10px; }
 .inline-form-control { display:flex; align-items:center; gap:8px; width:100%; }

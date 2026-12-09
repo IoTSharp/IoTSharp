@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://iotsharp.net/schemas/health-observation.v1.schema.json",
+  "title": "IoTSharp Health Observation v1",
+  "description": "An observation of a semantic-core point with source, sample quality, and timestamps. The receiver records receivedAt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contractVersion", "observationId", "deviceId", "semanticId", "source", "receivedAt"],
+  "properties": {
+    "contractVersion": { "const": "health-observation-v1" },
+    "observationId": { "$ref": "#/$defs/identifier" },
+    "deviceId": { "$ref": "#/$defs/uuid" },
+    "semanticId": { "$ref": "#/$defs/identifier" },
+    "componentKey": { "$ref": "#/$defs/optionalText" },
+    "source": { "$ref": "#/$defs/source" },
+    "observedAt": { "type": ["string", "null"], "format": "date-time" },
+    "receivedAt": { "type": "string", "format": "date-time" },
+    "expiresAt": { "type": ["string", "null"], "format": "date-time" },
+    "value": {},
+    "rawValue": {},
+    "unit": { "$ref": "#/$defs/optionalText" },
+    "quality": {
+      "type": "string",
+      "enum": ["unknown", "good", "uncertain", "bad"],
+      "default": "unknown"
+    },
+    "statusCode": { "$ref": "#/$defs/optionalText" },
+    "mappingVersion": { "$ref": "#/$defs/optionalText" }
+  },
+  "if": {
+    "required": ["expiresAt"],
+    "properties": { "expiresAt": { "type": "string" } }
+  },
+  "then": {
+    "required": ["observedAt"],
+    "properties": { "observedAt": { "type": "string" } }
+  },
+  "$defs": {
+    "identifier": { "type": "string", "maxLength": 256, "pattern": "\\S" },
+    "optionalText": { "anyOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }] },
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "not": { "const": "00000000-0000-0000-0000-000000000000" }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "enum": ["Device", "Gateway", "EdgeNode", "External"] },
+        "id": { "$ref": "#/$defs/identifier" },
+        "instanceId": { "$ref": "#/$defs/optionalText" }
+      },
+      "if": { "properties": { "type": { "enum": ["Device", "Gateway", "EdgeNode"] } } },
+      "then": { "properties": { "id": { "$ref": "#/$defs/uuid" } } }
+    }
+  }
+}

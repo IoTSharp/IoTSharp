@@ -1,0 +1,241 @@
+<template>
+	<div class="health-workspace console-list-page">
+		<ConsolePageShell
+			eyebrow="Device Health"
+			title="设备健康与诊断"
+			description="查看当前客户范围内的设备连接、活动、告警和 EdgeNode 最近上报。"
+		>
+			<template #actions>
+				<el-button type="primary" :loading="devices.loading || edges.loading" @click="refresh">刷新快照</el-button>
+				<router-link class="health-link" to="/iot/assets/assetlist">资产清单</router-link>
+				<router-link class="health-link" to="/iot/alarms/alarmlist">告警列表</router-link>
+			</template>
+
+			<section class="health-panel" aria-labelledby="health-device-heading">
+				<header class="health-panel__header">
+					<h2 id="health-device-heading">设备快照</h2>
+					<span v-if="devices.readAt" class="health-panel__time">读取于 {{ formatDate(devices.readAt) }}</span>
+				</header>
+				<form class="health-filters" @submit.prevent="applyFilters">
+					<label>设备名称或 ID <el-input v-model="draftName" maxlength="128" clearable /></label>
+					<label>资产 ID <el-input v-model="draftAssetId" maxlength="36" clearable /></label>
+					<el-button type="primary" native-type="submit">查询</el-button>
+				</form>
+				<p v-if="filterError || devices.failed" class="health-error" role="alert">{{ filterError || '设备快照读取失败，请刷新重试。' }}</p>
+				<div class="console-list-grid" :aria-busy="devices.loading">
+					<el-table :data="devices.items" size="small" :empty-text="emptyText(devices, '当前范围无设备')">
+						<el-table-column label="设备" min-width="240">
+							<template #default="{ row }">
+								<router-link class="health-link" :to="{ query: { ...route.query, device: row.id } }">{{ row.name || row.id }}</router-link>
+								<small v-if="row.name" class="health-id">{{ row.id }}</small>
+							</template>
+						</el-table-column>
+						<el-table-column label="连接" width="96">
+							<template #default="{ row }">{{ triState(row.connected, '在线', '离线') }}</template>
+						</el-table-column>
+						<el-table-column label="活动" width="96">
+							<template #default="{ row }">{{ triState(row.active, '活跃', '非活跃') }}</template>
+						</el-table-column>
+						<el-table-column label="最近活动" min-width="160">
+							<template #default="{ row }">{{ formatDate(row.lastActivityDateTime) }}</template>
+						</el-table-column>
+						<el-table-column label="活跃 / 未应答告警" min-width="135">
+							<template #default="{ row }">{{ row.alarmSummary ? row.alarmSummary.activeCount + ' / ' + row.alarmSummary.unacknowledgedCount : '未知' }}</template>
+						</el-table-column>
+					</el-table>
+				</div>
+				<el-pagination
+					v-if="devices.total > pageSize"
+					class="console-list-pagination"
+					:current-page="devices.page"
+					:page-size="pageSize"
+					:total="devices.total"
+					layout="prev, pager, next"
+					@update:current-page="loadDevices"
+				/>
+			</section>
+
+			<section class="health-panel" aria-labelledby="health-edge-heading">
+				<header class="health-panel__header">
+					<h2 id="health-edge-heading">EdgeNode 最近上报</h2>
+					<span v-if="edges.readAt" class="health-panel__time">读取于 {{ formatDate(edges.readAt) }}</span>
+				</header>
+				<p v-if="edges.failed" class="health-error" role="alert">EdgeNode 快照读取失败，请刷新重试。</p>
+				<div class="console-list-grid" :aria-busy="edges.loading">
+					<el-table :data="edges.items" size="small" :empty-text="emptyText(edges, '当前客户无已登记的 EdgeNode')">
+						<el-table-column label="边缘节点" min-width="240">
+							<template #default="{ row }">
+								{{ row.name || row.id }}
+								<router-link class="health-link health-id" :to="{ query: { device: row.gatewayId } }">查看所属网关</router-link>
+							</template>
+						</el-table-column>
+						<el-table-column label="版本" min-width="105">
+							<template #default="{ row }">{{ row.version || '未知' }}</template>
+						</el-table-column>
+						<el-table-column label="上报状态" min-width="110">
+							<template #default="{ row }">{{ row.lastHeartbeatDateTime ? row.status || '未知' : '未知' }}</template>
+						</el-table-column>
+						<el-table-column label="上报健康" width="108">
+							<template #default="{ row }">{{ row.lastHeartbeatDateTime ? triState(row.healthy, '正常', '异常') : '未知' }}</template>
+						</el-table-column>
+						<el-table-column label="最近心跳" min-width="160">
+							<template #default="{ row }">{{ formatDate(row.lastHeartbeatDateTime) }}</template>
+						</el-table-column>
+					</el-table>
+				</div>
+				<el-pagination
+					v-if="edges.total > pageSize"
+					class="console-list-pagination"
+					:current-page="edges.page"
+					:page-size="pageSize"
+					:total="edges.total"
+					layout="prev, pager, next"
+					@update:current-page="loadEdges"
+				/>
+			</section>
+		</ConsolePageShell>
+	</div>
+</template>
+
+<script setup lang="ts">
+import dayjs from 'dayjs';
+import { onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { getDeviceHealth, getEdgeHealth, type DeviceHealthRow, type EdgeHealthRow } from '/@/api/health';
+import ConsolePageShell from '/@/components/console/ConsolePageShell.vue';
+
+interface Snapshot<T> {
+	items: T[];
+	total: number;
+	page: number;
+	loading: boolean;
+	failed: boolean;
+	readAt: Date | null;
+	requestId: number;
+}
+
+const pageSize = 20;
+const guidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const route = useRoute();
+const router = useRouter();
+const draftName = ref('');
+const draftAssetId = ref('');
+const filterError = ref('');
+const devices = reactive<Snapshot<DeviceHealthRow>>({ items: [], total: 0, page: 1, loading: false, failed: false, readAt: null, requestId: 0 });
+const edges = reactive<Snapshot<EdgeHealthRow>>({ items: [], total: 0, page: 1, loading: false, failed: false, readAt: null, requestId: 0 });
+
+function formatDate(value: string | Date | null) {
+	return value && dayjs(value).isValid() ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '未知';
+}
+
+function triState(value: boolean | null, yes: string, no: string) {
+	return value === true ? yes : value === false ? no : '未知';
+}
+
+function emptyText(snapshot: Snapshot<unknown>, empty: string) {
+	if (snapshot.loading) return '读取中…';
+	if (snapshot.failed || (snapshot === devices && filterError.value)) return '快照不可用';
+	return empty;
+}
+
+async function loadPage<T>(snapshot: Snapshot<T>, page: number, read: (offset: number) => Promise<{ items: T[]; totalCount: number }>) {
+	const requestId = ++snapshot.requestId;
+	snapshot.page = page;
+	snapshot.loading = true;
+	snapshot.failed = false;
+	snapshot.items = [];
+	snapshot.readAt = null;
+	try {
+		const result = await read((page - 1) * pageSize);
+		if (requestId !== snapshot.requestId) return;
+		snapshot.items = result.items;
+		snapshot.total = result.totalCount;
+		snapshot.readAt = new Date();
+	} catch {
+		if (requestId !== snapshot.requestId) return;
+		snapshot.total = 0;
+		snapshot.failed = true;
+	} finally {
+		if (requestId === snapshot.requestId) snapshot.loading = false;
+	}
+}
+
+function queryText(value: unknown) {
+	return typeof value === 'string' ? value.trim() : '';
+}
+
+async function applyFilters() {
+	const name = draftName.value.trim();
+	const assetId = draftAssetId.value.trim();
+	if (assetId && !guidPattern.test(assetId)) {
+		filterError.value = '请输入有效的资产 ID。';
+		return;
+	}
+	filterError.value = '';
+	if (name === queryText(route.query.device) && assetId === queryText(route.query.assetId)) {
+		await loadDevices(1);
+		return;
+	}
+	await router.push({ query: { device: name || undefined, assetId: assetId || undefined } });
+}
+
+function loadDevices(page: number) {
+	const name = queryText(route.query.device);
+	const assetId = queryText(route.query.assetId);
+	if (assetId && !guidPattern.test(assetId)) {
+		devices.requestId++;
+		devices.items = [];
+		devices.total = 0;
+		devices.loading = false;
+		devices.failed = false;
+		devices.readAt = null;
+		filterError.value = '请输入有效的资产 ID。';
+		return;
+	}
+	filterError.value = '';
+	return loadPage(devices, page, (offset) => getDeviceHealth(offset, name, assetId));
+}
+
+function loadEdges(page: number) {
+	return loadPage(edges, page, getEdgeHealth);
+}
+
+function refresh() {
+	void loadDevices(devices.page);
+	void loadEdges(edges.page);
+}
+
+watch(() => [route.query.device, route.query.assetId], ([name, assetId]) => {
+	draftName.value = queryText(name);
+	draftAssetId.value = queryText(assetId);
+	void loadDevices(1);
+}, { immediate: true });
+onMounted(() => { void loadEdges(1); });
+</script>
+
+<style lang="scss" scoped>
+.health-panel {
+	min-width: 0;
+	padding: 12px;
+	border: 1px solid var(--iotsharp-border);
+	border-radius: var(--iotsharp-radius-panel);
+	background: var(--iotsharp-surface);
+}
+
+.health-panel__header, .health-filters {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 16px;
+	margin-bottom: 10px;
+}
+
+.health-panel__header { justify-content: space-between; }
+.health-panel__header h2 { margin: 0; color: var(--iotsharp-ink); font-size: 16px; }
+.health-panel__time, .health-id { color: var(--iotsharp-text-soft); font-size: 12px; }
+.health-filters { align-items: end; }
+.health-filters label { display: grid; flex: 1 1 160px; gap: 4px; max-width: 300px; color: var(--iotsharp-text-soft); font-size: 12px; }
+.health-id { display: block; overflow-wrap: anywhere; }
+.health-link { align-self: center; color: var(--iotsharp-data-accent, var(--iotsharp-accent)); text-decoration: underline; }
+.health-error { color: var(--iotsharp-danger); font-size: 13px; }
+</style>

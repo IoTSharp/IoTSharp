@@ -92,6 +92,7 @@ namespace IoTSharp.Controllers
                             new() { text = "设备管理", i18n = "", vi18n="iot.devicelist", routename="devicelist", link = "/iot/devices/devicelist" , vpath="/iot/devices/devicelist",},
                             new() { text = "网关", i18n = "", vi18n="iot.gatewaylist", routename="gatewaylist", link = "/iot/devices/gatewaylist", vpath="/iot/devices/gatewaylist",},
                             new() { text = "Edge 节点", i18n = "", vi18n="iot.edgelist", routename="edgelist", link = "/iot/devices/edgelist" , vpath="/iot/devices/edgelist",},
+                            new() { text = "设备健康", i18n = "", vi18n="iot.devicehealth", routename="devicehealth", link = "/iot/health/overview", vpath="/iot/health/overview",},
                         }
                 });
                 _user_menu.Add(new()

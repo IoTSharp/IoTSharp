@@ -1,5 +1,14 @@
 # IoTSharp 本次路线规划交接
 
+## 2026-12-09（Asia/Shanghai）并行推进 #111/#112/#140
+
+- 按 O1 主线并行推进三个实现项。#111 新增 `health-observation-v1` 合同，关联 Device、semantic-core 点位和采集来源，保留采样/接收/失效时间、质量和映射版本；缺少足够时间证据时新鲜度为 `Unknown`。合同 DTO、JSON Schema、示例和合同测试已加入 `IoTSharp.Contracts` 与 `IoTSharp.Test`。
+- #112 新增只读设备健康工作台 `/iot/health/overview`，通过平台 GraphQL 读取当前客户范围的设备连接、活动、最近活动、告警摘要和 EdgeNode 心跳；支持 Asset ID 筛选、稳定网关 ID 入口、空态和未知状态。菜单和首页能力入口已接入，Vite 开发代理增加 `/graphql`。
+- #104 的首页设备卡片改为“活跃快照”，不再把缺失计数或无法读取的状态显示为 0，也不再从活跃数反推离线数。设备健康页分别表达连接和活动状态。
+- #140 发布计划详情新增执行回执列表，显示状态、进度、执行端消息、可空 EdgeTask ID、上报时间和最近 500 条上限。切换计划、关闭抽屉和重试时有请求序号保护，旧回执不会覆盖当前计划。
+- 验证结果：前端 ESLint 通过；Vite 生产构建通过，3818 modules；健康工作台 Chrome 受控 HTTP/GraphQL 验证 6/6 PASS，覆盖动态菜单、未知状态、Asset 筛选、GraphQL `data+errors`、稳定网关入口和 390px 布局；#111 合同与 GraphQL 定向回归 6/6 PASS；发布中心定向回归 8/8 PASS；`git diff --check` 通过。
+- 这些结果属于源码、合同、本地测试和受控浏览器证据。#111 采集入口适配、周期状态落库和历史查询，健康工作台真实后端/生产租户联调，真实 EdgeNode、现场点位、观察窗口、canary 和 rollback 仍为 `NOT_RUN` 或 `UNKNOWN`。本批未提交、未推送，未创建真实 Product、Asset 或 Device 对象。
+
 ## 2026-12-09（Asia/Shanghai）#101/#106 和 O2 至 O4 本地回归
 
 - #101 修复 MCP HTTP 初始化回调访问未初始化的 Capabilities 导致 HTTP 500。路由 API key 由工具从当前 HTTP 请求读取，初始化响应的能力声明不含凭据。SQLite HTTP 回归覆盖 tools/list、tools/call、稳定 ID、分页、重名、缺失对象和两个种子租户的双向隔离。

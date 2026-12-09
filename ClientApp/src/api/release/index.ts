@@ -18,6 +18,20 @@ export type ReleaseConfirmationPolicy = 'None' | 'ManualBeforeStart' | 'ManualBe
 export type ReleaseTargetType = 'EdgeNode' | 'Gateway' | 'Device' | 'AssetScope' | 'DeviceScope';
 export type ReleaseTaskStatus = 'Pending' | 'Sent' | 'Accepted' | 'Running' | 'Succeeded' | 'Failed' | 'TimedOut' | 'Cancelled' | 'RolledBack' | 'RollbackFailed';
 
+export interface ReleaseReceipt {
+	id: string;
+	planId: string;
+	releaseTaskId: string;
+	edgeTaskId?: string | null;
+	status: ReleaseTaskStatus;
+	message: string;
+	progress?: number | null;
+	result?: Record<string, unknown>;
+	metadata?: Record<string, string>;
+	reportedAt: string;
+	receivedAt: string;
+}
+
 export interface ReleaseTask {
 	id: string;
 	targetType: ReleaseTargetType;

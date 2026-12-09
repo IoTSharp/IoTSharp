@@ -36,20 +36,19 @@
 			<article class="dashboard-panel status-card">
 				<header class="dashboard-panel__head">
 					<div>
-						<h2>设备连接分布</h2>
-						<p>在线、离线和待确认设备的当前占比。</p>
+						<h2>设备活跃快照</h2>
+						<p>按平台记录的设备活动状态汇总。</p>
 					</div>
 				</header>
 				<div class="status-card__body">
-					<div class="status-donut" :style="{ '--status-progress': onlineRate + '%' }">
+					<div class="status-donut" :style="{ '--status-progress': (activityRate ?? 0) + '%' }">
 						<div class="status-donut__center">
-							<strong>{{ percentText(onlineRate) }}</strong>
-							<span>在线率</span>
+							<strong>{{ activityRate === null ? '—' : percentText(activityRate) }}</strong>
+							<span>活跃占比</span>
 						</div>
 					</div>
 					<ul class="status-legend">
-						<li><span class="status-legend__dot status-legend__dot--online"></span><span>在线设备</span><strong>{{ formatCount(kanban.onlineDeviceCount) }}</strong></li>
-						<li><span class="status-legend__dot status-legend__dot--offline"></span><span>离线设备</span><strong>{{ formatCount(offlineDevices) }}</strong></li>
+						<li><span class="status-legend__dot status-legend__dot--online"></span><span>活跃设备</span><strong>{{ formatCount(kanban.onlineDeviceCount) }}</strong></li>
 						<li><span class="status-legend__dot status-legend__dot--total"></span><span>设备总数</span><strong>{{ formatCount(kanban.deviceCount) }}</strong></li>
 					</ul>
 				</div>
@@ -103,7 +102,7 @@
 				<header class="dashboard-panel__head">
 					<div>
 						<h2>消息总线趋势</h2>
-						<p>接收数按成功入队统计，处理数按消费完成统计。遥测和属性按上报消息计数，在线数取各时段的最后一次快照。</p>
+						<p>接收数按成功入队统计，处理数按消费完成统计。遥测和属性按上报消息计数，活跃设备数取各时段的最后一次快照。</p>
 					</div>
 					<div class="panel-facts">
 						<span>节点 {{ formatCount(messageMetrics.servers) }}</span>
@@ -118,7 +117,7 @@
 					<span>{{ trendRange === '24h' ? '按小时统计' : '每 6 小时统计' }}</span>
 				</div>
 				<div ref="trendPlotRef" class="trend-plot" :aria-busy="trendState === 'loading'">
-					<div v-if="trendState === 'ready'" ref="messageChartRef" class="message-chart" role="img" aria-label="消息接收数、消息处理数、遥测数、属性数和在线设备总量曲线"></div>
+					<div v-if="trendState === 'ready'" ref="messageChartRef" class="message-chart" role="img" aria-label="消息接收数、消息处理数、遥测数、属性数和活跃设备总量曲线"></div>
 					<div v-else class="trend-status" role="status">
 						<strong>{{ trendStatusText[trendState] }}</strong>
 						<el-button v-if="trendState === 'error'" size="small" @click="loadTrend">重试</el-button>
@@ -247,9 +246,9 @@ const demoRole = computed(() => {
 
 interface KanbanData {
 	eventCount: number;
-	onlineDeviceCount: number;
-	attributesDataCount: number;
-	deviceCount: number;
+	onlineDeviceCount: number | null;
+	attributesDataCount: number | null;
+	deviceCount: number | null;
 	alarmsCount: number;
 	userCount: number;
 	productCount?: number;
@@ -295,9 +294,9 @@ const healthState = ref<'loading' | 'ready' | 'empty' | 'forbidden' | 'error'>('
 const healthReadAt = ref<Date | null>(null);
 const kanban = ref<KanbanData>({
 	eventCount: 0,
-	onlineDeviceCount: 0,
-	attributesDataCount: 0,
-	deviceCount: 0,
+	onlineDeviceCount: null,
+	attributesDataCount: null,
+	deviceCount: null,
 	alarmsCount: 0,
 	userCount: 0,
 	ProductCount: 0,
@@ -328,7 +327,7 @@ const trendMetrics = [
 	{ key: 'processed', label: '消息处理数', color: '--iotsharp-data-accent', fallback: '#4675B7', symbol: 'diamond' },
 	{ key: 'telemetry', label: '遥测数', color: '--iotsharp-operation-accent', fallback: '#A9691C', symbol: 'triangle' },
 	{ key: 'attributes', label: '属性数', color: '--dashboard-attributes-color', fallback: '#954D71', symbol: 'rect' },
-	{ key: 'onlineDevices', label: '在线设备总量', color: '--iotsharp-text-muted', fallback: '#5F7186', symbol: 'pin' },
+	{ key: 'onlineDevices', label: '活跃设备总量', color: '--iotsharp-text-muted', fallback: '#5F7186', symbol: 'pin' },
 ] as const;
 const trendNote = computed(() => {
 	const points = trend.value?.points ?? [];
@@ -342,8 +341,10 @@ const trendNote = computed(() => {
 
 const versionText = computed(() => (appInfo.value.version ? '版本 ' + appInfo.value.version : '自托管部署'));
 const lastUpdatedText = computed(() => (lastUpdated.value ? dayjs(lastUpdated.value).format('HH:mm:ss') : '尚未同步'));
-const offlineDevices = computed(() => Math.max(kanban.value.deviceCount - kanban.value.onlineDeviceCount, 0));
-const onlineRate = computed(() => ratio(kanban.value.onlineDeviceCount, kanban.value.deviceCount));
+const activityRate = computed(() => {
+	const { deviceCount, onlineDeviceCount } = kanban.value;
+	return deviceCount && onlineDeviceCount !== null ? ratio(onlineDeviceCount, deviceCount) : null;
+});
 const healthyChecksCount = computed(() => healthEntries.value.filter((item) => item.status === 'Healthy').length);
 const unhealthyChecksCount = computed(() => healthEntries.value.filter((item) => item.status === 'Degraded' || item.status === 'Unhealthy').length);
 const unknownChecksCount = computed(() => healthEntries.value.length - healthyChecksCount.value - unhealthyChecksCount.value);
@@ -388,7 +389,7 @@ const messageSuccessRate = computed(() =>
 
 const overviewMetrics = computed(() => [
 	{ label: '设备总数', value: formatCount(kanban.value.deviceCount), hint: '运行实例', icon: Box, tone: 'data' },
-	{ label: '在线设备', value: formatCount(kanban.value.onlineDeviceCount), hint: percentText(onlineRate.value) + ' 在线', icon: Connection, tone: 'success' },
+	{ label: '活跃设备', value: formatCount(kanban.value.onlineDeviceCount), hint: activityRate.value === null ? '暂无活跃占比' : percentText(activityRate.value) + ' 活跃', icon: Connection, tone: 'success' },
 	{ label: '产品', value: formatCount(kanban.value.productCount ?? kanban.value.ProductCount), hint: '能力模板', icon: Cpu, tone: 'profile' },
 	{ label: '实时规则', value: formatCount(kanban.value.rulesCount), hint: '规则链', icon: SetUp, tone: 'data' },
 	{ label: '告警设备', value: formatCount(kanban.value.alarmsCount), hint: '当前告警', icon: Bell, tone: 'warning' },
@@ -405,6 +406,7 @@ const capabilityGroups = [
 			{ label: '产品', path: '/iot/product/productlist' },
 			{ label: '资产', path: '/iot/assets/assetlist' },
 			{ label: '设备', path: '/iot/devices/devicelist' },
+			{ label: '设备健康', path: '/iot/health/overview' },
 			{ label: 'Edge 节点', path: '/iot/devices/edgelist' },
 		],
 	},
@@ -436,9 +438,6 @@ const attentionItems = computed(() => {
 	if (hasUnhealthyChecks.value) {
 		items.push({ label: '健康检查异常', value: unhealthyChecksCount.value + ' 项', hint: '检查依赖与基础服务', tone: 'danger', path: '' });
 	}
-	if (offlineDevices.value > 0) {
-		items.push({ label: '离线设备', value: formatCount(offlineDevices.value) + ' 台', hint: '进入设备列表核查连接', tone: 'warning', path: '/iot/devices/devicelist' });
-	}
 	if (messageFailureTotal.value > 0) {
 		items.push({ label: '失败消息', value: formatCount(messageFailureTotal.value) + ' 条', hint: '查看规则审计与消息时段', tone: 'warning', path: '/iot/rules/flowevents' });
 	}
@@ -451,7 +450,7 @@ const attentionItems = computed(() => {
 	return items;
 });
 
-const formatCount = (value: number) => new Intl.NumberFormat('zh-CN').format(value || 0);
+const formatCount = (value: number | null | undefined) => value === null || value === undefined ? '—' : new Intl.NumberFormat('zh-CN').format(value);
 const percentText = (value: number) => value.toFixed(1) + '%';
 const ratio = (value: number, total: number) => (total ? (value / total) * 100 : 0);
 const sumValues = (values: number[]) => values.reduce((sum, current) => sum + current, 0);
@@ -588,7 +587,8 @@ async function fetchDashboardData() {
 		}
 		healthState.value = 'loading';
 		const [kanbanRes, messageRes, healthRes] = await Promise.allSettled([getKanban(), getMessageInfo(), getHealthChecks()]);
-		if (kanbanRes.status === 'fulfilled') kanban.value = { ...kanban.value, ...kanbanRes.value.data };
+		if (kanbanRes.status === 'fulfilled' && kanbanRes.value?.data) kanban.value = { ...kanban.value, ...kanbanRes.value.data };
+		else clearDeviceSummary();
 		if (messageRes.status === 'fulfilled') messageMetrics.value = { ...messageMetrics.value, ...messageRes.value.data };
 		if (healthRes.status === 'fulfilled') {
 			healthEntries.value = normalizeHealthEntries(healthRes.value);
@@ -606,10 +606,15 @@ async function fetchDashboardData() {
 			ElMessage.error('部分运行概览数据加载失败，请稍后重试');
 		}
 	} catch {
+		clearDeviceSummary();
 		ElMessage.error('运行概览加载失败，请稍后重试');
 	} finally {
 		loading.value = false;
 	}
+}
+
+function clearDeviceSummary() {
+	kanban.value = { ...kanban.value, deviceCount: null, onlineDeviceCount: null, attributesDataCount: null };
 }
 
 function refreshDashboard() {
@@ -890,7 +895,6 @@ onBeforeUnmount(() => {
 }
 
 .status-legend__dot--online { background: var(--iotsharp-success); }
-.status-legend__dot--offline { background: var(--iotsharp-warning); }
 .status-legend__dot--total { background: var(--iotsharp-border-strong); }
 
 .health-summary {

@@ -11,4 +11,6 @@ M2 #027 publishes these edge contracts as the current cloud-edge boundary:
 
 M2 #029 keeps `semantic-core-v1` as the semantic and protocol-binding basis for M3 Collection Template work. It covers protocol-neutral assets, semantic points, Modbus TCP/RTU, OPC UA, MQTT, and custom protocol bindings.
 
+The `health-observation-v1` contract references a semantic point and records the observed Device, collection source, sample quality, sample and receipt times, and mapping version. A supplied expiry is measured from sample time. Missing sample time or expiry yields unknown freshness, and omitted quality defaults to `unknown`. See the [sample payload](examples/health-observation.v1.sample.json).
+
 The package also includes JSON Schema files under `schemas/`, markdown design notes under `docs/`, and sample payloads under `examples/`.

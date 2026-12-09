@@ -35,6 +35,9 @@ This project follows a lightweight Keep a Changelog style. Version numbers in th
 - #072 cloud-edge same-base reference deployment with `Deployments/cloud_edge_sonnetdb`, Docusaurus/static docs, SonnetDB cloud/edge compose templates, contract-boundary guidance, validation, and rollback notes.
 - #09A CoAP performance and load-test tooling with `tools/IoTSharp.Benchmarks`, BenchmarkDotNet coverage for path matching and payload parsing, plus a real UDP CoAP load runner.
 - #09B CoAP documentation closure with platform access instructions, old/new path differences, component consumption/version notes, rollback paths, and operations configuration kept in IoTSharp docs.
+- Added the health-observation-v1 contract with source, semantic point, timing, quality, expiry, mapping metadata, JSON Schema, and contract tests for roadmap #111.
+- Added the read-only device health workspace for roadmap #112. It reads customer-scoped devices and EdgeNode snapshots through the management GraphQL contract, supports Asset filtering, stable gateway links, alert summaries, and explicit unknown states.
+- Added execution receipt visibility and guarded retry handling to the Release Center plan detail for roadmap #140.
 
 ### Changed
 
@@ -44,6 +47,7 @@ This project follows a lightweight Keep a Changelog style. Version numbers in th
 - CoAP.NET `3.0.1` 和 MQTTnet.AspNetCore.Routing `5.3.1` 已发布到 NuGet.org，并完成独立公开包消费验证；CoAP 配置、UDP/DTLS 和查询辅助能力继续由组件提供。
 
 - Reworked the documentation site information architecture, homepage, blog presentation, and doc detail layout.
+- Updated the dashboard device summary to describe activity snapshots and preserve unknown values instead of deriving offline counts from incomplete activity data.
 - Renamed `setup` user-facing flows and docs toward `installer`.
 - Standardized release-oriented GitHub workflows around tag-based artifacts, packages, and Docker image publication.
 - Updated frontend branding from template-origin wording to `IoTSharp`.

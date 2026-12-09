@@ -101,6 +101,7 @@ export default defineConfig(({ mode, command }: ConfigEnv) => {
 			hmr: true,
 			proxy: {
 				'/api': createBackendProxy(apiProxyTarget),
+				'/graphql': createBackendProxy(apiProxyTarget),
 				'/healthz': createBackendProxy(apiProxyTarget),
 				'/gitee': {
 					target: 'https://gitee.com',
