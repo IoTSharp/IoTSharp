@@ -1,4 +1,5 @@
 using IoTSharp.Extensions;
+using System.Text.Json;
 using Xunit;
 
 namespace IoTSharp.Test.Api.Authorization;
@@ -56,5 +57,20 @@ public sealed class AttributeExposurePolicyTests
         Assert.Equal(
             "<connection endpoint=\"broker.example\"><channel name=\"telemetry\" /></connection>",
             value);
+    }
+
+    [Fact]
+    public void FilterValue_RemovesNestedJsonElementCredentials()
+    {
+        using var document = JsonDocument.Parse(
+            "{\"host\":\"broker.example\",\"token\":\"hidden\",\"tls\":{\"certificate\":\"private\",\"enabled\":true}}" );
+
+        var value = Assert.IsType<JsonElement>(
+            AttributeExposurePolicy.FilterValue("connection", document.RootElement));
+
+        Assert.Equal("broker.example", value.GetProperty("host").GetString());
+        Assert.False(value.TryGetProperty("token", out _));
+        Assert.False(value.GetProperty("tls").TryGetProperty("certificate", out _));
+        Assert.True(value.GetProperty("tls").GetProperty("enabled").GetBoolean());
     }
 }

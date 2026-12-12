@@ -151,6 +151,7 @@
 							<el-table-column prop="message" label="执行端消息" min-width="180" show-overflow-tooltip />
 							<el-table-column label="EdgeTask ID" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.edgeTaskId ?? '—' }}</template></el-table-column>
 							<el-table-column label="上报时间" width="180"><template #default="{ row }">{{ formatDate(row.reportedAt) }}</template></el-table-column>
+							<el-table-column label="操作" width="100"><template #default="{ row }"><el-button v-if="canRetryReceipt(row)" link type="warning" :loading="retryingTaskId === row.edgeTaskId" @click="retryReceipt(row)">重试</el-button></template></el-table-column>
 						</el-table>
 					</div>
 				</div>
@@ -226,6 +227,7 @@ const draftName = ref('');
 const appliedName = ref('');
 const selectedPlan = ref<ReleasePlan>();
 const receipts = ref<ReleaseReceipt[]>([]);
+const retryingTaskId = ref('');
 const detailVisible = ref(false);
 const createVisible = ref(false);
 const createForm = reactive({ name: '', planType: 'SoftwareUpdate' as ReleasePlanType, packageId: '', configurationVersionId: '', targetType: 'EdgeNode' as ReleaseTargetType, targetIds: '', confirmationPolicy: 'ManualBetweenBatches' as ReleaseConfirmationPolicy, batchSize: 1, continueOnFailure: false, autoStart: true });
@@ -257,6 +259,7 @@ const formatDate = (value?: string) => {
 };
 const progress = (row: ReleasePlan) => row.totalTaskCount ? Math.round((row.succeededTaskCount / row.totalTaskCount) * 100) : 0;
 const maxBatch = (row: ReleasePlan) => row.batchSize > 0 ? Math.ceil(row.totalTaskCount / row.batchSize) : (row.totalTaskCount ? 1 : 0);
+const canRetryReceipt = (receipt: ReleaseReceipt) => Boolean(receipt.edgeTaskId) && ['Failed', 'TimedOut'].includes(receipt.status);
 const metrics = computed(() => [
 	{ label: '筛选结果', value: total.value, hint: '当前条件下可见的计划。', tone: 'primary' as const },
 	{ label: '本页运行中', value: plans.value.filter((item) => item.status === 'Running').length, hint: '本页状态为运行中的计划。', tone: 'accent' as const },
@@ -374,6 +377,22 @@ async function loadReceipts(planId: string) {
 		if (isCurrent()) receiptFailed.value = true;
 	} finally {
 		if (isCurrent()) receiptLoading.value = false;
+	}
+}
+
+/** 对执行端失败任务创建新的 EdgeTask，保留原任务和回执用于审计追踪。 */
+async function retryReceipt(receipt: ReleaseReceipt) {
+	if (!receipt.edgeTaskId || !canRetryReceipt(receipt)) return;
+	try {
+		await ElMessageBox.confirm('将为该失败任务创建新的执行任务，并保留原回执。确定继续吗？', '重试执行任务', { type: 'warning' });
+		retryingTaskId.value = receipt.edgeTaskId;
+		await api.retryTask(receipt.edgeTaskId, { reason: `release-console:retry:${receipt.releaseTaskId}` });
+		ElMessage.success('重试任务已提交');
+		if (selectedPlan.value) await openDetail(selectedPlan.value);
+	} catch (error: any) {
+		if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.message || '重试任务失败');
+	} finally {
+		retryingTaskId.value = '';
 	}
 }
 

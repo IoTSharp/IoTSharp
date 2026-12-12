@@ -264,6 +264,7 @@ internal sealed class ManagementQueries(ApplicationDbContext db, IHttpContextAcc
             _ => null
         };
 
-        return AttributeExposurePolicy.FilterValue(attribute.KeyName, value) as string ?? value;
+        var filtered = AttributeExposurePolicy.FilterValue(attribute.KeyName, value);
+        return filtered is null ? null : filtered as string ?? value;
     }
 }

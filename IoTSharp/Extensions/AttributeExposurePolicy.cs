@@ -81,6 +81,11 @@ public static class AttributeExposurePolicy
             return null;
         }
 
+        if (value is JsonElement jsonElement)
+        {
+            return FilterJsonElement(jsonElement);
+        }
+
         if (value is not string text)
         {
             return value;
@@ -119,6 +124,31 @@ public static class AttributeExposurePolicy
         }
 
         return value;
+    }
+
+    private static object FilterJsonElement(JsonElement value)
+    {
+        if (value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return null;
+        }
+
+        try
+        {
+            var node = JsonNode.Parse(value.GetRawText());
+            if (node is null)
+            {
+                return value;
+            }
+
+            var filtered = FilterJsonNode(node).ToJsonString();
+            using var document = JsonDocument.Parse(filtered);
+            return document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return value;
+        }
     }
 
     private static bool LooksLikeJson(string value)

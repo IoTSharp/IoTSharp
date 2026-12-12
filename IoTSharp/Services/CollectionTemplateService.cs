@@ -611,6 +611,11 @@ namespace IoTSharp.Services
                 return;
             }
 
+            if (points.All(point => !point.Enabled))
+            {
+                AddError(diagnostics, "point.enabled.required", "$.points", "至少需要一个启用的点位模板才能生成运行时配置。");
+            }
+
             var connectionKeys = (template.Connections ?? []).Select(c => c.ConnectionKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var pointKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var semanticIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

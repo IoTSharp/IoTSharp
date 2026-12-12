@@ -109,6 +109,10 @@ export interface ReleasePlanActionRequest {
 	force?: boolean;
 }
 
+export interface ReleaseTaskRetryRequest {
+	reason?: string;
+}
+
 export interface ReleasePackage {
 	id: string;
 	packageType: string;
@@ -139,6 +143,7 @@ export function releaseApi() {
 			resumePlan: (id: string, payload: ReleasePlanActionRequest = {}) => request({ url: `/api/ReleaseCenter/Plans/${id}/Resume`, method: 'post', data: payload }),
 			rollbackPlan: (id: string, payload: ReleasePlanActionRequest = {}) => request({ url: `/api/ReleaseCenter/Plans/${id}/Rollback`, method: 'post', data: payload }),
 			listReceipts: (id: string) => request({ url: `/api/ReleaseCenter/Plans/${id}/Receipts`, method: 'get' }),
+			retryTask: (edgeTaskId: string, payload: ReleaseTaskRetryRequest = {}) => request({ url: `/api/EdgeTask/${edgeTaskId}/Retry`, method: 'post', data: payload }),
 			listPackages: (params: IListQueryParam & { name?: string; version?: string; runtimeType?: string }) => request({ url: '/api/ReleasePackages', method: 'get', params }),
 			listConfigurationVersions: (gatewayId: string) => request({ url: `/api/Edge/${gatewayId}/CollectionConfigVersions`, method: 'get', params: { offset: 0, limit: 100 } }),
 	};

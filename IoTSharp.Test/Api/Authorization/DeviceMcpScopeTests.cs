@@ -107,10 +107,22 @@ public sealed class DeviceMcpScopeTests
         };
 
         context.AddRange(tenantA, tenantB, customerA, customerDevice, tenantDevice, deletedDevice,
-            otherTenantDevice, orphanSettings);
+            otherTenantDevice, orphanSettings,
+            new AttributeLatest
+            {
+                DeviceId = customerDevice.Id,
+                Catalog = DataCatalog.TelemetryLatest,
+                KeyName = "telemetry-only",
+                Type = DataType.String,
+                Value_String = "must-not-be-read-as-an-attribute"
+            });
         await context.SaveChangesAsync();
 
-        var tool = new DeviceTool(context, new HttpContextAccessor());
+        var httpContextAccessor = new HttpContextAccessor
+        {
+            HttpContext = new DefaultHttpContext()
+        };
+        var tool = new DeviceTool(context, httpContextAccessor);
         var customerDeviceIds = tool.QueryByApiKey(customerKey).Select(device => device.Id).ToList();
         var tenantDeviceIds = tool.QueryByApiKey(tenantKey).Select(device => device.Id).ToList();
 
@@ -122,5 +134,10 @@ public sealed class DeviceMcpScopeTests
         Assert.DoesNotContain(otherTenantDevice.Id, tenantDeviceIds);
         Assert.DoesNotContain(deletedDevice.Id, tenantDeviceIds);
         Assert.Throws<UnauthorizedAccessException>(() => tool.QueryByApiKey(orphanKey).ToList());
+
+        httpContextAccessor.HttpContext!.Request.RouteValues["api_key"] = customerKey;
+        var attributes = tool.GetDeviceAttributesById(customerDevice.Id, null!);
+        Assert.DoesNotContain("telemetry-only", attributes.Keys);
+        Assert.Null(tool.GetDeviceAttributeById(customerDevice.Id, "telemetry-only", null!));
     }
 }

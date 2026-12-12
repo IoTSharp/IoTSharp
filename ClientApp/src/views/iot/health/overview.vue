@@ -96,6 +96,7 @@
 							<small>{{ observationSourceLabel(item) }}</small>
 						</span>
 						<span>{{ item.statusCode || '未知' }}</span>
+						<span class="health-observation-quality">质量 {{ item.quality || '未知' }} · {{ observationFreshnessLabel(item) }}</span>
 						<time :datetime="item.observedAt || item.receivedAt">{{ observationTimeLabel(item) }}</time>
 					</li>
 					<li v-if="!observationState.loading && !observationState.items.length" class="health-timeline__item">暂无受管 Edge 回执</li>
@@ -226,6 +227,13 @@ function observationSourceLabel(item: HealthObservationRow) {
 function observationTimeLabel(item: HealthObservationRow) {
 	if (item.observedAt) return `源时间 ${formatDate(item.observedAt)}`;
 	return `接收于 ${formatDate(item.receivedAt)}，源时间未知`;
+}
+
+function observationFreshnessLabel(item: HealthObservationRow) {
+	if (!item.expiresAt) return '新鲜度未知';
+	const expiresAt = Date.parse(item.expiresAt);
+	if (!Number.isFinite(expiresAt)) return '新鲜度未知';
+	return expiresAt > Date.now() ? '未过期' : '已过期';
 }
 
 function emptyText(snapshot: Snapshot<unknown>, empty: string) {
@@ -360,6 +368,7 @@ onMounted(() => { void loadEdges(1); });
 .health-timeline__item span + * { margin-inline-start: 12px; color: var(--iotsharp-text-soft); }
 .health-timeline__meta { display: inline-grid; gap: 2px; margin-inline-end: 12px; }
 .health-timeline__meta small, .health-impact small { color: var(--iotsharp-text-soft); font-size: 11px; }
+.health-observation-quality { color: var(--iotsharp-text-soft); font-size: 12px; }
 .health-evidence { display: inline-block; color: var(--iotsharp-text-soft); font-size: 12px; line-height: 1.5; }
 .health-timeline__source { margin: 6px 0 0; }
 .health-impact { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--iotsharp-border); border-radius: var(--iotsharp-radius-control); }

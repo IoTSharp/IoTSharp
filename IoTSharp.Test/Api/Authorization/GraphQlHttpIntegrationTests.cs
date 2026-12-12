@@ -3,6 +3,7 @@
 using System;
 using System.IdentityModel.Tokens.Jwt;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -86,7 +87,7 @@ public sealed class GraphQlHttpIntegrationTests(GraphQlHttpIntegrationTests.Loca
                 items { id }
               }
             }
-            """, new { keys = new[] { "lineLabel", "devicePassword" }, product = seeded.ProductId, asset = seeded.AssetId },
+            """, new { keys = new[] { "lineLabel", "devicePassword", "connection" }, product = seeded.ProductId, asset = seeded.AssetId },
             token);
 
         var data = document.RootElement.GetProperty("data");
@@ -107,9 +108,14 @@ public sealed class GraphQlHttpIntegrationTests(GraphQlHttpIntegrationTests.Loca
         Assert.True(device.GetProperty("connectedObservedAtDateTime").ValueKind == JsonValueKind.String);
         Assert.Equal(2, device.GetProperty("alarmSummary").GetProperty("activeCount").GetInt32());
         Assert.Equal(1, device.GetProperty("alarmSummary").GetProperty("unacknowledgedCount").GetInt32());
-        var attribute = Assert.Single(device.GetProperty("latestAttributes").EnumerateArray());
-        Assert.Equal("lineLabel", attribute.GetProperty("key").GetString());
+        var attributes = device.GetProperty("latestAttributes").EnumerateArray().ToArray();
+        var attribute = Assert.Single(attributes, item => item.GetProperty("key").GetString() == "lineLabel");
         Assert.Equal("Packing", attribute.GetProperty("value").GetString());
+        var connection = Assert.Single(attributes, item => item.GetProperty("key").GetString() == "connection");
+        var connectionValue = connection.GetProperty("value").GetString();
+        Assert.Contains("broker", connectionValue, StringComparison.Ordinal);
+        Assert.DoesNotContain("nested-secret", connectionValue, StringComparison.Ordinal);
+        Assert.DoesNotContain("password", connectionValue, StringComparison.OrdinalIgnoreCase);
     }
 
     private void Authorize(HttpClient client, Guid tenantId, Guid customerId, UserRole role)
@@ -198,6 +204,7 @@ public sealed class GraphQlHttpIntegrationTests(GraphQlHttpIntegrationTests.Loca
             },
             Attribute(managed.OnlineDeviceId, "lineLabel", "Packing"),
             Attribute(managed.OnlineDeviceId, "devicePassword", "sensitive-test-value"),
+            Attribute(managed.OnlineDeviceId, "connection", "{\"label\":\"broker\",\"password\":\"nested-secret\"}"),
             Attribute(managed.OnlineDeviceId, "unrequested", "unrequested-value"));
         context.Alarms.AddRange(
             Alarm(managed.OnlineDeviceId, customer, AlarmStatus.Active_UnAck),

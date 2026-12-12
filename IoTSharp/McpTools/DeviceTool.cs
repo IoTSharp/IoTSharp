@@ -203,13 +203,15 @@ namespace IoTSharp.McpTools
 
         private bool? ReadDeviceStatus(Guid deviceId)
             => _context.AttributeLatest.AsNoTracking()
-                .Where(a => a.DeviceId == deviceId && a.KeyName == Constants._Active)
+                .Where(a => a.Catalog == DataCatalog.AttributeLatest
+                    && a.DeviceId == deviceId
+                    && a.KeyName == Constants._Active)
                 .Select(a => a.Value_Boolean)
                 .FirstOrDefault();
 
         private Dictionary<string, object> ReadDeviceAttributes(Guid deviceId)
             => _context.AttributeLatest.AsNoTracking()
-                .Where(a => a.DeviceId == deviceId)
+                .Where(a => a.Catalog == DataCatalog.AttributeLatest && a.DeviceId == deviceId)
                 .ToList()
                 .Where(a => AttributeExposurePolicy.CanExposeValue(a.KeyName, includeSensitiveValues: false))
                 .ToDictionary(x => x.KeyName, x => AttributeExposurePolicy.FilterValue(x.KeyName, x.ToObject()));
@@ -217,7 +219,9 @@ namespace IoTSharp.McpTools
         private object ReadDeviceAttribute(Guid deviceId, string attributeName)
         {
             var attribute = _context.AttributeLatest.AsNoTracking()
-                .FirstOrDefault(a => a.DeviceId == deviceId && a.KeyName == attributeName);
+                .FirstOrDefault(a => a.Catalog == DataCatalog.AttributeLatest
+                    && a.DeviceId == deviceId
+                    && a.KeyName == attributeName);
             if (attribute is not null
                 && !AttributeExposurePolicy.CanExposeValue(attribute.KeyName, includeSensitiveValues: false))
             {
