@@ -212,7 +212,7 @@ namespace IoTSharp.McpTools
                 .Where(a => a.DeviceId == deviceId)
                 .ToList()
                 .Where(a => AttributeExposurePolicy.CanExposeValue(a.KeyName, includeSensitiveValues: false))
-                .ToDictionary(x => x.KeyName, x => x.ToObject());
+                .ToDictionary(x => x.KeyName, x => AttributeExposurePolicy.FilterValue(x.KeyName, x.ToObject()));
 
         private object ReadDeviceAttribute(Guid deviceId, string attributeName)
         {
@@ -224,7 +224,7 @@ namespace IoTSharp.McpTools
                 return null;
             }
 
-            return attribute?.ToObject();
+            return attribute is null ? null : AttributeExposurePolicy.FilterValue(attribute.KeyName, attribute.ToObject());
         }
 
         private static Guid? ResolveUniqueDeviceId(IQueryable<Device> query, string deviceName)

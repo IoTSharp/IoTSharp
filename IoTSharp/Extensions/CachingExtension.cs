@@ -27,7 +27,19 @@ namespace IoTSharp.Extensions
                 HomeKanbanDto m = new();
                 m.DeviceCount = _context.Device.Count(c => c.Tenant.Id == tid && !c.Deleted);
                 m.EventCount = _context.BaseEvents.Count(c => c.Tenant.Id == tid && c.CreaterDateTime > today && c.EventStaus > -1);
-                m.OnlineDeviceCount = null;
+                var online = _context.AttributeLatest
+                    .Where(attribute => attribute.DataSide == DataSide.ServerSide
+                        && attribute.KeyName == Constants._Active
+                        && attribute.Value_Boolean == true
+                        && _context.Device.Any(device => device.Id == attribute.DeviceId
+                            && device.TenantId == tid && !device.Deleted))
+                    .Select(attribute => new { attribute.DeviceId, attribute.DateTime })
+                    .ToList();
+                m.OnlineDeviceCount = online.Select(attribute => attribute.DeviceId).Distinct().Count();
+                m.OnlineDeviceSnapshotUtc = online.Count == 0 ? null : online.Max(attribute => ToUtc(attribute.DateTime));
+                m.OnlineDeviceCountSource = "database";
+                m.OnlineDeviceCountFreshness = "fresh";
+                m.OnlineDeviceCountReadAtUtc = DateTime.UtcNow;
                 m.AttributesDataCount = null;
                 m.AlarmsCount = _context.Alarms.Count(c => c.Tenant.Id == tid && c.StartDateTime > today);
                 var tenantValue = tid.ToString();
@@ -67,11 +79,21 @@ namespace IoTSharp.Extensions
             var cached = await _caching.GetAsync<HomeKanbanDto>(cacheKey, cancellationToken).ConfigureAwait(false);
             if (cached.HasValue)
             {
-                return cached.Value;
+                var value = cached.Value;
+                if (value.OnlineDeviceCount.HasValue)
+                {
+                    value.OnlineDeviceCountSource = "cache";
+                    value.OnlineDeviceCountFreshness = "fresh";
+                }
+
+                return value;
             }
 
             var stale = await _caching.GetAsync<HomeKanbanDto>(staleCacheKey, cancellationToken).ConfigureAwait(false);
             var fallback = stale.HasValue ? stale.Value : new HomeKanbanDto();
+            var fallbackOnline = fallback.OnlineDeviceCount is { } fallbackCount
+                ? new OnlineDeviceSnapshot(fallbackCount, fallback.OnlineDeviceSnapshotUtc, fallback.OnlineDeviceCountReadAtUtc)
+                : (OnlineDeviceSnapshot?)null;
             var today = DateTime.Today.ToUniversalTime();
             var tenantValue = tid.ToString();
             var devices = _context.Device.Where(device => device.TenantId == tid && !device.Deleted
@@ -89,16 +111,18 @@ namespace IoTSharp.Extensions
             m.DeviceCount = deviceCountResult.Value;
             allSucceeded &= deviceCountResult.Success;
 
-            var onlineResult = await ExecuteKanbanQueryAsync(
+            var onlineResult = await ExecuteKanbanQueryAsync<OnlineDeviceSnapshot?>(
                 "OnlineDeviceCount",
-                async token => (int?)await _context.AttributeLatest.CountAsync(a => a.KeyName == Constants._Active
-                    && a.Value_Boolean == true
-                    && devices.Any(device => device.Id == a.DeviceId), token).ConfigureAwait(false),
-                fallback.OnlineDeviceCount,
+                async token => await LoadOnlineDeviceSnapshotAsync(_context, devices, token).ConfigureAwait(false),
+                fallbackOnline,
                 tid,
                 cancellationToken,
                 logger).ConfigureAwait(false);
-            m.OnlineDeviceCount = onlineResult.Value;
+            m.OnlineDeviceCount = onlineResult.Value?.Count;
+            m.OnlineDeviceSnapshotUtc = onlineResult.Value?.SnapshotUtc;
+            m.OnlineDeviceCountReadAtUtc = onlineResult.Value?.ReadAtUtc ?? fallback.OnlineDeviceCountReadAtUtc;
+            m.OnlineDeviceCountSource = onlineResult.Success ? "database" : fallbackOnline.HasValue ? "stale-cache" : "unknown";
+            m.OnlineDeviceCountFreshness = onlineResult.Success ? "fresh" : fallbackOnline.HasValue ? "stale" : "unknown";
             allSucceeded &= onlineResult.Success;
 
             var attributesResult = await ExecuteKanbanQueryAsync(
@@ -191,6 +215,31 @@ namespace IoTSharp.Extensions
             }
             return m;
         }
+
+        /// <summary>读取服务端活跃状态，并返回稳定设备去重后的数量和最新观测时间。</summary>
+        private static async Task<OnlineDeviceSnapshot> LoadOnlineDeviceSnapshotAsync(
+            ApplicationDbContext context,
+            IQueryable<Device> devices,
+            CancellationToken cancellationToken)
+        {
+            var deviceIds = devices.Where(device => !device.Deleted).Select(device => device.Id);
+            var rows = await context.AttributeLatest
+                .Where(attribute => attribute.DataSide == DataSide.ServerSide
+                    && attribute.KeyName == Constants._Active
+                    && attribute.Value_Boolean == true
+                    && deviceIds.Contains(attribute.DeviceId))
+                .Select(attribute => new { attribute.DeviceId, attribute.DateTime })
+                .AsNoTracking()
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            var snapshotUtc = rows.Count == 0 ? (DateTime?)null : rows.Max(attribute => ToUtc(attribute.DateTime));
+            return new OnlineDeviceSnapshot(rows.Select(attribute => attribute.DeviceId).Distinct().Count(), snapshotUtc, DateTime.UtcNow);
+        }
+
+        private static DateTime ToUtc(DateTime value)
+            => value.Kind == DateTimeKind.Utc ? value : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+
+        private readonly record struct OnlineDeviceSnapshot(int Count, DateTime? SnapshotUtc, DateTime? ReadAtUtc);
 
         private static async Task<(T Value, bool Success)> ExecuteKanbanQueryAsync<T>(
             string metric,

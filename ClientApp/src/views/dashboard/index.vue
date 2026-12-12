@@ -52,6 +52,7 @@
 						<li><span class="status-legend__dot status-legend__dot--total"></span><span>设备总数</span><strong>{{ formatCount(kanban.deviceCount) }}</strong></li>
 					</ul>
 				</div>
+				<p class="status-card__evidence">{{ activityEvidenceText }}</p>
 			</article>
 
 			<article v-if="!isDemo" class="dashboard-panel signal-card">
@@ -247,6 +248,9 @@ const demoRole = computed(() => {
 interface KanbanData {
 	eventCount: number;
 	onlineDeviceCount: number | null;
+	onlineDeviceCountSource: 'database' | 'cache' | 'stale-cache' | 'unknown';
+	onlineDeviceCountFreshness: 'fresh' | 'stale' | 'unknown';
+	onlineDeviceCountReadAtUtc: string | null;
 	attributesDataCount: number | null;
 	deviceCount: number | null;
 	alarmsCount: number;
@@ -295,6 +299,9 @@ const healthReadAt = ref<Date | null>(null);
 const kanban = ref<KanbanData>({
 	eventCount: 0,
 	onlineDeviceCount: null,
+	onlineDeviceCountSource: 'unknown',
+	onlineDeviceCountFreshness: 'unknown',
+	onlineDeviceCountReadAtUtc: null,
 	attributesDataCount: null,
 	deviceCount: null,
 	alarmsCount: 0,
@@ -344,6 +351,18 @@ const lastUpdatedText = computed(() => (lastUpdated.value ? dayjs(lastUpdated.va
 const activityRate = computed(() => {
 	const { deviceCount, onlineDeviceCount } = kanban.value;
 	return deviceCount && onlineDeviceCount !== null ? ratio(onlineDeviceCount, deviceCount) : null;
+});
+const activityEvidenceText = computed(() => {
+	if (kanban.value.onlineDeviceCount === null || kanban.value.onlineDeviceCountFreshness === 'unknown') {
+		return '活跃状态未知，当前没有可确认的在线统计证据。';
+	}
+	const source = kanban.value.onlineDeviceCountSource === 'database'
+		? '数据库'
+		: kanban.value.onlineDeviceCountSource === 'cache'
+			? '缓存'
+			: '过期缓存';
+	const freshness = kanban.value.onlineDeviceCountFreshness === 'fresh' ? '新鲜' : '过期';
+	return `证据来源 ${source}，状态 ${freshness}`;
 });
 const healthyChecksCount = computed(() => healthEntries.value.filter((item) => item.status === 'Healthy').length);
 const unhealthyChecksCount = computed(() => healthEntries.value.filter((item) => item.status === 'Degraded' || item.status === 'Unhealthy').length);
@@ -614,7 +633,15 @@ async function fetchDashboardData() {
 }
 
 function clearDeviceSummary() {
-	kanban.value = { ...kanban.value, deviceCount: null, onlineDeviceCount: null, attributesDataCount: null };
+	kanban.value = {
+		...kanban.value,
+		deviceCount: null,
+		onlineDeviceCount: null,
+		onlineDeviceCountSource: 'unknown',
+		onlineDeviceCountFreshness: 'unknown',
+		onlineDeviceCountReadAtUtc: null,
+		attributesDataCount: null,
+	};
 }
 
 function refreshDashboard() {
@@ -824,6 +851,12 @@ onBeforeUnmount(() => {
 	gap: 18px;
 	min-height: 152px;
 	padding: 16px;
+}
+
+.status-card__evidence {
+	margin: -4px 16px 14px;
+	color: var(--iotsharp-text-muted);
+	font-size: 11px;
 }
 
 .status-donut {

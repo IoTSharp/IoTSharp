@@ -662,6 +662,9 @@ public sealed class TenantCustomerScopeTests
             var snapshot = Assert.IsType<HomeKanbanDto>(result.Data);
             Assert.Equal(expected, snapshot.DeviceCount);
             Assert.Equal(expected, snapshot.OnlineDeviceCount);
+            Assert.Contains(snapshot.OnlineDeviceCountSource, new[] { "database", "cache" });
+            Assert.Equal("fresh", snapshot.OnlineDeviceCountFreshness);
+            Assert.NotNull(snapshot.OnlineDeviceCountReadAtUtc);
             Assert.Equal(expected, snapshot.AttributesDataCount);
             Assert.Equal(expected, snapshot.EventCount);
             Assert.Equal(expected, snapshot.AlarmsCount);

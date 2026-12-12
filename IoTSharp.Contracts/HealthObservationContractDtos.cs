@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using IoTSharp.Contracts.Semantic;
@@ -215,5 +218,37 @@ public static class HealthObservationContractValidation
 
         error = string.Empty;
         return true;
+    }
+}
+
+/// <summary>
+/// 健康观测历史的有界归一化策略，用于处理乱序回执和重复重放。
+/// </summary>
+public static class HealthObservationHistoryPolicy
+{
+    /// <summary>
+    /// 按接收时间倒序返回有效观测，并按稳定观测标识去重。
+    /// </summary>
+    /// <param name="observations">待归一化的观测序列。</param>
+    /// <param name="limit">最多返回的记录数，范围为 1 到 100。</param>
+    /// <returns>去重、排序并截断后的观测。</returns>
+    public static IReadOnlyList<HealthObservationDto> Normalize(
+        IEnumerable<HealthObservationDto> observations,
+        int limit = 100)
+    {
+        ArgumentNullException.ThrowIfNull(observations);
+        limit = Math.Clamp(limit, 1, 100);
+
+        return observations
+            .Where(observation => HealthObservationContractValidation.TryValidate(observation, out _))
+            .GroupBy(observation => observation.ObservationId, StringComparer.Ordinal)
+            .Select(group => group
+                .OrderByDescending(observation => observation.ReceivedAt)
+                .ThenByDescending(observation => observation.ObservationId, StringComparer.Ordinal)
+                .First())
+            .OrderByDescending(observation => observation.ReceivedAt)
+            .ThenByDescending(observation => observation.ObservationId, StringComparer.Ordinal)
+            .Take(limit)
+            .ToArray();
     }
 }

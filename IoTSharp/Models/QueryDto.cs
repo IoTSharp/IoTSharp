@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 namespace IoTSharp.Controllers.Models
 {
     public class QueryDto
@@ -8,9 +10,18 @@ namespace IoTSharp.Controllers.Models
         /// </summary>
         public int Offset { get; set; } = 0;
         /// <summary>
-        /// 页行数
+        /// 页行数。兼容旧客户端将空列表的页大小写为 0 的请求，并归一化为默认页大小。
         /// </summary>
-        public int Limit { get; set; } = 10;
+        private int _limit = 10;
+
+        /// <summary>
+        /// 页行数。
+        /// </summary>
+        public int Limit
+        {
+            get => _limit;
+            set => _limit = value < 1 ? 10 : value;
+        }
         /// <summary>
         /// 名称 用于模糊查询
         /// </summary>
@@ -60,6 +71,10 @@ namespace IoTSharp.Controllers.Models
 
     public class EventParam : QueryDto
     {
+        /// <summary>
+        /// 规则链 ID。旧页面未选择规则时可能提交空字符串，空字符串按未筛选处理。
+        /// </summary>
+        [JsonConverter(typeof(EmptyStringNullableGuidConverter))]
         public Guid? RuleId { get; set; }
         public string CreatorName { get; set; }
 
@@ -67,6 +82,53 @@ namespace IoTSharp.Controllers.Models
         public DateTime[] CreatTime { get; set; }
     }
 
+    /// <summary>
+    /// 读取允许为空字符串的可空 Guid 查询参数。
+    /// </summary>
+    public sealed class EmptyStringNullableGuidConverter : JsonConverter<Guid?>
+    {
+        /// <summary>
+        /// 将 JSON 中的 null、空字符串或有效 Guid 读取为可空 Guid。
+        /// </summary>
+        public override Guid? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Null)
+            {
+                return null;
+            }
+
+            if (reader.TokenType == JsonTokenType.String)
+            {
+                var value = reader.GetString();
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    return null;
+                }
+
+                if (Guid.TryParse(value, out var id))
+                {
+                    return id;
+                }
+            }
+
+            throw new JsonException("RuleId must be a GUID or an empty string.");
+        }
+
+        /// <summary>
+        /// 将可空 Guid 写为标准字符串或 null。
+        /// </summary>
+        public override void Write(Utf8JsonWriter writer, Guid? value, JsonSerializerOptions options)
+        {
+            if (value.HasValue)
+            {
+                writer.WriteStringValue(value.Value);
+            }
+            else
+            {
+                writer.WriteNullValue();
+            }
+        }
+    }
     public class DictionaryParam : QueryDto
     {
         public string DictionaryName { get; set; }

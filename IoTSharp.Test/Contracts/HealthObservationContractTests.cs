@@ -1,7 +1,9 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using IoTSharp.Contracts;
 using IoTSharp.Contracts.Semantic;
@@ -94,6 +96,28 @@ public sealed class HealthObservationContractTests
         Assert.False(HealthObservationContractValidation.TryValidate(
             observation with { ExpiresAt = observation.ObservedAt }, out var expiryError));
         Assert.Contains("later than", expiryError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HistoryPolicy_DeduplicatesReplayAndOrdersOutOfOrderReceipts()
+    {
+        var first = CreateObservation() with
+        {
+            ObservationId = "first",
+            ReceivedAt = new DateTimeOffset(2026, 12, 9, 1, 0, 2, TimeSpan.Zero)
+        };
+        var replay = first with { ReceivedAt = first.ReceivedAt.AddSeconds(1) };
+        var older = CreateObservation() with
+        {
+            ObservationId = "older",
+            ReceivedAt = first.ReceivedAt.AddSeconds(-1)
+        };
+
+        var normalized = HealthObservationHistoryPolicy.Normalize(
+            new List<HealthObservationDto> { older, first, replay, first }, limit: 10);
+
+        Assert.Equal(new[] { "first", "older" }, normalized.Select(item => item.ObservationId));
+        Assert.Equal(replay.ReceivedAt, normalized[0].ReceivedAt);
     }
 
     private static HealthObservationDto CreateObservation()

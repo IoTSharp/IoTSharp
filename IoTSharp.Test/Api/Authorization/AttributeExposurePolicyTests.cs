@@ -13,6 +13,8 @@ public sealed class AttributeExposurePolicyTests
     [InlineData("access-token", true)]
     [InlineData("clientCertificatePem", true)]
     [InlineData("connection_string", true)]
+    [InlineData("username", true)]
+    [InlineData("device_pwd", true)]
     public void IsSensitiveKey_UsesNormalizedCredentialFragments(string keyName, bool expected)
     {
         Assert.Equal(expected, AttributeExposurePolicy.IsSensitiveKey(keyName));
@@ -30,5 +32,17 @@ public sealed class AttributeExposurePolicyTests
         var ordinary = Assert.Single(values);
         Assert.Equal("temperature", ordinary.Key);
         Assert.Equal(23.5, ordinary.Value);
+    }
+
+    [Fact]
+    public void FilterValue_RemovesNestedJsonCredentials()
+    {
+        var value = AttributeExposurePolicy.FilterValue(
+            "connection",
+            "{\"host\":\"broker.example\",\"username\":\"operator\",\"auth\":{\"password\":\"secret\"},\"channels\":[{\"token\":\"hidden\",\"name\":\"telemetry\"}]}" );
+
+        Assert.Equal(
+            "{\"host\":\"broker.example\",\"channels\":[{\"name\":\"telemetry\"}]}",
+            value);
     }
 }

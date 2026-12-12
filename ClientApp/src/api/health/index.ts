@@ -22,6 +22,15 @@ export interface EdgeHealthRow {
 	lastHeartbeatDateTime: string | null;
 }
 
+export interface HealthObservationRow {
+	observationId: string;
+	deviceId: string;
+	semanticId: string;
+	statusCode: string | null;
+	receivedAt: string;
+	quality: string;
+}
+
 interface HealthPage<T> {
 	items: T[];
 	totalCount: number;
@@ -67,4 +76,19 @@ export function getDeviceHealth(offset: number, name: string, assetId: string) {
 /** 查询当前客户已登记的 EdgeNode 与最近上报状态。 */
 export function getEdgeHealth(offset: number) {
 	return readHealthPage<EdgeHealthRow>(edgesQuery, 'edgeNodes', { offset });
+}
+
+/** 查询受管 Edge 最近的健康探测回执，缺少源时间时由页面显示为未知。 */
+export async function getHealthObservations(gatewayId: string, limit = 20): Promise<HealthObservationRow[]> {
+	const response = await request<{ data?: HealthObservationRow[] }, { data?: HealthObservationRow[] }>({
+		url: `/api/Edge/${gatewayId}/HealthObservations`,
+		method: 'get',
+		params: { limit: Math.min(Math.max(limit, 1), 100) },
+		timeout: 20000,
+	});
+	const observations = response?.data;
+	if (!Array.isArray(observations)) {
+		throw new Error('健康观测读取失败');
+	}
+	return observations;
 }

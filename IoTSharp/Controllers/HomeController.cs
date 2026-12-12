@@ -41,11 +41,26 @@ namespace IoTSharp.Controllers
                 var devices = _context.Device.Where(d => d.TenantId == profile.Tenant && !d.Deleted
                     && (tenantWide || d.CustomerId == profile.Customer)).Select(d => d.Id);
                 var ids = await devices.ToArrayAsync(token);
+                var onlineRows = await _context.AttributeLatest
+                    .Where(a => ids.Contains(a.DeviceId)
+                        && a.DataSide == DataSide.ServerSide
+                        && a.KeyName == Constants._Active
+                        && a.Value_Boolean == true)
+                    .Select(a => new { a.DeviceId, a.DateTime })
+                    .AsNoTracking()
+                    .ToListAsync(token);
                 var demoData = new HomeKanbanDto
                 {
                     DeviceCount = ids.Length,
-                    OnlineDeviceCount = await _context.AttributeLatest.CountAsync(a => ids.Contains(a.DeviceId)
-                        && a.KeyName == Constants._Active && a.Value_Boolean == true, token),
+                    OnlineDeviceCount = onlineRows.Select(a => a.DeviceId).Distinct().Count(),
+                    OnlineDeviceSnapshotUtc = onlineRows.Count == 0
+                        ? null
+                        : onlineRows.Max(a => a.DateTime.Kind == DateTimeKind.Utc
+                            ? a.DateTime
+                            : DateTime.SpecifyKind(a.DateTime, DateTimeKind.Utc)),
+                    OnlineDeviceCountSource = "database",
+                    OnlineDeviceCountFreshness = "fresh",
+                    OnlineDeviceCountReadAtUtc = DateTime.UtcNow,
                     AttributesDataCount = await _context.AttributeLatest.CountAsync(a => ids.Contains(a.DeviceId), token),
                     ProductCount = await _context.Products.CountAsync(p => p.Tenant.Id == profile.Tenant && !p.Deleted
                         && (tenantWide || p.Customer.Id == profile.Customer), token),

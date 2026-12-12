@@ -473,7 +473,7 @@ namespace IoTSharp.Controllers
                 .Take(limit)
                 .Select(receipt => new { receipt.Id, receipt.ReceivedAt, receipt.Status })
                 .ToListAsync(HttpContext.RequestAborted);
-            var observations = records
+            var observations = HealthObservationHistoryPolicy.Normalize(records
                 .Select(receipt => new HealthObservationDto
                 {
                     ObservationId = $"edge-task-receipt:{receipt.Id:D}",
@@ -488,8 +488,7 @@ namespace IoTSharp.Controllers
                     ReceivedAt = DateTime.SpecifyKind(receipt.ReceivedAt, DateTimeKind.Utc),
                     StatusCode = receipt.Status.ToString(),
                     Value = JsonSerializer.SerializeToElement(receipt.Status.ToString())
-                })
-                .ToList();
+                }), limit).ToList();
             return new ApiResult<List<HealthObservationDto>>(ApiCode.Success, "OK", observations);
         }
 

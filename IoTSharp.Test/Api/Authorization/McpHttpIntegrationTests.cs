@@ -41,6 +41,7 @@ public sealed class McpHttpIntegrationTests(AppFixture fixture)
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             context.AddRange(firstDevice, secondDevice, otherTenantDevice,
                 Reading(firstDevice, "site-a"), Reading(secondDevice, "site-b"), Reading(otherTenantDevice, "site-c"),
+                SensitiveConnection(firstDevice),
                 new AttributeLatest
                 {
                     DeviceId = firstDevice.Id,
@@ -92,6 +93,10 @@ public sealed class McpHttpIntegrationTests(AppFixture fixture)
         Assert.True(ReadJson(firstStatus).GetBoolean());
         var firstAttributes = await CallAsync(tenantAEndpoint, "get_device_attributes_by_id", new { deviceId = firstDevice.Id });
         Assert.Equal("site-a", ReadJson(firstAttributes).GetProperty(ReadingAttribute).GetString());
+        var firstAttributeJson = ReadJson(firstAttributes).GetRawText();
+        Assert.DoesNotContain("secret-value", firstAttributeJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("operator", firstAttributeJson, StringComparison.Ordinal);
+        Assert.Contains("broker.example", firstAttributeJson, StringComparison.Ordinal);
         var secondAttribute = await CallAsync(tenantAEndpoint, "get_device_attribute_by_id",
             new { deviceId = secondDevice.Id, attributeName = ReadingAttribute });
         Assert.Equal("site-b", ReadText(secondAttribute));
@@ -167,6 +172,16 @@ public sealed class McpHttpIntegrationTests(AppFixture fixture)
         DateTime = DateTime.UtcNow,
         Type = DataType.String,
         Value_String = value
+    };
+
+    private static AttributeLatest SensitiveConnection(Device device) => new()
+    {
+        DeviceId = device.Id,
+        Catalog = DataCatalog.AttributeLatest,
+        KeyName = "connection",
+        DateTime = DateTime.UtcNow,
+        Type = DataType.Json,
+        Value_Json = "{\"host\":\"broker.example\",\"username\":\"operator\",\"password\":\"secret-value\"}"
     };
 
     private static Guid ReadOnlyDeviceId(JsonElement content)

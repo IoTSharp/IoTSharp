@@ -70,6 +70,23 @@
 				<p class="health-id health-timeline__source">来源为设备最新属性快照，每类仅显示最近一次记录。</p>
 			</section>
 
+			<section v-if="selectedDevice?.gatewayId && observationState.visible" class="health-panel" aria-labelledby="health-observation-heading">
+				<header class="health-panel__header">
+					<h2 id="health-observation-heading">受管 Edge 健康证据</h2>
+					<span class="health-id">{{ selectedDevice.gatewayId }}</span>
+				</header>
+				<p v-if="observationState.failed" class="health-error" role="alert">健康观测读取失败，请刷新重试。</p>
+				<ol v-else class="health-timeline" :aria-busy="observationState.loading">
+					<li v-for="item in observationState.items" :key="item.observationId" class="health-timeline__item">
+						<span>{{ item.semanticId }}</span>
+						<span>{{ item.statusCode || '未知' }}</span>
+						<time :datetime="item.receivedAt">接收于 {{ formatDate(item.receivedAt) }}</time>
+					</li>
+					<li v-if="!observationState.loading && !observationState.items.length" class="health-timeline__item">暂无受管 Edge 回执</li>
+				</ol>
+				<p class="health-id health-timeline__source">回执按平台接收时间排序，缺少执行端源时间时新鲜度保持未知。</p>
+			</section>
+
 			<section class="health-panel" aria-labelledby="health-edge-heading">
 				<header class="health-panel__header">
 					<h2 id="health-edge-heading">EdgeNode 最近上报</h2>
@@ -116,7 +133,7 @@
 import dayjs from 'dayjs';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getDeviceHealth, getEdgeHealth, type DeviceHealthRow, type EdgeHealthRow } from '/@/api/health';
+import { getDeviceHealth, getEdgeHealth, getHealthObservations, type DeviceHealthRow, type EdgeHealthRow, type HealthObservationRow } from '/@/api/health';
 import ConsolePageShell from '/@/components/console/ConsolePageShell.vue';
 
 interface Snapshot<T> {
@@ -138,6 +155,7 @@ const draftAssetId = ref('');
 const filterError = ref('');
 const devices = reactive<Snapshot<DeviceHealthRow>>({ items: [], total: 0, page: 1, loading: false, failed: false, readAt: null, requestId: 0 });
 const edges = reactive<Snapshot<EdgeHealthRow>>({ items: [], total: 0, page: 1, loading: false, failed: false, readAt: null, requestId: 0 });
+const observationState = reactive({ items: [] as HealthObservationRow[], loading: false, failed: false, visible: false, requestId: 0 });
 
 const selectedDevice = computed(() => {
 	const deviceId = queryText(route.query.device).toLowerCase();
@@ -206,15 +224,15 @@ async function applyFilters() {
 		return;
 	}
 	filterError.value = '';
-	if (name === queryText(route.query.device) && assetId === queryText(route.query.assetId)) {
+	if (name === queryText(route.query.name) && assetId === queryText(route.query.assetId)) {
 		await loadDevices(1);
 		return;
 	}
-	await router.push({ query: { device: name || undefined, assetId: assetId || undefined } });
+	await router.push({ query: { ...route.query, name: name || undefined, device: undefined, assetId: assetId || undefined } });
 }
 
 function loadDevices(page: number) {
-	const name = queryText(route.query.device);
+	const name = queryText(route.query.name) || queryText(route.query.device);
 	const assetId = queryText(route.query.assetId);
 	if (assetId && !guidPattern.test(assetId)) {
 		devices.requestId++;
@@ -230,6 +248,25 @@ function loadDevices(page: number) {
 	return loadPage(devices, page, (offset) => getDeviceHealth(offset, name, assetId));
 }
 
+async function loadObservations(device: DeviceHealthRow | undefined) {
+	const gatewayId = device?.gatewayId;
+	const requestId = ++observationState.requestId;
+	observationState.visible = Boolean(gatewayId);
+	observationState.items = [];
+	observationState.failed = false;
+	observationState.loading = false;
+	if (!gatewayId) return;
+	observationState.loading = true;
+	try {
+		const observations = await getHealthObservations(gatewayId);
+		if (requestId === observationState.requestId) observationState.items = observations;
+	} catch {
+		if (requestId === observationState.requestId) observationState.failed = true;
+	} finally {
+		if (requestId === observationState.requestId) observationState.loading = false;
+	}
+}
+
 function loadEdges(page: number) {
 	return loadPage(edges, page, getEdgeHealth);
 }
@@ -239,11 +276,13 @@ function refresh() {
 	void loadEdges(edges.page);
 }
 
-watch(() => [route.query.device, route.query.assetId], ([name, assetId]) => {
+watch(() => [route.query.name, route.query.device, route.query.assetId], ([name, device, assetId]) => {
 	draftName.value = queryText(name);
+	if (!draftName.value) draftName.value = queryText(device);
 	draftAssetId.value = queryText(assetId);
 	void loadDevices(1);
 }, { immediate: true });
+watch(selectedDevice, (device) => { void loadObservations(device); }, { immediate: true });
 onMounted(() => { void loadEdges(1); });
 </script>
 

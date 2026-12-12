@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace IoTSharp.Extensions;
 
@@ -11,6 +13,7 @@ public static class AttributeExposurePolicy
     [
         "password",
         "passwd",
+        "pwd",
         "secret",
         "token",
         "apikey",
@@ -20,6 +23,15 @@ public static class AttributeExposurePolicy
         "certificate",
         "certpem",
         "connectionstring"
+    ];
+
+    private static readonly string[] SensitiveNames =
+    [
+        "username",
+        "login",
+        "pwd",
+        "auth",
+        "authorization"
     ];
 
     /// <summary>判断属性键是否属于默认敏感键集合。</summary>
@@ -37,7 +49,8 @@ public static class AttributeExposurePolicy
             .ToArray())
             .ToLowerInvariant();
 
-        return SensitiveFragments.Any(normalized.Contains);
+        return SensitiveNames.Contains(normalized, StringComparer.Ordinal)
+            || SensitiveFragments.Any(normalized.Contains);
     }
 
     /// <summary>判断指定读取通道是否可以包含敏感属性值。</summary>
@@ -53,6 +66,72 @@ public static class AttributeExposurePolicy
     public static Dictionary<string, object> FilterValues(
         IEnumerable<KeyValuePair<string, object>> values)
         => values
-            .Where(item => !IsSensitiveKey(item.Key))
-            .ToDictionary(item => item.Key, item => item.Value);
+            .Where(item => CanExposeValue(item.Key, includeSensitiveValues: false))
+            .ToDictionary(item => item.Key, item => FilterValue(item.Key, item.Value));
+
+    /// <summary>过滤属性值中的嵌套 JSON 凭据。</summary>
+    /// <param name="keyName">属性键名。</param>
+    /// <param name="value">属性值。</param>
+    /// <returns>经过默认凭据策略过滤后的值。</returns>
+    public static object FilterValue(string keyName, object value)
+    {
+        if (!CanExposeValue(keyName, includeSensitiveValues: false) || value is null)
+        {
+            return null;
+        }
+
+        if (value is not string text || !LooksLikeJson(text))
+        {
+            return value;
+        }
+
+        try
+        {
+            var node = JsonNode.Parse(text);
+            return node is null ? value : FilterJsonNode(node).ToJsonString();
+        }
+        catch (JsonException)
+        {
+            return value;
+        }
+    }
+
+    private static bool LooksLikeJson(string value)
+    {
+        var text = value.Trim();
+        return text.Length >= 2
+            && ((text[0] == '{' && text[^1] == '}') || (text[0] == '[' && text[^1] == ']'));
+    }
+
+    private static JsonNode FilterJsonNode(JsonNode node)
+    {
+        if (node is JsonObject jsonObject)
+        {
+            foreach (var property in jsonObject.ToList())
+            {
+                if (IsSensitiveKey(property.Key))
+                {
+                    jsonObject.Remove(property.Key);
+                    continue;
+                }
+
+                if (property.Value is not null)
+                {
+                    FilterJsonNode(property.Value);
+                }
+            }
+        }
+        else if (node is JsonArray jsonArray)
+        {
+            foreach (var item in jsonArray)
+            {
+                if (item is not null)
+                {
+                    FilterJsonNode(item);
+                }
+            }
+        }
+
+        return node;
+    }
 }
