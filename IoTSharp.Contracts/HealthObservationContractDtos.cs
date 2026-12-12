@@ -172,6 +172,14 @@ public static class HealthObservationContractValidation
             return false;
         }
 
+        if (source.Type == HealthObservationSourceType.Device
+            && Guid.TryParseExact(source.Id, "D", out var deviceSourceId)
+            && deviceSourceId != observation.DeviceId)
+        {
+            error = "source.id must match deviceId when source.type is Device";
+            return false;
+        }
+
         if (observation.ReceivedAt == default || observation.ObservedAt == default(DateTimeOffset))
         {
             error = "receivedAt is required and observedAt must be a valid timestamp when supplied";

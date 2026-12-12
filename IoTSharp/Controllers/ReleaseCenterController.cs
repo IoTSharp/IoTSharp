@@ -132,6 +132,61 @@ namespace IoTSharp.Controllers
         }
 
         /// <summary>
+        /// 查询发布计划的灰度批次观测快照，供工作台展示批次进度和暂停条件。
+        /// </summary>
+        /// <param name="id">发布计划 ID。</param>
+        /// <returns>按批次排序的任务统计结果。</returns>
+        [HttpGet("Plans/{id:guid}/Batches")]
+        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesDefaultResponseType]
+        public async System.Threading.Tasks.Task<ApiResult<List<ReleaseBatchObservationDto>>> GetBatchObservations(Guid id)
+        {
+            var profile = this.GetUserProfile();
+            var plan = await FindPlanAsync(id, profile);
+            if (plan == null)
+            {
+                return new ApiResult<List<ReleaseBatchObservationDto>>(ApiCode.CantFindObject, "Release plan not found", null);
+            }
+
+            var tasks = await LoadPlanTasksAsync(plan.Id);
+            var batches = tasks
+                .GroupBy(task => new { task.BatchNo, task.IsRollback })
+                .OrderBy(group => group.Key.BatchNo)
+                .ThenBy(group => group.Key.IsRollback)
+                .Select(group =>
+                {
+                    var batchTasks = group.ToList();
+                    var activeTaskCount = batchTasks.Count(IsActiveTaskStatus);
+                    var failedTaskCount = batchTasks.Count(IsFailedTaskStatus);
+                    var succeededTaskCount = batchTasks.Count(task =>
+                        task.Status is ReleaseTaskStatus.Succeeded or ReleaseTaskStatus.RolledBack);
+                    var pendingTaskCount = batchTasks.Count(task => task.Status == ReleaseTaskStatus.Pending);
+
+                    return new ReleaseBatchObservationDto
+                    {
+                        BatchNo = group.Key.BatchNo,
+                        IsRollback = group.Key.IsRollback,
+                        IsCurrentBatch = group.Key.BatchNo == plan.CurrentBatchNo,
+                        TotalTaskCount = batchTasks.Count,
+                        PendingTaskCount = pendingTaskCount,
+                        ActiveTaskCount = activeTaskCount,
+                        SucceededTaskCount = succeededTaskCount,
+                        FailedTaskCount = failedTaskCount,
+                        DispatchedTaskCount = batchTasks.Count(task => task.EdgeTaskId.HasValue),
+                        HasPendingTasks = pendingTaskCount > 0 || activeTaskCount > 0,
+                        HasFailures = failedTaskCount > 0,
+                        AllTasksTerminal = batchTasks.All(IsTerminalTask),
+                        LastTaskUpdatedAt = batchTasks.Max(task => (DateTime?)task.UpdatedAt),
+                        LastReceiptAt = batchTasks.Max(task => task.LastReceiptAt)
+                    };
+                })
+                .ToList();
+
+            return new ApiResult<List<ReleaseBatchObservationDto>>(ApiCode.Success, "OK", batches);
+        }
+
+        /// <summary>
         /// 创建发布计划，并按确认策略决定是否立即下发首批任务。
         /// </summary>
         /// <param name="request">创建发布计划请求。</param>

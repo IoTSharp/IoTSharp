@@ -19,6 +19,7 @@ using Xunit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using IoTSharp.Controllers.Models;
 
 namespace IoTSharp.Test.Integration.ReleaseCenter
 {
@@ -645,6 +646,18 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             Assert.Equal(uploadResult.Data.Id.ToString("D"), GetParameterString(edgeTask.Parameters, "packageId"));
             Assert.Equal(createResult.Data.Plan.Id.ToString("D"), GetParameterString(edgeTask.Parameters, "releasePlanId"));
             Assert.Equal(createdTask.Id.ToString("D"), GetParameterString(edgeTask.Parameters, "releaseTaskId"));
+
+            var initialBatches = await GetApiResultAsync<List<ReleaseBatchObservationDto>>(client, $"{planUrl}/Batches");
+            Assert.Equal((int)ApiCode.Success, initialBatches.Code);
+            Assert.Equal(3, initialBatches.Data!.Count);
+            Assert.Equal(1, initialBatches.Data[0].BatchNo);
+            Assert.False(initialBatches.Data[0].IsRollback);
+            Assert.True(initialBatches.Data[0].IsCurrentBatch);
+            Assert.Equal(1, initialBatches.Data[0].TotalTaskCount);
+            Assert.Equal(1, initialBatches.Data[0].DispatchedTaskCount);
+            Assert.True(initialBatches.Data[0].HasPendingTasks);
+            Assert.Equal(1, initialBatches.Data[1].PendingTaskCount);
+            Assert.Equal(1, initialBatches.Data[2].PendingTaskCount);
 
             var pulledTasks = await GetApiResultAsync<List<EdgeTaskRequestDto>>(runtimeClient, $"/api/EdgeTask/Dispatch/{token}");
             Assert.Equal((int)ApiCode.Success, pulledTasks.Code);

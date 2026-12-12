@@ -99,6 +99,22 @@ public sealed class HealthObservationContractTests
     }
 
     [Fact]
+    public void Validation_RejectsDeviceSourceForAnotherDevice()
+    {
+        var observation = CreateObservation() with
+        {
+            Source = new HealthObservationSourceDto
+            {
+                Type = HealthObservationSourceType.Device,
+                Id = Guid.NewGuid().ToString("D")
+            }
+        };
+
+        Assert.False(HealthObservationContractValidation.TryValidate(observation, out var error));
+        Assert.Contains("match deviceId", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void HistoryPolicy_DeduplicatesReplayAndOrdersOutOfOrderReceipts()
     {
         var first = CreateObservation() with

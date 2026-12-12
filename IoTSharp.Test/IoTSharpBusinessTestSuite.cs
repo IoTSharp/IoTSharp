@@ -241,6 +241,61 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         Assert.Equal(0, afterRemove.Data!.total);
     }
 
+    /// <summary>
+    /// 验证资产关系读取只返回当前租户和客户中仍然存在的设备绑定。
+    /// </summary>
+    [Fact]
+    public async Task AssetRelations_HideOrphanedDeviceBindings()
+    {
+        using var client = Fixture.CreateClient();
+        var device = await Fixture.CreateDeviceAsync(client, $"asset-orphan-device-{Guid.NewGuid():N}");
+        var deletedDevice = await Fixture.CreateDeviceAsync(client, $"asset-deleted-device-{Guid.NewGuid():N}");
+        var assetName = $"asset-orphan-{Guid.NewGuid():N}";
+        var savedAssetResponse = await client.PostAsJsonAsync("/api/Asset/Save", new AssetAddDto
+        {
+            Name = assetName,
+            AssetType = "station",
+            Description = "orphan relation contract"
+        });
+        var savedAsset = await ReadApiResultAsync<bool>(savedAssetResponse);
+        Assert.Equal((int)ApiCode.Success, savedAsset.Code);
+
+        var assets = await GetApiResultAsync<PagedData<AssetDto>>(client,
+            $"/api/Asset/List?offset=0&limit=20&name={Uri.EscapeDataString(assetName)}");
+        var asset = Assert.Single(assets.Data!.rows, item => item.Name == assetName);
+
+        var addRelation = await client.PostAsJsonAsync("/api/Asset/addDevice", new ModelAddAssetDevice
+        {
+            AssetId = asset.Id,
+            Deviceid = device.Data!.Id,
+            Temps = [new ModelAddAssetDevice.ModelAddAssetDeviceItem { keyName = "temperature" }]
+        });
+        var addResult = await ReadApiResultAsync<bool>(addRelation);
+        Assert.Equal((int)ApiCode.Success, addResult.Code);
+
+        var addDeletedRelation = await client.PostAsJsonAsync("/api/Asset/addDevice", new ModelAddAssetDevice
+        {
+            AssetId = asset.Id,
+            Deviceid = deletedDevice.Data!.Id,
+            Temps = [new ModelAddAssetDevice.ModelAddAssetDeviceItem { keyName = "pressure" }]
+        });
+        var addDeletedResult = await ReadApiResultAsync<bool>(addDeletedRelation);
+        Assert.Equal((int)ApiCode.Success, addDeletedResult.Code);
+
+        using (var scope = Fixture.Services.CreateScope())
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var deleted = await dbContext.Device.SingleAsync(item => item.Id == deletedDevice.Data!.Id);
+            deleted.Deleted = true;
+            await dbContext.SaveChangesAsync();
+        }
+
+        var relations = await GetApiResultAsync<PagedData<AssetRelation>>(client,
+            $"/api/Asset/AssetRelations?assetid={asset.Id}");
+        Assert.Equal(1, relations.Data!.total);
+        Assert.Equal(device.Data.Id, Assert.Single(relations.Data.rows).DeviceId);
+    }
+
     /// <summary>验证 Telemetry_HttpIngestStoresLatestAndHistory 对应的测试场景。</summary>
     [Fact]
     public async Task Telemetry_HttpIngestStoresLatestAndHistory()

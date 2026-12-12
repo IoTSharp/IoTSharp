@@ -38,6 +38,8 @@ This project follows a lightweight Keep a Changelog style. Version numbers in th
 - Added the health-observation-v1 contract with source, semantic point, timing, quality, expiry, mapping metadata, JSON Schema, and contract tests for roadmap #111.
 - Added the read-only device health workspace for roadmap #112. It reads customer-scoped devices and EdgeNode snapshots through the management GraphQL contract, supports Asset filtering, stable gateway links, alert summaries, and explicit unknown states.
 - Added execution receipt visibility and guarded retry handling to the Release Center plan detail for roadmap #140.
+- Added Release Center batch observation snapshots and console rendering for pending, active, successful, failed, dispatched, terminal, and latest-receipt states.
+- Added O1/O2 correctness gates for Asset-to-Device bindings, expired EdgeNode heartbeats, health observation source identity, and cached online-count freshness.
 
 ### Changed
 
@@ -77,6 +79,8 @@ This project follows a lightweight Keep a Changelog style. Version numbers in th
 - Added a configurable dual-stack MQTT bind address while preserving the existing all-interface default and disabling IPv6 when an IPv4-specific address is selected.
 - Fixed SonnetMQ consumer failure handling: restored IoTSharp-owned retry/`.errors` dead-letter behavior, separated explicit rejection, partial writes, and rule-stage rejection, and parked partial telemetry in `.recovery` for ingestion-key replay.
 - Fixed customer-scoped dashboard alarm counts while preserving the original six-parameter `GetKanBanCacheAsync` CLR overload and internal `HomeKanbanDto` setters for compatibility.
+- Fixed Asset relation reads and writes to exclude deleted or out-of-scope Devices, and derive an expired EdgeNode runtime status from the Gateway heartbeat timeout.
+- Fixed dashboard online snapshot freshness so cache hits use their recorded read time and report `fresh`, `stale`, or `unknown` explicitly.
 
 ## [3.5.0] - 2026-03-20
 

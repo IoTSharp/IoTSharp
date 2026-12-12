@@ -113,6 +113,23 @@ export interface ReleaseTaskRetryRequest {
 	reason?: string;
 }
 
+export interface ReleaseBatchObservation {
+	batchNo: number;
+	isRollback: boolean;
+	isCurrentBatch: boolean;
+	totalTaskCount: number;
+	pendingTaskCount: number;
+	activeTaskCount: number;
+	succeededTaskCount: number;
+	failedTaskCount: number;
+	dispatchedTaskCount: number;
+	hasPendingTasks: boolean;
+	hasFailures: boolean;
+	allTasksTerminal: boolean;
+	lastTaskUpdatedAt?: string | null;
+	lastReceiptAt?: string | null;
+}
+
 export interface ReleasePackage {
 	id: string;
 	packageType: string;
@@ -136,6 +153,7 @@ export function releaseApi() {
 		listPlans: (params: IListQueryParam & { name?: string; status?: ReleasePlanStatus; planType?: ReleasePlanType }) =>
 			request({ url: '/api/ReleaseCenter/Plans', method: 'get', params }),
 			getPlan: (id: string) => request({ url: `/api/ReleaseCenter/Plans/${id}`, method: 'get' }),
+			listBatchObservations: (id: string) => request({ url: `/api/ReleaseCenter/Plans/${id}/Batches`, method: 'get' }),
 			createPlan: (payload: ReleasePlanCreateRequest) => request({ url: '/api/ReleaseCenter/Plans', method: 'post', data: payload }),
 			startPlan: (id: string, payload: ReleasePlanActionRequest = {}) => request({ url: `/api/ReleaseCenter/Plans/${id}/Start`, method: 'post', data: payload }),
 			confirmPlan: (id: string, payload: ReleasePlanActionRequest = {}) => request({ url: `/api/ReleaseCenter/Plans/${id}/Confirm`, method: 'post', data: payload }),

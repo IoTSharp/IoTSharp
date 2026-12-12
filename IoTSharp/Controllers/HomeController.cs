@@ -49,6 +49,7 @@ namespace IoTSharp.Controllers
                     .Select(a => new { a.DeviceId, a.DateTime })
                     .AsNoTracking()
                     .ToListAsync(token);
+                var onlineReadAtUtc = DateTime.UtcNow;
                 var demoData = new HomeKanbanDto
                 {
                     DeviceCount = ids.Length,
@@ -59,8 +60,8 @@ namespace IoTSharp.Controllers
                             ? a.DateTime
                             : DateTime.SpecifyKind(a.DateTime, DateTimeKind.Utc)),
                     OnlineDeviceCountSource = "database",
-                    OnlineDeviceCountFreshness = "fresh",
-                    OnlineDeviceCountReadAtUtc = DateTime.UtcNow,
+                    OnlineDeviceCountFreshness = CachingExtension.GetOnlineSnapshotFreshness(onlineReadAtUtc, onlineReadAtUtc),
+                    OnlineDeviceCountReadAtUtc = onlineReadAtUtc,
                     AttributesDataCount = await _context.AttributeLatest.CountAsync(a => ids.Contains(a.DeviceId), token),
                     ProductCount = await _context.Products.CountAsync(p => p.Tenant.Id == profile.Tenant && !p.Deleted
                         && (tenantWide || p.Customer.Id == profile.Customer), token),

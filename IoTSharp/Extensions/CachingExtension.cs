@@ -80,11 +80,10 @@ namespace IoTSharp.Extensions
             if (cached.HasValue)
             {
                 var value = cached.Value;
-                if (value.OnlineDeviceCount.HasValue)
-                {
-                    value.OnlineDeviceCountSource = "cache";
-                    value.OnlineDeviceCountFreshness = "fresh";
-                }
+                value.OnlineDeviceCountSource = value.OnlineDeviceCount.HasValue ? "cache" : "unknown";
+                value.OnlineDeviceCountFreshness = GetOnlineSnapshotFreshness(
+                    value.OnlineDeviceCountReadAtUtc,
+                    DateTime.UtcNow);
 
                 return value;
             }
@@ -122,7 +121,11 @@ namespace IoTSharp.Extensions
             m.OnlineDeviceSnapshotUtc = onlineResult.Value?.SnapshotUtc;
             m.OnlineDeviceCountReadAtUtc = onlineResult.Value?.ReadAtUtc ?? fallback.OnlineDeviceCountReadAtUtc;
             m.OnlineDeviceCountSource = onlineResult.Success ? "database" : fallbackOnline.HasValue ? "stale-cache" : "unknown";
-            m.OnlineDeviceCountFreshness = onlineResult.Success ? "fresh" : fallbackOnline.HasValue ? "stale" : "unknown";
+            m.OnlineDeviceCountFreshness = onlineResult.Success
+                ? "fresh"
+                : fallbackOnline.HasValue
+                    ? GetOnlineSnapshotFreshness(fallback.OnlineDeviceCountReadAtUtc, DateTime.UtcNow)
+                    : "unknown";
             allSucceeded &= onlineResult.Success;
 
             var attributesResult = await ExecuteKanbanQueryAsync(
@@ -240,6 +243,44 @@ namespace IoTSharp.Extensions
             => value.Kind == DateTimeKind.Utc ? value : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
         private readonly record struct OnlineDeviceSnapshot(int Count, DateTime? SnapshotUtc, DateTime? ReadAtUtc);
+
+        /// <summary>
+        /// 根据在线快照读取时间确定看板数据的新鲜度，避免把历史缓存继续标记为 fresh。
+        /// </summary>
+        /// <param name="readAtUtc">在线统计成功读取的 UTC 时间。</param>
+        /// <param name="nowUtc">用于判定的当前 UTC 时间。</param>
+        /// <returns>读取时间缺失或超过可用保留窗口时为 unknown。</returns>
+        internal static string GetOnlineSnapshotFreshness(DateTime? readAtUtc, DateTime nowUtc)
+        {
+            if (!readAtUtc.HasValue)
+            {
+                return "unknown";
+            }
+
+            var age = NormalizeUtc(nowUtc) - NormalizeUtc(readAtUtc.Value);
+            if (age < TimeSpan.Zero)
+            {
+                return "unknown";
+            }
+
+            return age <= KanbanCacheDuration
+                ? "fresh"
+                : age <= KanbanStaleCacheDuration
+                    ? "stale"
+                    : "unknown";
+        }
+
+        /// <summary>
+        /// 将缓存序列化后丢失 Kind 标记的时间按平台 UTC 合同恢复。
+        /// </summary>
+        /// <param name="value">缓存中的时间值。</param>
+        /// <returns>归一化后的 UTC 时间。</returns>
+        private static DateTime NormalizeUtc(DateTime value)
+        {
+            return value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+                : value.ToUniversalTime();
+        }
 
         private static async Task<(T Value, bool Success)> ExecuteKanbanQueryAsync<T>(
             string metric,

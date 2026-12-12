@@ -1,5 +1,14 @@
 # IoTSharp 本次路线规划交接
 
+## 2026-12-12（Asia/Shanghai）O1/O2/O4 控制面并行实现
+
+- 按 O1→O4 顺序启动并监督 6 个互不重叠任务。任务范围分别覆盖 Asset-Device 关系、EdgeNode 过期心跳、Release Center 批次观测、health-observation-v1 来源校验、Release Center 前端批次展示和首页在线快照新鲜度。
+- Asset 关系读取和写入现在按当前租户、客户及未删除 Device 过滤。Edge RuntimeStatus 对 Registered、Running 和 Degraded 的过期心跳返回 Offline，保留 Pending、Failed 等明确状态，并按 UTC 语义处理 SQLite 读回的未标记时间。health-observation-v1 在 source.type=Device 时要求 source.id 与 deviceId 一致。
+- Release Center 新增 `GET /api/ReleaseCenter/Plans/{id}/Batches`，返回每批待处理、活动、成功、失败、已下发、终态和最近回执统计。前端详情页显示批次观察，并对加载中、空结果和失败提供状态及重试。
+- 看板缓存根据记录的读取时间返回 `fresh`、`stale` 或 `unknown`。未创建或修改真实 Product、Asset、Device、Gateway 或 EdgeNode 生产对象，未启动现场发布、canary 或 rollback。
+- 验证结果。Debug 构建的 IoTSharp 和 IoTSharp.Test 均为 0 错误。HealthObservation 6/6、EdgeRuntimeStatus 1/1、HomeKanbanFreshness 3/3 PASS。Asset 关系回归 2/2 PASS。Release Center 批次回归 1/1 PASS。完整 IoTSharp.Test 回归 368 PASS、13 SKIP、0 FAIL。前端定向 ESLint 和 Vite production build PASS。`git diff --check` PASS。
+- 当前工作树仍有未提交改动，未推送。真实业务清单、真实 EdgeNode 连续心跳、真实点位收敛、观察窗口、canary 和回滚证据仍为 `UNKNOWN` 或 `NOT_RUN`。本轮构建产生的常规 `bin`、`obj` 和前端 `dist` 输出属于既有忽略目录，未纳入交付。
+
 ## 2026-12-10（Asia/Shanghai）构建问题修复与最终本地回归
 
 - 修复 SonnetMQ 普通失败重试/`.errors` 死信、部分遥测写入 `.recovery` 停放与 ingestion-key 重放、规则阶段拒绝停位；恢复测试覆盖 5/5 PASS。

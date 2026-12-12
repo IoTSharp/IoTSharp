@@ -109,18 +109,17 @@
 						<el-button link type="primary" :loading="detailLoading || receiptLoading" @click="openDetail(selectedPlan)">刷新详情</el-button>
 					</div>
 					<template v-if="!detailLoading && !detailFailed">
-						<ul v-if="batchObservations.length" class="batch-list" aria-labelledby="release-batch-heading" tabindex="0">
-							<li v-for="batch in batchObservations" :key="batch.key">
-								<span><strong>{{ batch.isRollback ? '回滚批次' : '发布批次' }} {{ batch.batchNo }}</strong> · {{ batch.taskCount }} 项</span>
+						<p v-if="batchLoading" class="detail-notice" role="status">正在读取批次观察…</p>
+						<div v-else-if="batchFailed" class="detail-alert" role="alert">
+							批次观察读取失败。<el-button link type="primary" @click="loadBatchObservations(selectedPlan.id)">重试</el-button>
+						</div>
+						<ul v-else-if="batchObservations.length" class="batch-list" aria-labelledby="release-batch-heading" tabindex="0">
+							<li v-for="batch in batchObservations" :key="batch.batchNo">
+								<span><strong>{{ batch.isRollback ? '回滚批次' : '发布批次' }} {{ batch.batchNo }}</strong><span v-if="batch.isCurrentBatch" class="batch-current">当前</span> · {{ batch.totalTaskCount }} 项</span>
 								<span class="batch-statuses">
-									<span v-for="[status, count] in batch.statusCounts" :key="status" class="console-status" :class="statusClass(status)">{{ statusLabel(status) }} {{ count }}</span>
+									<span v-for="item in batchStatusItems(batch)" :key="item.label" class="console-status" :class="`console-status--${item.tone}`">{{ item.label }} {{ item.count }}</span>
 								</span>
-								<span class="detail-section__count">
-									<template v-if="receiptLoading">正在读取回执…</template>
-									<template v-else-if="receiptFailed">回执读取失败</template>
-									<template v-else-if="batch.lastReceivedAt">已加载回执最近接收于 {{ formatDate(batch.lastReceivedAt) }}</template>
-									<template v-else>无已加载回执</template>
-								</span>
+								<span class="detail-section__count">已下发 {{ batch.dispatchedTaskCount }} 项 · {{ batch.allTasksTerminal ? '已完成' : '未完成' }}<template v-if="batch.lastReceiptAt"> · 最近回执 {{ formatDate(batch.lastReceiptAt) }}</template></span>
 							</li>
 						</ul>
 						<p v-else class="detail-notice">暂无批次任务</p>
@@ -201,7 +200,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useMediaQuery } from '@vueuse/core';
 import ConsolePageShell from '/@/components/console/ConsolePageShell.vue';
-import { releaseApi, type CollectionConfigurationVersion, type ReleasePackage, type ReleasePlan, type ReleasePlanActionRequest, type ReleasePlanCreateRequest, type ReleasePlanType, type ReleaseConfirmationPolicy, type ReleaseReceipt, type ReleaseTargetType, type ReleaseTaskStatus } from '/@/api/release';
+import { releaseApi, type CollectionConfigurationVersion, type ReleaseBatchObservation, type ReleasePackage, type ReleasePlan, type ReleasePlanActionRequest, type ReleasePlanCreateRequest, type ReleasePlanType, type ReleaseConfirmationPolicy, type ReleaseReceipt, type ReleaseTargetType } from '/@/api/release';
 
 const api = releaseApi();
 const isNarrow = useMediaQuery('(max-width: 767px)');
@@ -212,9 +211,12 @@ const detailLoading = ref(false);
 const detailFailed = ref(false);
 const receiptLoading = ref(false);
 const receiptFailed = ref(false);
+const batchLoading = ref(false);
+const batchFailed = ref(false);
 let latestListRequest = 0;
 let latestDetailRequest = 0;
 let latestReceiptRequest = 0;
+let latestBatchRequest = 0;
 const creating = ref(false);
 const plans = ref<ReleasePlan[]>([]);
 const packages = ref<ReleasePackage[]>([]);
@@ -227,6 +229,7 @@ const draftName = ref('');
 const appliedName = ref('');
 const selectedPlan = ref<ReleasePlan>();
 const receipts = ref<ReleaseReceipt[]>([]);
+const batchObservations = ref<ReleaseBatchObservation[]>([]);
 const retryingTaskId = ref('');
 const detailVisible = ref(false);
 const createVisible = ref(false);
@@ -266,39 +269,12 @@ const metrics = computed(() => [
 	{ label: '本页待确认', value: plans.value.filter((item) => item.status === 'WaitingConfirmation').length, hint: '需人工确认后继续下发。', tone: 'warning' as const },
 	{ label: '本页失败或回滚失败', value: plans.value.filter((item) => item.status === 'Failed' || item.status === 'RollbackFailed').length, hint: '可打开详情核查回执。', tone: 'danger' as const },
 ]);
-interface BatchObservation {
-	key: string;
-	batchNo: number;
-	isRollback: boolean;
-	taskCount: number;
-	statusCounts: Map<ReleaseTaskStatus, number>;
-	lastReceivedAt?: string;
-}
-
-/** 使用计划任务的原始状态计数，并按任务 ID 关联本次读取的执行回执。 */
-const batchObservations = computed(() => {
-	const batches = new Map<string, BatchObservation>();
-	const batchByTask = new Map<string, BatchObservation>();
-	for (const task of selectedPlan.value?.tasks ?? []) {
-		const key = `${task.isRollback ? 'rollback' : 'release'}-${task.batchNo}`;
-		let batch = batches.get(key);
-		if (!batch) {
-			batch = { key, batchNo: task.batchNo, isRollback: task.isRollback, taskCount: 0, statusCounts: new Map() };
-			batches.set(key, batch);
-		}
-		batch.taskCount += 1;
-		batch.statusCounts.set(task.status, (batch.statusCounts.get(task.status) ?? 0) + 1);
-		batchByTask.set(task.id, batch);
-	}
-	for (const receipt of receipts.value) {
-		const batch = batchByTask.get(receipt.releaseTaskId);
-		const receivedAt = Date.parse(receipt.receivedAt);
-		if (batch && Number.isFinite(receivedAt) && (!batch.lastReceivedAt || receivedAt > Date.parse(batch.lastReceivedAt))) {
-			batch.lastReceivedAt = receipt.receivedAt;
-		}
-	}
-	return Array.from(batches.values()).sort((left, right) => left.batchNo - right.batchNo);
-});
+const batchStatusItems = (batch: ReleaseBatchObservation) => [
+	{ label: '待处理', count: batch.pendingTaskCount, tone: 'warning' },
+	{ label: '执行中', count: batch.activeTaskCount, tone: 'info' },
+	{ label: '成功', count: batch.succeededTaskCount, tone: 'success' },
+	{ label: '失败', count: batch.failedTaskCount, tone: 'danger' },
+].filter((item) => item.count > 0);
 const resultSummary = computed(() => {
 	if (loading.value) return '正在加载发布计划…';
 	if (total.value) return '共 ' + total.value + ' 项计划';
@@ -345,10 +321,12 @@ async function openDetail(row: ReleasePlan) {
 	const requestId = ++latestDetailRequest;
 	selectedPlan.value = row;
 	receipts.value = [];
+	batchObservations.value = [];
 	detailVisible.value = true;
 	detailLoading.value = true;
 	detailFailed.value = false;
 	const receiptRequest = loadReceipts(row.id);
+	const batchRequest = loadBatchObservations(row.id);
 	try {
 		const response = await api.getPlan(row.id);
 		if (requestId !== latestDetailRequest || !detailVisible.value) return;
@@ -360,6 +338,25 @@ async function openDetail(row: ReleasePlan) {
 		if (requestId === latestDetailRequest && detailVisible.value) detailLoading.value = false;
 	}
 	await receiptRequest;
+	await batchRequest;
+}
+
+/** 读取后端按批次归一化的进度快照，避免前端用不完整任务列表推断发布状态。 */
+async function loadBatchObservations(planId: string) {
+	const requestId = ++latestBatchRequest;
+	const isCurrent = () => requestId === latestBatchRequest && detailVisible.value && selectedPlan.value?.id === planId;
+	batchLoading.value = true;
+	batchFailed.value = false;
+	try {
+		const response: any = await api.listBatchObservations(planId);
+		if (!isCurrent()) return;
+		if (Array.isArray(response?.data)) batchObservations.value = response.data;
+		else batchFailed.value = true;
+	} catch {
+		if (isCurrent()) batchFailed.value = true;
+	} finally {
+		if (isCurrent()) batchLoading.value = false;
+	}
 }
 
 /** 详情加载与手动重试共用请求序号，切换计划后忽略旧回执。 */
@@ -528,6 +525,14 @@ onMounted(() => { loadPlans(); loadPackages(); });
 	padding: 8px 4px;
 }
 .batch-list li + li { border-top: 1px solid var(--iotsharp-border); }
+.batch-current {
+	margin-left: 6px;
+	padding: 2px 6px;
+	border-radius: 999px;
+	background: var(--iotsharp-accent-soft);
+	color: var(--iotsharp-accent);
+	font-size: 11px;
+}
 .batch-statuses { display: flex; flex-wrap: wrap; gap: 4px; }
 .form-hint { color:var(--iotsharp-text-muted); font-size:12px; line-height:1.5; }
 .form-hint.inline { margin-left:10px; }

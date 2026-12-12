@@ -1567,6 +1567,7 @@ namespace IoTSharp.Controllers
         {
             var metadata = node.Metadata ?? string.Empty;
             var metrics = node.Metrics ?? string.Empty;
+            var status = ResolveEffectiveRuntimeStatus(node, DateTime.UtcNow);
 
             return new EdgeRuntimeStatusDto
             {
@@ -1581,7 +1582,7 @@ namespace IoTSharp.Controllers
                 Platform = node.Platform ?? string.Empty,
                 HostName = node.HostName ?? string.Empty,
                 IpAddress = node.IpAddress ?? string.Empty,
-                Status = node.Status ?? string.Empty,
+                Status = status,
                 Healthy = node.Healthy,
                 UptimeSeconds = node.UptimeSeconds,
                 LastHeartbeatDateTime = node.LastHeartbeatDateTime,
@@ -1590,6 +1591,54 @@ namespace IoTSharp.Controllers
                 Metadata = DeserializeObjectMap(metadata),
                 Metrics = DeserializeObjectMap(metrics)
             };
+        }
+
+        /// <summary>
+        /// 根据最近心跳和 Gateway 超时窗口计算只读运行状态，避免过期心跳继续显示为在线。
+        /// </summary>
+        /// <param name="node">EdgeNode 持久化实体。</param>
+        /// <param name="now">用于测试和请求内一致性的当前 UTC 时间。</param>
+        /// <returns>面向管理端的有效运行状态。</returns>
+        private static string ResolveEffectiveRuntimeStatus(EdgeNode node, DateTime now)
+        {
+            var storedStatus = node?.Status ?? string.Empty;
+            var timeoutSeconds = node?.Gateway?.Timeout ?? 0;
+            if (node?.LastHeartbeatDateTime is not { } lastHeartbeat
+                || timeoutSeconds <= 0
+                || !IsHeartbeatStatusEligibleForTimeout(storedStatus))
+            {
+                return storedStatus;
+            }
+
+            // SQLite 等 provider 读回的 UTC 时间可能没有 Kind 标记。此时按本地时区转换会把新鲜心跳误判成过期，
+            // 因而对未标记的值按平台合同中的 UTC 语义补回 Kind。
+            var heartbeatUtc = NormalizeUtc(lastHeartbeat);
+            var cutoff = NormalizeUtc(now).AddSeconds(-timeoutSeconds);
+            return heartbeatUtc <= cutoff ? EdgeNodeStatusNames.Offline : storedStatus;
+        }
+
+        /// <summary>
+        /// 将持久化的时间值归一化为 UTC，保留已明确标记的时间的实际时刻。
+        /// </summary>
+        /// <param name="value">持久化或请求中的时间值。</param>
+        /// <returns>按 Edge 合同解释的 UTC 时间。</returns>
+        private static DateTime NormalizeUtc(DateTime value)
+        {
+            return value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+                : value.ToUniversalTime();
+        }
+
+        /// <summary>
+        /// 判断状态是否应受心跳超时影响，失败状态保留执行端的明确故障语义。
+        /// </summary>
+        /// <param name="status">持久化运行状态。</param>
+        /// <returns>状态可由超时推导时返回 true。</returns>
+        private static bool IsHeartbeatStatusEligibleForTimeout(string status)
+        {
+            return string.Equals(status, EdgeNodeStatusNames.Registered, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(status, EdgeNodeStatusNames.Running, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(status, EdgeNodeStatusNames.Degraded, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

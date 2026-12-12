@@ -60,13 +60,11 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<PagedData<AssetRelation>>> AssetRelations(Guid assetid)
         {
             var profile = this.GetUserProfile();
-            var result = await _context.Assets
-                .Include(c => c.OwnedAssets)
-                .SingleOrDefaultAsync(c => c.Id == assetid
-                    && c.Customer.Id == profile.Customer
-                    && c.Tenant.Id == profile.Tenant
-                    && !c.Deleted);
-            if (result is null)
+            var assetExists = await _context.Assets.AnyAsync(c => c.Id == assetid
+                && c.Customer.Id == profile.Customer
+                && c.Tenant.Id == profile.Tenant
+                && !c.Deleted);
+            if (!assetExists)
             {
                 return new ApiResult<PagedData<AssetRelation>>(ApiCode.CantFindObject, "can't find that asset", new PagedData<AssetRelation>
                 {
@@ -75,10 +73,23 @@ namespace IoTSharp.Controllers
                 });
             }
 
+            // 资产关系是业务对象到运行设备的映射。历史数据可能保留已删除设备或跨范围的孤儿关系，
+            // 读取时必须再次按当前租户、客户和设备生命周期过滤，避免把这些记录当成有效业务绑定。
+            var relations = await _context.AssetRelations
+                .AsNoTracking()
+                .Where(c => c.AssetId == assetid
+                    && _context.Device.Any(device => device.Id == c.DeviceId
+                        && device.CustomerId == profile.Customer
+                        && device.TenantId == profile.Tenant
+                        && !device.Deleted))
+                .OrderBy(c => c.DeviceId)
+                .ThenBy(c => c.DataCatalog)
+                .ThenBy(c => c.KeyName)
+                .ToListAsync();
             var data = new PagedData<AssetRelation>
             {
-                rows = result.OwnedAssets,
-                total = result.OwnedAssets.Count
+                rows = relations,
+                total = relations.Count
             };
 
             return new ApiResult<PagedData<AssetRelation>>(ApiCode.Success, "OK", data);
@@ -408,6 +419,15 @@ namespace IoTSharp.Controllers
                 if (asset == null)
                 {
                     return new ApiResult<bool>(ApiCode.CantFindObject, "Not found asset", false);
+                }
+
+                var deviceExists = await _context.Device.AnyAsync(c => c.Id == m.Deviceid
+                    && c.CustomerId == profile.Customer
+                    && c.TenantId == profile.Tenant
+                    && !c.Deleted);
+                if (!deviceExists)
+                {
+                    return new ApiResult<bool>(ApiCode.NotFoundDevice, "Not found device", false);
                 }
 
                 var relations = asset.OwnedAssets.Where(c => c.DeviceId == m.Deviceid).ToList();
