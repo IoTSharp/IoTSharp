@@ -45,4 +45,16 @@ public sealed class AttributeExposurePolicyTests
             "{\"host\":\"broker.example\",\"channels\":[{\"name\":\"telemetry\"}]}",
             value);
     }
+
+    [Fact]
+    public void FilterValue_RemovesNestedXmlCredentials()
+    {
+        var value = AttributeExposurePolicy.FilterValue(
+            "connection",
+            "<connection username=\"operator\" endpoint=\"broker.example\"><password>secret</password><channel token=\"hidden\" name=\"telemetry\" /></connection>");
+
+        Assert.Equal(
+            "<connection endpoint=\"broker.example\"><channel name=\"telemetry\" /></connection>",
+            value);
+    }
 }

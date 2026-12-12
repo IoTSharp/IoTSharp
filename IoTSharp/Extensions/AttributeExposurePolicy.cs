@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 
 namespace IoTSharp.Extensions;
 
@@ -80,20 +81,44 @@ public static class AttributeExposurePolicy
             return null;
         }
 
-        if (value is not string text || !LooksLikeJson(text))
+        if (value is not string text)
         {
             return value;
         }
 
-        try
+        if (LooksLikeJson(text))
         {
-            var node = JsonNode.Parse(text);
-            return node is null ? value : FilterJsonNode(node).ToJsonString();
+            try
+            {
+                var node = JsonNode.Parse(text);
+                return node is null ? value : FilterJsonNode(node).ToJsonString();
+            }
+            catch (JsonException)
+            {
+                return value;
+            }
         }
-        catch (JsonException)
+
+        if (LooksLikeXml(text))
         {
-            return value;
+            try
+            {
+                var document = XDocument.Parse(text, LoadOptions.PreserveWhitespace);
+                if (document.Root is null || IsSensitiveKey(document.Root.Name.LocalName))
+                {
+                    return null;
+                }
+
+                FilterXmlElement(document.Root);
+                return document.ToString(SaveOptions.DisableFormatting);
+            }
+            catch (System.Xml.XmlException)
+            {
+                return value;
+            }
         }
+
+        return value;
     }
 
     private static bool LooksLikeJson(string value)
@@ -101,6 +126,12 @@ public static class AttributeExposurePolicy
         var text = value.Trim();
         return text.Length >= 2
             && ((text[0] == '{' && text[^1] == '}') || (text[0] == '[' && text[^1] == ']'));
+    }
+
+    private static bool LooksLikeXml(string value)
+    {
+        var text = value.TrimStart();
+        return text.StartsWith("<", StringComparison.Ordinal) && text.EndsWith(">", StringComparison.Ordinal);
     }
 
     private static JsonNode FilterJsonNode(JsonNode node)
@@ -133,5 +164,27 @@ public static class AttributeExposurePolicy
         }
 
         return node;
+    }
+
+    private static void FilterXmlElement(XElement element)
+    {
+        foreach (var attribute in element.Attributes().ToList())
+        {
+            if (IsSensitiveKey(attribute.Name.LocalName))
+            {
+                attribute.Remove();
+            }
+        }
+
+        foreach (var child in element.Elements().ToList())
+        {
+            if (IsSensitiveKey(child.Name.LocalName))
+            {
+                child.Remove();
+                continue;
+            }
+
+            FilterXmlElement(child);
+        }
     }
 }

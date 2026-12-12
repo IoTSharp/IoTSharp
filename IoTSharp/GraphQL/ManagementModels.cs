@@ -13,6 +13,10 @@ internal sealed record DeviceItem(Guid Id, string Name, DeviceType DeviceType, G
 {
     public bool? Active { get; set; }
     public bool? Connected { get; set; }
+    /// <summary>服务端活跃状态快照的源时间。</summary>
+    public DateTime? ActiveObservedAtDateTime { get; set; }
+    /// <summary>服务端连接状态快照的源时间。</summary>
+    public DateTime? ConnectedObservedAtDateTime { get; set; }
     public DateTime? LastActivityDateTime { get; set; }
     public DateTime? LastConnectDateTime { get; set; }
     public DateTime? LastDisconnectDateTime { get; set; }

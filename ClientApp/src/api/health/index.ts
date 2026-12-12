@@ -6,6 +6,8 @@ export interface DeviceHealthRow {
 	gatewayId: string | null;
 	connected: boolean | null;
 	active: boolean | null;
+	activeObservedAtDateTime: string | null;
+	connectedObservedAtDateTime: string | null;
 	lastActivityDateTime: string | null;
 	lastConnectDateTime: string | null;
 	lastDisconnectDateTime: string | null;
@@ -26,6 +28,9 @@ export interface HealthObservationRow {
 	observationId: string;
 	deviceId: string;
 	semanticId: string;
+	source?: { type: string; id: string } | null;
+	observedAt?: string | null;
+	expiresAt?: string | null;
 	statusCode: string | null;
 	receivedAt: string;
 	quality: string;
@@ -40,7 +45,7 @@ const devicesQuery = `query DeviceHealth($offset: Int!, $name: String, $assetId:
 	devices(offset: $offset, first: 20, name: $name, assetId: $assetId) {
 		totalCount
 		items {
-			id name gatewayId connected active lastActivityDateTime lastConnectDateTime lastDisconnectDateTime
+			id name gatewayId connected active activeObservedAtDateTime connectedObservedAtDateTime lastActivityDateTime lastConnectDateTime lastDisconnectDateTime
 			alarmSummary { activeCount unacknowledgedCount }
 		}
 	}

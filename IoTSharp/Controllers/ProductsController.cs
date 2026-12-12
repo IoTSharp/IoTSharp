@@ -921,7 +921,7 @@ namespace IoTSharp.Controllers
                             DataSide = attr?.DataSide,
                             DateTime = attr?.DateTime,
                             Type = attr?.Type,
-                            Value = attr?.ToObject()
+                            Value = attr is null ? null : AttributeExposurePolicy.FilterValue(attr.KeyName, attr.ToObject())
                         };
                     })
                     .ToArray();

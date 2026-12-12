@@ -19,7 +19,8 @@ export const createDeviceRulesCrudOptions = function ({ expose }, deviceId) {
 		return {
 			records,
 			currentPage: 1,
-			pageSize: res.data.length,
+			// fast-crud 不能接受空页大小，未绑定规则时仍使用有效的默认页大小。
+			pageSize: Math.max(1, res.data.length),
 			total: res.data.length,
 		};
 	};

@@ -562,7 +562,7 @@ namespace IoTSharp.Controllers
                     DataType = t.Type,
                     DeviceId = t.DeviceId,
                     Value = AttributeExposurePolicy.CanExposeValue(t.KeyName, includeSensitiveValues: false)
-                        ? t.ToObject()
+                        ? AttributeExposurePolicy.FilterValue(t.KeyName, t.ToObject())
                         : null
                 }).ToList();
                 return new ApiResult<List<AttributeDataDto>>(ApiCode.Success, "Ok", devid);
@@ -597,7 +597,7 @@ namespace IoTSharp.Controllers
                 KeyName = t.KeyName,
                 DataType = t.Type,
                 Value = AttributeExposurePolicy.CanExposeValue(t.KeyName, includeSensitiveValues: false)
-                    ? t.ToObject()
+                    ? AttributeExposurePolicy.FilterValue(t.KeyName, t.ToObject())
                     : null
             }).ToList();
             return new ApiResult<List<AttributeDataDto>>(ApiCode.Success, "Ok", result);
@@ -637,7 +637,7 @@ namespace IoTSharp.Controllers
                     KeyName = t.KeyName,
                     DataType = t.Type,
                     Value = AttributeExposurePolicy.CanExposeValue(t.KeyName, includeSensitiveValues: false)
-                        ? t.ToObject()
+                        ? AttributeExposurePolicy.FilterValue(t.KeyName, t.ToObject())
                         : null
                 }).ToList();
                 return new ApiResult<List<AttributeDataDto>>(ApiCode.Success, "Ok", result);
@@ -1301,10 +1301,11 @@ namespace IoTSharp.Controllers
                 {
                     var attributes = from dev in _context.AttributeLatest where dev.DeviceId == deviceId select dev;
                     var requestedKeys = keys.Split(',', options: StringSplitOptions.RemoveEmptyEntries);
-                    var fs = (await attributes.ToListAsync())
+                    var fs = (await attributes.AsNoTracking().ToListAsync())
                         .Where(at => at.DataSide == dataSide
                             && requestedKeys.Contains(at.KeyName)
                             && AttributeExposurePolicy.CanExposeValue(at.KeyName, includeSensitiveValues: false))
+                        .Select(at => SanitizeAttribute(at))
                         .ToArray();
                     return Ok(new ApiResult<AttributeLatest[]>(ApiCode.Success, "Ok", fs));
                 }
@@ -1313,6 +1314,48 @@ namespace IoTSharp.Controllers
                     return Ok(new ApiResult(ApiCode.Exception, $"{deviceId}  {ex.Message}"));
                 }
             }
+        }
+
+        /// <summary>复制设备属性并过滤 JSON/XML 中可能携带的连接凭据。</summary>
+        /// <param name="attribute">待返回的属性。</param>
+        /// <returns>经过默认凭据策略过滤后的属性副本。</returns>
+        private static AttributeLatest SanitizeAttribute(AttributeLatest attribute)
+        {
+            var result = new AttributeLatest
+            {
+                Catalog = attribute.Catalog,
+                DeviceId = attribute.DeviceId,
+                KeyName = attribute.KeyName,
+                DateTime = attribute.DateTime,
+                DataSide = attribute.DataSide,
+                Type = attribute.Type,
+                Value_Boolean = attribute.Value_Boolean,
+                Value_String = attribute.Value_String,
+                Value_Long = attribute.Value_Long,
+                Value_DateTime = attribute.Value_DateTime,
+                Value_Double = attribute.Value_Double,
+                Value_Json = attribute.Value_Json,
+                Value_XML = attribute.Value_XML,
+                Value_Binary = attribute.Value_Binary
+            };
+
+            if (AttributeExposurePolicy.CanExposeValue(attribute.KeyName, includeSensitiveValues: false))
+            {
+                if (attribute.Type == IoTSharp.Contracts.DataType.String)
+                {
+                    result.Value_String = AttributeExposurePolicy.FilterValue(attribute.KeyName, attribute.Value_String) as string;
+                }
+                else if (attribute.Type == IoTSharp.Contracts.DataType.Json)
+                {
+                    result.Value_Json = AttributeExposurePolicy.FilterValue(attribute.KeyName, attribute.Value_Json) as string;
+                }
+                else if (attribute.Type == IoTSharp.Contracts.DataType.XML)
+                {
+                    result.Value_XML = AttributeExposurePolicy.FilterValue(attribute.KeyName, attribute.Value_XML) as string;
+                }
+            }
+
+            return result;
         }
 
         /// <summary>

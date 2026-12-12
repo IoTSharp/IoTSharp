@@ -126,6 +126,10 @@ internal sealed class DeviceItemType : ObjectGraphType<DeviceItem>
         Field(x => x.GatewayId, type: typeof(IdGraphType));
         Field(x => x.Active, nullable: true);
         Field(x => x.Connected, nullable: true);
+        Field(x => x.ActiveObservedAtDateTime, nullable: true)
+            .Description("服务端活跃状态快照的源时间。缺少该时间时，客户端应将新鲜度显示为未知。");
+        Field(x => x.ConnectedObservedAtDateTime, nullable: true)
+            .Description("服务端连接状态快照的源时间。缺少该时间时，客户端应将新鲜度显示为未知。");
         Field(x => x.LastActivityDateTime, nullable: true);
         Field(x => x.LastConnectDateTime, nullable: true);
         Field(x => x.LastDisconnectDateTime, nullable: true);

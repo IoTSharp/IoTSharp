@@ -4,6 +4,7 @@ using IoTSharp.EventBus;
 using IoTSharp.Extensions;
 using IoTSharp.Models;
 using IoTSharp.Services;
+using IoTSharp.Contracts.Semantic;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -473,7 +474,7 @@ namespace IoTSharp.Controllers
                 .Take(limit)
                 .Select(receipt => new { receipt.Id, receipt.ReceivedAt, receipt.Status })
                 .ToListAsync(HttpContext.RequestAborted);
-            var observations = HealthObservationHistoryPolicy.Normalize(records
+            var observations = records
                 .Select(receipt => new HealthObservationDto
                 {
                     ObservationId = $"edge-task-receipt:{receipt.Id:D}",
@@ -488,8 +489,106 @@ namespace IoTSharp.Controllers
                     ReceivedAt = DateTime.SpecifyKind(receipt.ReceivedAt, DateTimeKind.Utc),
                     StatusCode = receipt.Status.ToString(),
                     Value = JsonSerializer.SerializeToElement(receipt.Status.ToString())
-                }), limit).ToList();
-            return new ApiResult<List<HealthObservationDto>>(ApiCode.Success, "OK", observations);
+                })
+                .Concat(await ReadLegacyHealthObservationsAsync(gateway.Id, HttpContext.RequestAborted))
+                .ToList();
+            var normalized = HealthObservationHistoryPolicy.Normalize(observations, limit).ToList();
+            return new ApiResult<List<HealthObservationDto>>(ApiCode.Success, "OK", normalized);
+        }
+
+        /// <summary>
+        /// 将旧设备状态属性映射为健康观测，供尚未上报 health-observation-v1 的运行时使用。
+        /// </summary>
+        /// <param name="gatewayId">受管 Gateway 的设备标识。</param>
+        /// <param name="cancellationToken">请求取消令牌。</param>
+        /// <returns>当前状态属性对应的观测快照。</returns>
+        private async Task<IReadOnlyList<HealthObservationDto>> ReadLegacyHealthObservationsAsync(
+            Guid gatewayId,
+            CancellationToken cancellationToken)
+        {
+            var keys = new[]
+            {
+                Constants._Active,
+                Constants._Connected,
+                Constants._LastActivityDateTime,
+                Constants._LastConnectDateTime,
+                Constants._LastDisconnectDateTime
+            };
+            var attributes = await _context.AttributeLatest.AsNoTracking()
+                .Where(attribute => attribute.DeviceId == gatewayId
+                    && attribute.Catalog == DataCatalog.AttributeLatest
+                    && keys.Contains(attribute.KeyName))
+                .ToListAsync(cancellationToken);
+
+            return attributes
+                .Select(attribute => CreateLegacyHealthObservation(gatewayId, attribute))
+                .Where(observation => observation is not null)
+                .Select(observation => observation!)
+                .ToArray();
+        }
+
+        /// <summary>创建单条旧状态属性观测，无法识别的属性不进入健康合同。</summary>
+        private static HealthObservationDto CreateLegacyHealthObservation(Guid gatewayId, AttributeLatest attribute)
+        {
+            var semanticId = attribute.KeyName switch
+            {
+                Constants._Active => "iotsharp.device.activity.active",
+                Constants._Connected => "iotsharp.device.connectivity.connected",
+                Constants._LastActivityDateTime => "iotsharp.device.activity.last-seen",
+                Constants._LastConnectDateTime => "iotsharp.device.connectivity.last-connected",
+                Constants._LastDisconnectDateTime => "iotsharp.device.connectivity.last-disconnected",
+                _ => null
+            };
+            if (semanticId is null)
+            {
+                return null;
+            }
+
+            var receivedAt = attribute.DateTime == default
+                ? (DateTimeOffset?)null
+                : new DateTimeOffset(DateTime.SpecifyKind(attribute.DateTime, DateTimeKind.Utc));
+            if (receivedAt is null)
+            {
+                return null;
+            }
+
+            object value = attribute.KeyName switch
+            {
+                Constants._Active or Constants._Connected => attribute.Value_Boolean,
+                Constants._LastActivityDateTime or Constants._LastConnectDateTime or Constants._LastDisconnectDateTime
+                    => attribute.Value_DateTime,
+                _ => null
+            };
+            if (value is null)
+            {
+                return null;
+            }
+
+            var observedAt = attribute.KeyName switch
+            {
+                Constants._LastActivityDateTime or Constants._LastConnectDateTime or Constants._LastDisconnectDateTime
+                    when attribute.Value_DateTime is { } sourceTime && sourceTime != default
+                    => new DateTimeOffset(DateTime.SpecifyKind(sourceTime, DateTimeKind.Utc)),
+                _ => (DateTimeOffset?)null
+            };
+
+            return new HealthObservationDto
+            {
+                ObservationId = $"legacy-attribute:{gatewayId:D}:{attribute.KeyName}",
+                DeviceId = gatewayId,
+                SemanticId = semanticId,
+                Source = new HealthObservationSourceDto
+                {
+                    Type = HealthObservationSourceType.Gateway,
+                    Id = gatewayId.ToString("D")
+                },
+                ObservedAt = observedAt,
+                ReceivedAt = receivedAt.Value,
+                Value = JsonSerializer.SerializeToElement(value, WebJsonOptions),
+                RawValue = JsonSerializer.SerializeToElement(value, WebJsonOptions),
+                StatusCode = attribute.KeyName,
+                Quality = QualityStatus.Unknown
+            };
         }
 
         [AllowAnonymous]

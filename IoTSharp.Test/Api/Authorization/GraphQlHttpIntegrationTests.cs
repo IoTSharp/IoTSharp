@@ -71,6 +71,8 @@ public sealed class GraphQlHttpIntegrationTests(GraphQlHttpIntegrationTests.Loca
                   gatewayId
                   active
                   connected
+                  activeObservedAtDateTime
+                  connectedObservedAtDateTime
                   latestAttributes(keys: $keys) { key value }
                   alarmSummary { activeCount unacknowledgedCount }
                 }
@@ -101,6 +103,8 @@ public sealed class GraphQlHttpIntegrationTests(GraphQlHttpIntegrationTests.Loca
         Assert.Equal(edgeNode.GetProperty("gatewayId").GetString(), device.GetProperty("gatewayId").GetString());
         Assert.True(device.GetProperty("active").GetBoolean());
         Assert.True(device.GetProperty("connected").GetBoolean());
+        Assert.True(device.GetProperty("activeObservedAtDateTime").ValueKind == JsonValueKind.String);
+        Assert.True(device.GetProperty("connectedObservedAtDateTime").ValueKind == JsonValueKind.String);
         Assert.Equal(2, device.GetProperty("alarmSummary").GetProperty("activeCount").GetInt32());
         Assert.Equal(1, device.GetProperty("alarmSummary").GetProperty("unacknowledgedCount").GetInt32());
         var attribute = Assert.Single(device.GetProperty("latestAttributes").EnumerateArray());

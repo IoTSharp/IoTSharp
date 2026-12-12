@@ -45,7 +45,8 @@ export const createDevicePropsCrudOptions = function ({ expose }, deviceId, stat
 		return {
 			records,
 			currentPage: 1,
-			pageSize: records.length,
+			// fast-crud 不能接受空页大小，空属性列表仍使用有效的默认页大小。
+			pageSize: Math.max(1, records.length),
 			total: records.length,
 		};
 	};

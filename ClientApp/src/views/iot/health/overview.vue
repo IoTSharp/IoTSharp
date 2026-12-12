@@ -39,6 +39,11 @@
 						<el-table-column label="最近活动" min-width="160">
 							<template #default="{ row }">{{ formatDate(row.lastActivityDateTime) }}</template>
 						</el-table-column>
+						<el-table-column label="状态证据" min-width="220">
+							<template #default="{ row }">
+								<span class="health-evidence">{{ statusEvidenceLabel(row) }}</span>
+							</template>
+						</el-table-column>
 						<el-table-column label="活跃 / 未应答告警" min-width="135">
 							<template #default="{ row }">{{ row.alarmSummary ? row.alarmSummary.activeCount + ' / ' + row.alarmSummary.unacknowledgedCount : '未知' }}</template>
 						</el-table-column>
@@ -62,12 +67,20 @@
 				</header>
 				<ol class="health-timeline">
 					<li v-for="item in selectedTimeline" :key="item.label" class="health-timeline__item">
-						<span>{{ item.label }}</span>
+						<span class="health-timeline__meta">
+							<strong>{{ item.label }}</strong>
+							<small>{{ item.source }}</small>
+						</span>
 						<time v-if="item.date" :datetime="item.date">{{ formatDate(item.date) }}</time>
 						<span v-else>未知</span>
 					</li>
 				</ol>
-				<p class="health-id health-timeline__source">来源为设备最新属性快照，每类仅显示最近一次记录。</p>
+				<div class="health-impact">
+					<strong>当前影响范围</strong>
+					<span>{{ selectedImpact.status }}</span>
+					<small>{{ selectedImpact.source }}</small>
+					<router-link class="health-link" to="/iot/alarms/alarmlist">查看告警</router-link>
+				</div>
 			</section>
 
 			<section v-if="selectedDevice?.gatewayId && observationState.visible" class="health-panel" aria-labelledby="health-observation-heading">
@@ -78,9 +91,12 @@
 				<p v-if="observationState.failed" class="health-error" role="alert">健康观测读取失败，请刷新重试。</p>
 				<ol v-else class="health-timeline" :aria-busy="observationState.loading">
 					<li v-for="item in observationState.items" :key="item.observationId" class="health-timeline__item">
-						<span>{{ item.semanticId }}</span>
+						<span class="health-timeline__meta">
+							<strong>{{ item.semanticId }}</strong>
+							<small>{{ observationSourceLabel(item) }}</small>
+						</span>
 						<span>{{ item.statusCode || '未知' }}</span>
-						<time :datetime="item.receivedAt">接收于 {{ formatDate(item.receivedAt) }}</time>
+						<time :datetime="item.observedAt || item.receivedAt">{{ observationTimeLabel(item) }}</time>
 					</li>
 					<li v-if="!observationState.loading && !observationState.items.length" class="health-timeline__item">暂无受管 Edge 回执</li>
 				</ol>
@@ -166,14 +182,26 @@ const selectedTimeline = computed(() => {
 	const device = selectedDevice.value;
 	if (!device) return [];
 	const timestamps = [
-		{ label: '最近活动', date: device.lastActivityDateTime },
-		{ label: '最后连接', date: device.lastConnectDateTime },
-		{ label: '最后断开', date: device.lastDisconnectDateTime },
+		{ label: '最近活动', date: device.lastActivityDateTime, source: '设备属性快照' },
+		{ label: '最后连接', date: device.lastConnectDateTime, source: '设备属性快照' },
+		{ label: '最后断开', date: device.lastDisconnectDateTime, source: '设备属性快照' },
 	];
 	return timestamps.map(({ label, date }) => {
 		const timestamp = date ? Date.parse(date) : NaN;
-		return Number.isFinite(timestamp) ? { label, date, timestamp } : { label, date: null, timestamp: -Infinity };
+		return Number.isFinite(timestamp) ? { label, date, source: '设备属性快照', timestamp } : { label, date: null, source: '设备属性快照', timestamp: -Infinity };
 	}).sort((left, right) => right.timestamp - left.timestamp);
+});
+
+const selectedImpact = computed(() => {
+	const summary = selectedDevice.value?.alarmSummary;
+	if (!summary) {
+		return { status: '未知', source: '告警摘要未返回，无法判断影响范围' };
+	}
+
+	return {
+		status: `${summary.activeCount} 个活跃告警，${summary.unacknowledgedCount} 个未应答告警`,
+		source: '设备健康查询返回的当前客户范围摘要',
+	};
 });
 
 function formatDate(value: string | Date | null) {
@@ -182,6 +210,22 @@ function formatDate(value: string | Date | null) {
 
 function triState(value: boolean | null, yes: string, no: string) {
 	return value === true ? yes : value === false ? no : '未知';
+}
+
+function statusEvidenceLabel(device: DeviceHealthRow) {
+	const connected = device.connectedObservedAtDateTime ? `连接源时间 ${formatDate(device.connectedObservedAtDateTime)}` : '连接源时间未知';
+	const active = device.activeObservedAtDateTime ? `活跃源时间 ${formatDate(device.activeObservedAtDateTime)}` : '活跃源时间未知';
+	return `${connected} · ${active}`;
+}
+
+function observationSourceLabel(item: HealthObservationRow) {
+	if (!item.source?.type) return '来源未知';
+	return item.source.id ? `来源 ${item.source.type} · ${item.source.id}` : `来源 ${item.source.type}`;
+}
+
+function observationTimeLabel(item: HealthObservationRow) {
+	if (item.observedAt) return `源时间 ${formatDate(item.observedAt)}`;
+	return `接收于 ${formatDate(item.receivedAt)}，源时间未知`;
 }
 
 function emptyText(snapshot: Snapshot<unknown>, empty: string) {
@@ -314,5 +358,10 @@ onMounted(() => { void loadEdges(1); });
 .health-timeline { margin: 0; padding-left: 20px; color: var(--iotsharp-ink); }
 .health-timeline__item { padding-block: 4px; font-size: 13px; }
 .health-timeline__item span + * { margin-inline-start: 12px; color: var(--iotsharp-text-soft); }
+.health-timeline__meta { display: inline-grid; gap: 2px; margin-inline-end: 12px; }
+.health-timeline__meta small, .health-impact small { color: var(--iotsharp-text-soft); font-size: 11px; }
+.health-evidence { display: inline-block; color: var(--iotsharp-text-soft); font-size: 12px; line-height: 1.5; }
 .health-timeline__source { margin: 6px 0 0; }
+.health-impact { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--iotsharp-border); border-radius: var(--iotsharp-radius-control); }
+.health-impact span { color: var(--iotsharp-ink); }
 </style>

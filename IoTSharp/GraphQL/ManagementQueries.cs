@@ -105,17 +105,24 @@ internal sealed class ManagementQueries(ApplicationDbContext db, IHttpContextAcc
         var activity = await latest.Where(attribute => deviceIds.Contains(attribute.DeviceId)
                 && ActivityKeys.Contains(attribute.KeyName))
             .Select(attribute => new { attribute.DeviceId, attribute.KeyName,
-                attribute.Value_Boolean, attribute.Value_DateTime })
+                attribute.Value_Boolean, attribute.Value_DateTime, attribute.DateTime })
             .ToListAsync(cancellationToken);
         var byDevice = activity.ToLookup(attribute => (attribute.DeviceId, attribute.KeyName));
 
         foreach (var device in result.Items)
         {
-            device.Active = byDevice[(device.Id, Constants._Active)].FirstOrDefault()?.Value_Boolean;
-            device.Connected = byDevice[(device.Id, Constants._Connected)].FirstOrDefault()?.Value_Boolean;
-            device.LastActivityDateTime = byDevice[(device.Id, Constants._LastActivityDateTime)].FirstOrDefault()?.Value_DateTime;
-            device.LastConnectDateTime = byDevice[(device.Id, Constants._LastConnectDateTime)].FirstOrDefault()?.Value_DateTime;
-            device.LastDisconnectDateTime = byDevice[(device.Id, Constants._LastDisconnectDateTime)].FirstOrDefault()?.Value_DateTime;
+            var active = byDevice[(device.Id, Constants._Active)].OrderByDescending(item => item.DateTime).FirstOrDefault();
+            var connected = byDevice[(device.Id, Constants._Connected)].OrderByDescending(item => item.DateTime).FirstOrDefault();
+            device.Active = active?.Value_Boolean;
+            device.Connected = connected?.Value_Boolean;
+            device.ActiveObservedAtDateTime = active?.DateTime;
+            device.ConnectedObservedAtDateTime = connected?.DateTime;
+            device.LastActivityDateTime = byDevice[(device.Id, Constants._LastActivityDateTime)]
+                .OrderByDescending(item => item.DateTime).FirstOrDefault()?.Value_DateTime;
+            device.LastConnectDateTime = byDevice[(device.Id, Constants._LastConnectDateTime)]
+                .OrderByDescending(item => item.DateTime).FirstOrDefault()?.Value_DateTime;
+            device.LastDisconnectDateTime = byDevice[(device.Id, Constants._LastDisconnectDateTime)]
+                .OrderByDescending(item => item.DateTime).FirstOrDefault()?.Value_DateTime;
         }
 
         return result;
@@ -243,15 +250,20 @@ internal sealed class ManagementQueries(ApplicationDbContext db, IHttpContextAcc
         return new ManagementPage<T>(items, total);
     }
 
-    private static string FormatAttributeValue(AttributeLatest attribute) => attribute.Type switch
+    private static string FormatAttributeValue(AttributeLatest attribute)
     {
-        DataType.Boolean => attribute.Value_Boolean is bool value ? (value ? "true" : "false") : null,
-        DataType.DateTime => attribute.Value_DateTime?.ToString("O", CultureInfo.InvariantCulture),
-        DataType.Long => attribute.Value_Long?.ToString(CultureInfo.InvariantCulture),
-        DataType.Double => attribute.Value_Double?.ToString("R", CultureInfo.InvariantCulture),
-        DataType.String => attribute.Value_String,
-        DataType.Json => attribute.Value_Json,
-        DataType.XML => attribute.Value_XML,
-        _ => null
-    };
+        var value = attribute.Type switch
+        {
+            DataType.Boolean => attribute.Value_Boolean is bool boolean ? (boolean ? "true" : "false") : null,
+            DataType.DateTime => attribute.Value_DateTime?.ToString("O", CultureInfo.InvariantCulture),
+            DataType.Long => attribute.Value_Long?.ToString(CultureInfo.InvariantCulture),
+            DataType.Double => attribute.Value_Double?.ToString("R", CultureInfo.InvariantCulture),
+            DataType.String => attribute.Value_String,
+            DataType.Json => attribute.Value_Json,
+            DataType.XML => attribute.Value_XML,
+            _ => null
+        };
+
+        return AttributeExposurePolicy.FilterValue(attribute.KeyName, value) as string ?? value;
+    }
 }

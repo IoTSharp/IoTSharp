@@ -94,6 +94,45 @@ public sealed class EdgeHealthObservationTests(AppFixture fixture)
         Assert.Empty(other.Data!);
     }
 
+    /// <summary>验证未上报新合同的旧状态属性仍可映射为 Gateway 健康观测。</summary>
+    [Fact(Timeout = 60000)]
+    public async Task GetHealthObservations_AdaptsLegacyGatewayStateAttributes()
+    {
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        using var management = fixture.CreateClient();
+        var gatewayId = (await fixture.CreateDeviceAsync(management, $"health-legacy-{Guid.NewGuid():N}", DeviceType.Gateway)).Data!.Id;
+        var observedAt = new DateTime(2026, 12, 8, 9, 0, 0, DateTimeKind.Utc);
+
+        using (var scope = fixture.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.AttributeLatest.Add(new AttributeLatest
+            {
+                DeviceId = gatewayId,
+                Catalog = DataCatalog.AttributeLatest,
+                KeyName = Constants._Connected,
+                DataSide = DataSide.ServerSide,
+                Type = DataType.Boolean,
+                DateTime = observedAt,
+                Value_Boolean = true
+            });
+            await db.SaveChangesAsync(cancellation.Token);
+        }
+
+        var response = await management.GetFromJsonAsync<ApiResult<List<HealthObservationDto>>>(
+            $"/api/Edge/{gatewayId}/HealthObservations", cancellation.Token);
+
+        Assert.Equal((int)ApiCode.Success, response!.Code);
+        var observation = Assert.Single(response.Data!, item => item.SemanticId == "iotsharp.device.connectivity.connected");
+        Assert.Equal(gatewayId, observation.DeviceId);
+        Assert.Equal(HealthObservationSourceType.Gateway, observation.Source.Type);
+        Assert.Equal(gatewayId.ToString("D"), observation.Source.Id);
+        Assert.Null(observation.ObservedAt);
+        Assert.Equal(new DateTimeOffset(observedAt), observation.ReceivedAt);
+        Assert.Equal(true, observation.Value?.GetBoolean());
+        Assert.True(HealthObservationContractValidation.TryValidate(observation, out var error), error);
+    }
+
     private static EdgeTaskReceipt CreateReceipt(EdgeTask task, Guid id, DateTime receivedAt, EdgeTaskStatus status, Guid? customerId)
         => new()
         {
