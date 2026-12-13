@@ -1,0 +1,46 @@
+{
+  "demoMode": true,
+  "demoAccount": {
+    "username": "demo@iotsharp.online",
+    "password": "P@ssw0rd",
+    "resetNote": "公共演示账号和示例业务数据每 30 分钟恢复一次。"
+  },
+  "topNav": [
+    { "label": "平台能力", "href": "#capabilities" },
+    { "label": "采集与边缘", "href": "#edge" },
+    { "label": "发布中心", "href": "#release" },
+    { "label": "开源生态", "href": "#ecosystem" }
+  ],
+  "footerNav": [
+    { "label": "文档中心", "href": "https://docs.iotsharp.io" },
+    { "label": "快速开始", "href": "https://iotsharp.net/guide/getting-started/" },
+    { "label": "GitHub", "href": "https://github.com/IoTSharp/IoTSharp" },
+    { "label": "Gitee", "href": "https://gitee.com/IoTSharp/IoTSharp" }
+  ],
+  "ecosystem": [
+    {
+      "name": "IoTEdge",
+      "tag": "EDGE RUNTIME",
+      "description": "把 Modbus、OPC UA 和现场采集能力带到网络边缘。",
+      "href": "https://github.com/IoTSharp/IoTEdge"
+    },
+    {
+      "name": "IoTEmbedded",
+      "tag": "DEVICE RUNTIME",
+      "description": "面向 MCU 与 RTOS 的轻量设备运行时和脚本能力。",
+      "href": "https://github.com/IoTSharp/IoTEmbedded"
+    },
+    {
+      "name": "SonnetDB",
+      "tag": "DATA FOUNDATION",
+      "description": "为离线、内网和一体化部署提供统一数据底座。",
+      "href": "https://github.com/IoTSharp/SonnetDB"
+    },
+    {
+      "name": "Tomur",
+      "tag": "LOCAL AI",
+      "description": "在本地模型和 MCP 边界内扩展诊断与运维协作。",
+      "href": "https://github.com/IoTSharp/Tomur"
+    }
+  ]
+}
