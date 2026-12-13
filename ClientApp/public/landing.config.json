@@ -3,7 +3,7 @@
   "demoAccount": {
     "username": "demo@iotsharp.online",
     "password": "P@ssw0rd",
-    "resetNote": "公共演示账号和示例业务数据每 30 分钟恢复一次。"
+    "resetNote": "公共演示租户的数据每小时恢复到示例状态。注册账号及其租户数据会保留。"
   },
   "topNav": [
     { "label": "平台能力", "href": "#capabilities" },

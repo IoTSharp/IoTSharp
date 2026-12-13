@@ -12,7 +12,10 @@
 				</RouterLink>
 
 				<nav class="landing-nav" aria-label="首页导航">
-					<a v-for="item in landingConfig.topNav" :key="item.href" :href="item.href">{{ item.label }}</a>
+					<template v-for="item in landingConfig.topNav" :key="item.href">
+						<RouterLink v-if="item.href.startsWith('#')" :to="{ path: '/', hash: item.href }" @click="scrollToCurrentSection(item.href)">{{ item.label }}</RouterLink>
+						<a v-else :href="item.href">{{ item.label }}</a>
+					</template>
 				</nav>
 
 				<div class="landing-header__actions">
@@ -31,7 +34,7 @@
 					<p class="landing-hero__lead">IoTSharp 把设备接入、实时规则、边缘运行和受控发布放进一个清晰的控制平面，帮助团队从一次接入走到持续运营。</p>
 					<div class="landing-hero__actions">
 						<RouterLink class="button button--primary" :to="isInstalled ? '/login' : '/installer'">{{ isInstalled ? '进入控制台' : '开始初始化' }} <el-icon><TopRight /></el-icon></RouterLink>
-						<a class="button button--quiet" href="#capabilities">浏览平台能力</a>
+						<RouterLink class="button button--quiet" :to="{ path: '/', hash: '#capabilities' }" @click="scrollToCurrentSection('#capabilities')">浏览平台能力</RouterLink>
 					</div>
 					<div class="hero-proof">
 						<span><el-icon><CircleCheckFilled /></el-icon> 开源 Apache 2.0</span>
@@ -67,24 +70,44 @@
 
 			<section class="signal-strip" aria-label="平台摘要"><div><strong>01</strong><span>统一控制平面</span></div><div><strong>04</strong><span>协议与运行边界</span></div><div><strong>∞</strong><span>从设备到业务现场</span></div><div class="signal-strip__note">为真实生产场景保留清晰的模型、权限和证据。</div></section>
 
-			<section id="capabilities" class="landing-section capabilities-section" aria-labelledby="capabilities-title">
+			<section id="capabilities" class="landing-section capabilities-section" aria-labelledby="capabilities-title" tabindex="-1">
 				<div class="section-intro"><div class="section-kicker"><span>02</span> ONE PLATFORM, CLEAR BOUNDARIES</div><h2 id="capabilities-title">从接入到运营，<br /><em>每一层都有自己的语言。</em></h2><p>Product 定义能力，Device 代表运行实例，Asset 对应业务现场，Gateway 与 EdgeNode 负责把现场带回控制平面。</p></div>
-				<div class="capability-grid"><article v-for="(item, index) in capabilities" :key="item.title" class="capability-card" :class="`capability-card--${index + 1}`"><div class="capability-card__top"><span>0{{ index + 1 }}</span><el-icon><component :is="item.icon" /></el-icon></div><h3>{{ item.title }}</h3><p>{{ item.description }}</p><ul><li v-for="point in item.points" :key="point"><span></span>{{ point }}</li></ul><a href="#edge" class="card-link">查看这层如何协作 <el-icon><TopRight /></el-icon></a></article></div>
+				<div class="capability-grid"><article v-for="(item, index) in capabilities" :key="item.title" class="capability-card" :class="`capability-card--${index + 1}`"><div class="capability-card__top"><span>0{{ index + 1 }}</span><el-icon><component :is="item.icon" /></el-icon></div><h3>{{ item.title }}</h3><p>{{ item.description }}</p><ul><li v-for="point in item.points" :key="point"><span></span>{{ point }}</li></ul><RouterLink class="card-link" :to="{ path: '/', hash: '#edge' }" @click="scrollToCurrentSection('#edge')">查看这层如何协作 <el-icon><TopRight /></el-icon></RouterLink></article></div>
 			</section>
 
-			<section id="edge" class="landing-section edge-section" aria-labelledby="edge-title">
+			<section id="edge" class="landing-section edge-section" aria-labelledby="edge-title" tabindex="-1">
 				<div class="edge-diagram" aria-hidden="true"><div class="diagram-orbit diagram-orbit--one"></div><div class="diagram-orbit diagram-orbit--two"></div><div class="diagram-lines"><span></span><span></span><span></span><span></span></div><div class="diagram-core"><span>IS</span><small>control<br />plane</small></div><div class="diagram-node diagram-node--a"><span>01</span><strong>Device</strong><small>runtime state</small></div><div class="diagram-node diagram-node--b"><span>02</span><strong>Gateway</strong><small>southbound</small></div><div class="diagram-node diagram-node--c"><span>03</span><strong>EdgeNode</strong><small>managed runtime</small></div><div class="diagram-node diagram-node--d"><span>04</span><strong>Asset</strong><small>business scope</small></div></div>
 				<div class="section-intro edge-section__copy"><div class="section-kicker"><span>03</span> COLLECTION & EDGE</div><h2 id="edge-title">把复杂的现场，<br /><em>收敛成可观察的链路。</em></h2><p>从协议连接、测点采样到映射和转换，Collection Template 保留配置意图。Gateway 和 EdgeNode 把任务接收、心跳、能力上报和诊断结果带回平台。</p><div class="edge-facts"><div><strong>MQTT</strong><span>HTTP · CoAP · OPC UA · Modbus</span></div><div><strong>Edge-ready</strong><span>心跳 · 能力 · 任务 · 回执</span></div></div></div>
 			</section>
 
-			<section id="release" class="landing-section release-section" aria-labelledby="release-title">
-				<div class="section-intro"><div class="section-kicker"><span>04</span> RELEASE & OPERATIONS</div><h2 id="release-title">让变更有路径，<br /><em>让回滚有证据。</em></h2><p>发布中心承接配置、软件和固件任务，让灰度、确认、失败恢复和回滚在长期运行的现场拥有明确的闭环。</p><a class="text-link" href="#ecosystem">了解开源产品矩阵 <el-icon><TopRight /></el-icon></a></div>
+			<section id="release" class="landing-section release-section" aria-labelledby="release-title" tabindex="-1">
+				<div class="section-intro"><div class="section-kicker"><span>04</span> RELEASE & OPERATIONS</div><h2 id="release-title">让变更有路径，<br /><em>让回滚有证据。</em></h2><p>发布中心承接配置、软件和固件任务，让灰度、确认、失败恢复和回滚在长期运行的现场拥有明确的闭环。</p><RouterLink class="text-link" :to="{ path: '/', hash: '#ecosystem' }" @click="scrollToCurrentSection('#ecosystem')">了解开源产品矩阵 <el-icon><TopRight /></el-icon></RouterLink></div>
 				<div class="release-board"><div class="release-board__head"><span>RELEASE CENTER / EDGE-06</span><span class="release-board__status"><i></i> OBSERVING</span></div><div class="release-board__timeline"><div class="timeline-item timeline-item--done"><span class="timeline-marker"><el-icon><CircleCheckFilled /></el-icon></span><div><strong>配置版本 v24</strong><small>已生成 · sha256 8f1c…a2d0</small></div><b>09:42</b></div><div class="timeline-item timeline-item--done"><span class="timeline-marker"><el-icon><CircleCheckFilled /></el-icon></span><div><strong>灰度目标 Edge-06</strong><small>已接收 · 3 / 3 tasks acknowledged</small></div><b>09:44</b></div><div class="timeline-item timeline-item--active"><span class="timeline-marker"><i></i></span><div><strong>观察窗口</strong><small>遥测稳定 · 规则链无异常</small></div><b>现在</b></div><div class="timeline-item"><span class="timeline-marker"><i></i></span><div><strong>全量确认</strong><small>等待操作员确认</small></div><b>—</b></div></div><div class="release-board__footer"><span><el-icon><DocumentChecked /></el-icon> 可审计</span><span><el-icon><SwitchButton /></el-icon> 可回滚</span><span><el-icon><Monitor /></el-icon> 可观察</span></div></div>
 			</section>
 
-			<section v-if="landingConfig.demoMode" class="demo-section" aria-labelledby="demo-title"><div class="demo-section__copy"><div class="section-kicker section-kicker--light"><span>LIVE</span> ONLINE DEMO</div><h2 id="demo-title">在真实控制台里，<br />看见一条完整的现场链路。</h2><p>进入在线演示，体验设备、资产、规则链、边缘任务和发布中心的协作。演示数据会定时恢复，适合快速了解平台能力。</p><RouterLink class="button button--light" to="/login">打开在线演示 <el-icon><TopRight /></el-icon></RouterLink></div><div class="demo-credentials"><div class="demo-credentials__header"><span class="demo-credentials__lock"><el-icon><Connection /></el-icon></span><div><small>SHARED DEMO ACCOUNT</small><strong>演示账号</strong></div><span class="demo-credentials__live"><i></i> 可用</span></div><div class="credential-row"><span>账号</span><code>{{ landingConfig.demoAccount.username }}</code></div><div class="credential-row"><span>密码</span><code>{{ landingConfig.demoAccount.password }}</code></div><p>{{ landingConfig.demoAccount.resetNote }}</p></div></section>
+			<section v-if="landingConfig.demoMode" class="demo-section" aria-labelledby="demo-title">
+				<div class="demo-section__copy">
+					<div class="section-kicker section-kicker--light"><span>LIVE</span> ONLINE DEMO</div>
+					<h2 id="demo-title">在真实控制台里，<br />看见一条完整的现场链路。</h2>
+					<p>进入在线演示，体验设备、资产、规则链、边缘任务和发布中心的协作。注册后可在自己的租户中保留接入数据。</p>
+					<div class="demo-section__actions">
+						<RouterLink class="button button--light" to="/login">打开在线演示 <el-icon><TopRight /></el-icon></RouterLink>
+						<RouterLink class="button button--quiet" to="/signup">注册账号</RouterLink>
+					</div>
+				</div>
+				<div class="demo-credentials">
+					<div class="demo-credentials__header">
+						<span class="demo-credentials__lock"><el-icon><Connection /></el-icon></span>
+						<div><small>SHARED DEMO ACCOUNT</small><strong>演示账号</strong></div>
+						<span class="demo-credentials__live"><i></i> 可用</span>
+					</div>
+					<div class="credential-row"><span>账号</span><code>{{ landingConfig.demoAccount.username }}</code></div>
+					<div class="credential-row"><span>密码</span><code>{{ landingConfig.demoAccount.password }}</code></div>
+					<p>{{ landingConfig.demoAccount.resetNote }}</p>
+				</div>
+			</section>
 
-			<section id="ecosystem" class="landing-section ecosystem-section" aria-labelledby="ecosystem-title"><div class="section-intro ecosystem-section__heading"><div class="section-kicker"><span>05</span> OPEN SOURCE ECOSYSTEM</div><h2 id="ecosystem-title">一套控制平面，<br /><em>连接一组开源产品。</em></h2><p>IoTSharp 负责平台控制面，边缘、嵌入式、数据底座和本地 AI 各自保持清晰边界，按需组合。</p></div><div class="ecosystem-grid"><a v-for="(item, index) in landingConfig.ecosystem" :key="item.name" class="ecosystem-card" :class="`ecosystem-card--${index + 1}`" :href="item.href" target="_blank" rel="noreferrer"><div class="ecosystem-card__top"><span>{{ item.tag }}</span><el-icon><TopRight /></el-icon></div><strong>{{ item.name }}</strong><p>{{ item.description }}</p></a></div></section>
+			<section id="ecosystem" class="landing-section ecosystem-section" aria-labelledby="ecosystem-title" tabindex="-1"><div class="section-intro ecosystem-section__heading"><div class="section-kicker"><span>05</span> OPEN SOURCE ECOSYSTEM</div><h2 id="ecosystem-title">一套控制平面，<br /><em>连接一组开源产品。</em></h2><p>IoTSharp 负责平台控制面，边缘、嵌入式、数据底座和本地 AI 各自保持清晰边界，按需组合。</p></div><div class="ecosystem-grid"><a v-for="(item, index) in landingConfig.ecosystem" :key="item.name" class="ecosystem-card" :class="`ecosystem-card--${index + 1}`" :href="item.href" target="_blank" rel="noreferrer"><div class="ecosystem-card__top"><span>{{ item.tag }}</span><el-icon><TopRight /></el-icon></div><strong>{{ item.name }}</strong><p>{{ item.description }}</p></a></div></section>
 		</main>
 
 		<footer class="landing-footer"><div class="landing-footer__main"><div class="landing-footer__brand"><img class="landing-brand__logo" :src="`${baseUrl}logo_dark.svg`" alt="IoTSharp" /><p>Open industrial IoT control plane<br />for the real world.</p></div><nav class="landing-footer__nav" aria-label="首页底部导航"><a v-for="item in landingConfig.footerNav" :key="item.href" :href="item.href" target="_blank" rel="noreferrer">{{ item.label }} <el-icon><TopRight /></el-icon></a></nav><div class="landing-footer__meta"><span>IoTSharp {{ versionText }}</span><span>Apache-2.0</span><span>Built for operations</span></div></div><div class="landing-footer__bottom"><span>© {{ new Date().getFullYear() }} IoTSharp Authors</span><span>Device · Asset · Gateway · EdgeNode · RuleChain · Release</span></div></footer>
@@ -92,8 +115,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
+import { computed, onMounted, ref, watch } from 'vue';
+import { RouterLink, useRoute } from 'vue-router';
 import { CircleCheckFilled, Connection, Cpu, DataLine, DocumentChecked, Monitor, Odometer, SetUp, SwitchButton, TopRight } from '@element-plus/icons-vue';
 import ThemePicker from '/@/components/theme/ThemePicker.vue';
 import { useAppInfo } from '/@/stores/appInfo';
@@ -112,6 +135,7 @@ const defaultLandingConfig: LandingConfig = {
 };
 
 const landingConfig = ref<LandingConfig>(defaultLandingConfig);
+const route = useRoute();
 const baseUrl = import.meta.env.BASE_URL;
 const storesAppInfo = useAppInfo();
 const isInstalled = computed(() => Boolean(storesAppInfo.appInfo.installed));
@@ -133,7 +157,23 @@ const loadLandingConfig = async () => {
 	}
 };
 
-onMounted(loadLandingConfig);
+function scrollToSection(hash: string) {
+	if (!hash) return;
+	const section = document.getElementById(hash.slice(1));
+	if (!section?.classList.contains('landing-section')) return;
+	section.focus({ preventScroll: true });
+	section.scrollIntoView();
+}
+
+function scrollToCurrentSection(hash: string) {
+	if (route.hash === hash) scrollToSection(hash);
+}
+
+watch(() => route.hash, scrollToSection, { flush: 'post' });
+onMounted(() => {
+	scrollToSection(route.hash);
+	void loadLandingConfig();
+});
 </script>
 
 <style scoped lang="scss">
@@ -142,6 +182,9 @@ onMounted(loadLandingConfig);
 .landing-page__glow { position: absolute; border-radius: 50%; filter: blur(12px); pointer-events: none; }
 .landing-page__glow--top { width: 570px; height: 570px; top: -320px; right: -100px; background: rgba(36, 139, 132, 0.24); }
 .landing-page__glow--bottom { width: 480px; height: 480px; top: 1880px; left: -260px; background: rgba(32, 89, 119, 0.2); }
+.landing-section { scroll-margin-top: 76px; }
+.demo-section__actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.demo-section__actions .button { margin-top: 0; }
 .landing-header { position: sticky; z-index: 10; top: 0; border-bottom: 1px solid rgba(151, 215, 202, 0.14); background: rgba(5, 24, 30, 0.82); backdrop-filter: blur(18px); }
 .landing-header__inner { display: flex; width: min(1180px, calc(100% - 48px)); min-height: 76px; margin: 0 auto; align-items: center; gap: 34px; }
 .landing-brand { display: inline-flex; min-width: 214px; align-items: center; gap: 13px; color: inherit; text-decoration: none; }
