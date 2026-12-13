@@ -65,6 +65,22 @@ namespace IoTSharp.Dtos
         /// 最后离线时间
         /// </summary>
         public DateTime? LastDisconnectDateTime { get; set; }
+        /// <summary>
+        /// 按接入方式和活动窗口推导的业务在线状态。
+        /// </summary>
+        public bool? Online { get; set; }
+        /// <summary>
+        /// 业务在线状态的判定依据。
+        /// </summary>
+        public DeviceOnlineReason OnlineReason { get; set; }
+        /// <summary>
+        /// 业务在线状态的中文判定依据。
+        /// </summary>
+        public string OnlineReasonText { get; set; }
+        /// <summary>
+        /// 业务在线状态对应的观测时间。
+        /// </summary>
+        public DateTime? OnlineObservedAtDateTime { get; set; }
         public string TenantName { get; set; }
         public string CustomerName { get; set; }
         public Guid TenantId { get; set; }

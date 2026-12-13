@@ -9,7 +9,7 @@ internal sealed record ManagementPage<T>(IReadOnlyList<T> Items, int TotalCount)
 
 internal sealed record ProductItem(Guid Id, string Name, string Description);
 internal sealed record AssetItem(Guid Id, string Name, string AssetType, string Description);
-internal sealed record DeviceItem(Guid Id, string Name, DeviceType DeviceType, Guid? ProductId, Guid? GatewayId)
+internal sealed record DeviceItem(Guid Id, string Name, DeviceType DeviceType, Guid? ProductId, Guid? GatewayId, int Timeout)
 {
     public bool? Active { get; set; }
     public bool? Connected { get; set; }
@@ -20,6 +20,12 @@ internal sealed record DeviceItem(Guid Id, string Name, DeviceType DeviceType, G
     public DateTime? LastActivityDateTime { get; set; }
     public DateTime? LastConnectDateTime { get; set; }
     public DateTime? LastDisconnectDateTime { get; set; }
+    /// <summary>按接入方式和活动窗口推导的业务在线状态。</summary>
+    public bool? Online { get; set; }
+    /// <summary>业务在线状态的判定依据。</summary>
+    public DeviceOnlineReason OnlineReason { get; set; }
+    /// <summary>业务在线状态对应的观测时间。</summary>
+    public DateTime? OnlineObservedAtDateTime { get; set; }
 }
 
 internal sealed record EdgeNodeItem(Guid Id, Guid GatewayId, string Name, string RuntimeType,

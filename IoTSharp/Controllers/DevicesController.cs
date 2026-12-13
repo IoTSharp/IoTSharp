@@ -156,6 +156,31 @@ namespace IoTSharp.Controllers
                              select a.DeviceId;
                     query = from x in query where cl.Contains(x.Id) select x;
                 }
+                if (m.OnlyOnline)
+                {
+                    var utcNow = DateTime.UtcNow;
+                    var cl = from a in _context.AttributeLatest
+                             where a.Catalog == DataCatalog.AttributeLatest
+                                 && a.KeyName == Constants._Connected
+                                 && a.Value_Boolean == true
+                             select a.DeviceId;
+                    var connectionObserved = from a in _context.AttributeLatest
+                                              where a.Catalog == DataCatalog.AttributeLatest
+                                                  && (a.KeyName == Constants._LastConnectDateTime
+                                                      || a.KeyName == Constants._LastDisconnectDateTime)
+                                              select a.DeviceId;
+                    var activeByRequest = from a in _context.AttributeLatest
+                                          where a.Catalog == DataCatalog.AttributeLatest
+                                              && a.KeyName == Constants._LastActivityDateTime
+                                              && a.Value_DateTime.HasValue
+                                              && !connectionObserved.Contains(a.DeviceId)
+                                          join d in _context.Device on a.DeviceId equals d.Id
+                                          where a.Value_DateTime.Value >= utcNow.AddSeconds(-d.Timeout)
+                                          select a.DeviceId;
+                    query = from x in query
+                            where cl.Contains(x.Id) || activeByRequest.Contains(x.Id)
+                            select x;
+                }
                 if (!string.IsNullOrEmpty(m.Name))
                 {
                     if (Guid.TryParse(m.Name, out var id))
@@ -180,6 +205,7 @@ namespace IoTSharp.Controllers
                 await EnsureDeviceIdentitiesAsync(devices);
                 var lst = devices.Select(ToDeviceDetailDto).ToList();
                 await QueryActivityInfo(lst);
+                ApplyOnlineState(lst, DateTime.UtcNow);
                 return new ApiResult<PagedData<DeviceDetailDto>>(ApiCode.Success, "OK", new PagedData<DeviceDetailDto>
                 {
                     total = total,
@@ -232,6 +258,7 @@ namespace IoTSharp.Controllers
                     }
                 });
             }
+            ApplyOnlineState(new[] { dev }, DateTime.UtcNow);
         }
         private async Task QueryActivityInfo(List<DeviceDetailDto> lst)
         {
@@ -279,6 +306,32 @@ namespace IoTSharp.Controllers
                     }
                 }
             });
+        }
+
+        private static void ApplyOnlineState(IEnumerable<DeviceDetailDto> devices, DateTime utcNow)
+        {
+            foreach (var device in devices)
+            {
+                var state = DeviceOnlineState.Evaluate(
+                    device.Active,
+                    device.Connected,
+                    device.LastActivityDateTime,
+                    device.LastConnectDateTime,
+                    device.LastDisconnectDateTime,
+                    device.Timeout,
+                    utcNow);
+                device.Online = state.Online;
+                device.OnlineReason = state.Reason;
+                device.OnlineReasonText = state.Reason switch
+                {
+                    DeviceOnlineReason.PersistentConnection => "持久连接有效",
+                    DeviceOnlineReason.RecentActivity => "最近活动在超时窗口内",
+                    DeviceOnlineReason.Disconnected => "持久连接已断开",
+                    DeviceOnlineReason.ActivityTimeout => "最近活动已超时",
+                    _ => "缺少有效观测"
+                };
+                device.OnlineObservedAtDateTime = state.ObservedAtDateTime;
+            }
         }
 
         private static DeviceDetailDto ToDeviceDetailDto(Device x)

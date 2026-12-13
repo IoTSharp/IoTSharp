@@ -26,6 +26,7 @@ export function deviceApi() {
 					name: params.name ?? '',
 					onlyActive: params.onlyActive ?? false,
 					onlyConnected: params.onlyConnected ?? false,
+					onlyOnline: params.onlyOnline ?? false,
 				},
 			});
 
@@ -169,6 +170,7 @@ export function deviceApi() {
 interface QueryParam extends IListQueryParam {
 	onlyActive?: boolean;
 	onlyConnected?: boolean;
+	onlyOnline?: boolean;
 	customerId?: string;
 	name?: string;
 }

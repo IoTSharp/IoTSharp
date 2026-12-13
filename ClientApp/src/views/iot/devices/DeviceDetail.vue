@@ -18,7 +18,7 @@
 						<div class="device-detail__hero-meta">
 							<div class="status-pill" :class="`status-pill--${statusClass}`">
 								<el-icon>
-									<CircleCheckFilled v-if="deviceRef?.connected" />
+									<CircleCheckFilled v-if="deviceRef?.online" />
 									<CircleCloseFilled v-else />
 								</el-icon>
 								{{ statusText }}
@@ -32,7 +32,7 @@
 								<strong>{{ identityTypeText }}</strong>
 							</div>
 							<div class="hero-meta-item">
-								<span>最后上线</span>
+								<span>最近在线</span>
 								<strong>{{ lastOnlineText }}</strong>
 							</div>
 						</div>
@@ -228,8 +228,15 @@ const columns = deviceDetailBaseInfoColumns;
 
 const deviceName = computed(() => deviceRef.value?.name || '设备详情');
 const canDownloadCert = computed(() => deviceRef.value?.identityType === 'X509Certificate');
-const statusClass = computed(() => (deviceRef.value?.connected ? 'online' : 'offline'));
-const statusText = computed(() => (deviceRef.value?.connected ? '在线' : '离线'));
+const statusClass = computed(() => deviceRef.value?.online === true ? 'online' : deviceRef.value?.online === false ? 'offline' : 'unknown');
+const statusText = computed(() => deviceRef.value?.online === true ? '在线' : deviceRef.value?.online === false ? '离线' : '未知');
+const onlineReasonText = computed(() => deviceRef.value?.onlineReasonText || ({
+	PersistentConnection: '持久连接有效',
+	RecentActivity: '最近活动在超时窗口内',
+	Disconnected: '持久连接已断开',
+	ActivityTimeout: '最近活动已超时',
+	Unknown: '缺少有效观测',
+}[deviceRef.value?.onlineReason] || '缺少有效观测'));
 const deviceTypeText = computed(() => {
 	if (deviceRef.value?.deviceType === 'Gateway') return '网关';
 	if (deviceRef.value?.deviceType === 'Device') return '设备';
@@ -241,7 +248,7 @@ const identityTypeText = computed(() => {
 	return deviceRef.value?.identityType || '--';
 });
 const lastOnlineText = computed(() => {
-	const value = deviceRef.value?.lastConnectDateTime;
+	const value = deviceRef.value?.onlineObservedAtDateTime || deviceRef.value?.lastActivityDateTime || deviceRef.value?.lastConnectDateTime;
 	if (!value) return '暂无记录';
 	return dayjs(value).format('YYYY-MM-DD HH:mm:ss');
 });
@@ -255,7 +262,7 @@ const summaryCards = computed(() => [
 	{
 		label: '在线状态',
 		value: statusText.value,
-		hint: `最后上线：${lastOnlineText.value}`,
+		hint: `${onlineReasonText.value} · ${lastOnlineText.value}`,
 	},
 	{
 		label: '认证方式',

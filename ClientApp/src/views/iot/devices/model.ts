@@ -2,6 +2,10 @@
 export interface TableDataRow {
     active?: boolean;
     connected?: boolean;
+    online?: boolean;
+    onlineReason?: string;
+    onlineReasonText?: string;
+    onlineObservedAtDateTime?: string;
     customerId?: string;
     deviceType?: string;
     id?: string;

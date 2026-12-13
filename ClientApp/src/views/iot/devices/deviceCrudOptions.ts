@@ -45,7 +45,7 @@ export function createDeviceCrudOptions(
 		const params = {
 			offset: query.page.currentPage - 1,
 			limit: query.page.pageSize,
-			onlyConnected: filters.connected,
+			onlyOnline: filters.connected,
 			customerId: customerId.value,
 			name: filters.name,
 		};
@@ -54,7 +54,7 @@ export function createDeviceCrudOptions(
 		records = res.data.rows ?? [];
 		overviewState.total = res.data.total ?? 0;
 		overviewState.pageCount = records.length;
-		overviewState.onlineCount = records.filter((item) => item.connected === true).length;
+		overviewState.onlineCount = records.filter((item) => item.online === true).length;
 		overviewState.loaded = true;
 		overviewState.appliedFilters = filters;
 		return {
@@ -206,8 +206,8 @@ export function createDeviceCrudOptions(
 						formatter: ({ value }) => value || '—',
 					},
 				},
-				connected: {
-					title: '连接状态',
+				online: {
+					title: '在线状态',
 					type: 'dict-switch',
 					search: { show: false },
 					dict: dict({
@@ -228,14 +228,24 @@ export function createDeviceCrudOptions(
 						show: true,
 						component: customSwitchComponent,
 					},
-					addForm: {
-						show: false,
-						component: customSwitchComponent,
-					},
-					editForm: {
-						show: false,
-						component: customSwitchComponent,
-					},
+					form: { show: false },
+					addForm: { show: false },
+					editForm: { show: false },
+				},
+				connected: {
+					title: '连接状态',
+					type: 'dict-switch',
+					search: { show: false },
+					dict: dict({
+						data: [
+							{ value: true, label: '在线' },
+							{ value: false, label: '离线', color: 'danger' },
+						],
+					}),
+					column: { width: 96, show: false },
+					viewForm: { show: true, component: customSwitchComponent },
+					addForm: { show: false },
+					editForm: { show: false },
 				},
 				active: {
 					title: '在线状态',

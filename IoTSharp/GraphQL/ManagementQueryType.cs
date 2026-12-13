@@ -133,6 +133,10 @@ internal sealed class DeviceItemType : ObjectGraphType<DeviceItem>
         Field(x => x.LastActivityDateTime, nullable: true);
         Field(x => x.LastConnectDateTime, nullable: true);
         Field(x => x.LastDisconnectDateTime, nullable: true);
+        Field(x => x.Online, nullable: true)
+            .Description("按接入方式和活动超时窗口推导的业务在线状态。");
+        Field(x => x.OnlineReason, type: typeof(NonNullGraphType<EnumerationGraphType<DeviceOnlineReason>>));
+        Field(x => x.OnlineObservedAtDateTime, nullable: true);
 
         Field<ListGraphType<NonNullGraphType<LatestAttributeType>>, IDataLoaderResult<IEnumerable<LatestAttribute>>>("latestAttributes")
             .Argument<NonNullGraphType<ListGraphType<NonNullGraphType<StringGraphType>>>>("keys")

@@ -30,6 +30,9 @@
 								<small v-if="row.name" class="health-id">{{ row.id }}</small>
 							</template>
 						</el-table-column>
+						<el-table-column label="在线" width="96">
+							<template #default="{ row }">{{ triState(row.online, '在线', '离线') }}</template>
+						</el-table-column>
 						<el-table-column label="连接" width="96">
 							<template #default="{ row }">{{ triState(row.connected, '在线', '离线') }}</template>
 						</el-table-column>
@@ -214,9 +217,16 @@ function triState(value: boolean | null, yes: string, no: string) {
 }
 
 function statusEvidenceLabel(device: DeviceHealthRow) {
+	const reason = {
+		PersistentConnection: '持久连接有效',
+		RecentActivity: '最近活动在超时窗口内',
+		Disconnected: '持久连接已断开',
+		ActivityTimeout: '最近活动已超时',
+		Unknown: '缺少有效观测',
+	}[device.onlineReason] || '缺少有效观测';
 	const connected = device.connectedObservedAtDateTime ? `连接源时间 ${formatDate(device.connectedObservedAtDateTime)}` : '连接源时间未知';
 	const active = device.activeObservedAtDateTime ? `活跃源时间 ${formatDate(device.activeObservedAtDateTime)}` : '活跃源时间未知';
-	return `${connected} · ${active}`;
+	return `${reason} · ${connected} · ${active}`;
 }
 
 function observationSourceLabel(item: HealthObservationRow) {

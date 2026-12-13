@@ -94,7 +94,8 @@ internal sealed class ManagementQueries(ApplicationDbContext db, IHttpContextAcc
                 products.Where(product => product.Id == EF.Property<Guid?>(device, "ProductId"))
                     .Select(product => (Guid?)product.Id).FirstOrDefault(),
                 gateways.Where(gateway => gateway.Id == EF.Property<Guid?>(device, "OwnerId"))
-                    .Select(gateway => (Guid?)gateway.Id).FirstOrDefault()));
+                    .Select(gateway => (Guid?)gateway.Id).FirstOrDefault(),
+                device.Timeout));
         var result = await ReadPageAsync(query, page, cancellationToken);
         if (result.Items.Count == 0)
         {
@@ -123,6 +124,17 @@ internal sealed class ManagementQueries(ApplicationDbContext db, IHttpContextAcc
                 .OrderByDescending(item => item.DateTime).FirstOrDefault()?.Value_DateTime;
             device.LastDisconnectDateTime = byDevice[(device.Id, Constants._LastDisconnectDateTime)]
                 .OrderByDescending(item => item.DateTime).FirstOrDefault()?.Value_DateTime;
+            var online = DeviceOnlineState.Evaluate(
+                device.Active,
+                device.Connected,
+                device.LastActivityDateTime,
+                device.LastConnectDateTime,
+                device.LastDisconnectDateTime,
+                device.Timeout,
+                DateTime.UtcNow);
+            device.Online = online.Online;
+            device.OnlineReason = online.Reason;
+            device.OnlineObservedAtDateTime = online.ObservedAtDateTime;
         }
 
         return result;

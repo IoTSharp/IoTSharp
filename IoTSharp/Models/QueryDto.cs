@@ -60,6 +60,11 @@ namespace IoTSharp.Controllers.Models
 
         public bool OnlyConnected { get; set; }
 
+        /// <summary>
+        /// 按接入方式和活动窗口筛选业务在线设备。
+        /// </summary>
+        public bool OnlyOnline { get; set; }
+
     }
 
     public class RulePageParam : QueryDto

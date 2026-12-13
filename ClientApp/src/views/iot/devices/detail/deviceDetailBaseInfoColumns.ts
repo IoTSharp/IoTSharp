@@ -16,7 +16,7 @@ export const deviceDetailBaseInfoColumns = {
 		}),
 	},
 	connected: {
-		title: '在线状态',
+		title: '连接状态',
 		type: 'dict-switch',
 		dict: dict({
 			data: [
@@ -24,6 +24,25 @@ export const deviceDetailBaseInfoColumns = {
 				{ value: false, label: '离线', color: 'danger' },
 			],
 		}),
+	},
+	online: {
+		title: '业务在线状态',
+		type: 'dict-switch',
+		dict: dict({
+			data: [
+				{ value: true, label: '在线' },
+				{ value: false, label: '离线', color: 'danger' },
+				{ value: null, label: '未知', color: 'info' },
+			],
+		}),
+	},
+	onlineReason: {
+		title: '在线判定依据',
+		type: 'text',
+	},
+	onlineObservedAtDateTime: {
+		title: '在线观测时间',
+		type: 'text',
 	},
 	lastConnectDateTime: {
 		title: '最后上线时间',

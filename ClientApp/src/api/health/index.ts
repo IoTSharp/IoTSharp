@@ -11,6 +11,9 @@ export interface DeviceHealthRow {
 	lastActivityDateTime: string | null;
 	lastConnectDateTime: string | null;
 	lastDisconnectDateTime: string | null;
+	online: boolean | null;
+	onlineReason: string;
+	onlineObservedAtDateTime: string | null;
 	alarmSummary: { activeCount: number; unacknowledgedCount: number } | null;
 }
 
@@ -45,7 +48,7 @@ const devicesQuery = `query DeviceHealth($offset: Int!, $name: String, $assetId:
 	devices(offset: $offset, first: 20, name: $name, assetId: $assetId) {
 		totalCount
 		items {
-			id name gatewayId connected active activeObservedAtDateTime connectedObservedAtDateTime lastActivityDateTime lastConnectDateTime lastDisconnectDateTime
+			id name gatewayId connected active activeObservedAtDateTime connectedObservedAtDateTime lastActivityDateTime lastConnectDateTime lastDisconnectDateTime online onlineReason onlineObservedAtDateTime
 			alarmSummary { activeCount unacknowledgedCount }
 		}
 	}
