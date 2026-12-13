@@ -10,6 +10,7 @@ using IoTSharp.FlowRuleEngine;
 using IoTSharp.Gateways;
 using IoTSharp.Models;
 using IoTSharp.Storage;
+using IoTSharp.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -469,36 +470,30 @@ namespace IoTSharp.Controllers
                     await EnsureDeviceIdentityAsync(dev);
                     var did = dev.DeviceIdentity;
 
-                    if (Uri.TryCreate(_setting.MqttBroker.DomainName, UriKind.Absolute, out Uri _uri))
+                    try
                     {
-                        SubjectAlternativeNameBuilder altNames = new SubjectAlternativeNameBuilder();
-                        altNames.AddUserPrincipalName(did.Device.Id.ToString());
-                        altNames.AddDnsName(_uri.Host);
-                        if (_setting.MqttBroker.TlsPort > 0 && _setting.MqttBroker.TlsPort < 65535)
+                        var issued = DeviceCertificateIssuer.IssueX509(dev, option);
+                        using (issued.Certificate)
                         {
-                            altNames.AddUri(new Uri($"mqtt://{_uri.Host}:{_setting.MqttBroker.TlsPort}"));
-                            string name = $"CN={dev.Name},C=CN,L={dev.Customer.Province ?? "IoTSharp"},ST={dev.Customer.City ?? "IoTSharp"},O={dev.Customer.Name},OU={dev.Tenant.Name}";
-                            var tlsclient = option.CACertificate.CreateTlsClientRSA(name, altNames);
-                            string x509CRT, x509Key;
-                            tlsclient.SavePem(out x509CRT, out x509Key);
                             did.IdentityType = IdentityType.X509Certificate;
-                            did.IdentityId = tlsclient.Thumbprint;
-                            var pem = new
+                            did.IdentityId = issued.Certificate.Thumbprint;
+                            did.IdentityValue = DeviceCertificateStore.Serialize(new DeviceCertificateEnvelope
                             {
-                                PrivateKey = x509Key,
-                                PublicKey = x509CRT
-                            };
-                            did.IdentityValue = JsonObjectSerializer.Serialize(pem);
-                            await _context.SaveChangesAsync();
-                            return new ApiResult<DeviceIdentity>(ApiCode.Success, "OK", new DeviceIdentity() { Id = did.Id, IdentityType = did.IdentityType, IdentityId = did.IdentityId });
+                                PrivateKey = issued.PrivateKey,
+                                PublicKey = issued.PublicKey,
+                                CertificateProfile = "x509-rsa",
+                                IssuedAtUtc = issued.Certificate.NotBefore.ToUniversalTime().ToString("O"),
+                                NotAfterUtc = issued.Certificate.NotAfter.ToUniversalTime().ToString("O"),
+                                SerialNumber = issued.Certificate.SerialNumber
+                            });
                         }
-                        else
-                        {
-                            return new ApiResult<DeviceIdentity>(ApiCode.ExceptionDeviceIdentity, "Please set valid MqttBroker TlsPort", null);
-                        }
+                        await _context.SaveChangesAsync();
+                        return new ApiResult<DeviceIdentity>(ApiCode.Success, "OK", new DeviceIdentity() { Id = did.Id, IdentityType = did.IdentityType, IdentityId = did.IdentityId });
                     }
-
-                    return new ApiResult<DeviceIdentity>(ApiCode.ExceptionDeviceIdentity, "Please set MqttBroker domain name", null);
+                    catch (Exception exception)
+                    {
+                        return new ApiResult<DeviceIdentity>(ApiCode.ExceptionDeviceIdentity, exception.Message, null);
+                    }
 
                 }
                 else
@@ -527,6 +522,11 @@ namespace IoTSharp.Controllers
                 if (dt == null || dt.IdentityType != IdentityType.X509Certificate || string.IsNullOrEmpty(dt.IdentityValue))
                 {
                     return Ok(new ApiResult(ApiCode.NotFoundDevice, "未找到设备或设备公钥、秘钥为空"));
+                }
+                DeviceCertificateStore.TryRead(dt.IdentityValue, out var certificateEnvelope);
+                if (DeviceCertificateStore.IsRevoked(certificateEnvelope))
+                {
+                    return Ok(new ApiResult(ApiCode.ExceptionDeviceIdentity, "设备证书已经吊销，不能继续下载"));
                 }
                 else
                 {
@@ -567,8 +567,11 @@ namespace IoTSharp.Controllers
                                     fileToCompressStream.CopyTo(entryStream);
                                 }
                                 var fileInArchive2 = archive.CreateEntry("ca.crt", CompressionLevel.Optimal);
+                                var caFile = string.Equals(certificateEnvelope?.CertificateProfile, "sm2", StringComparison.OrdinalIgnoreCase)
+                                    ? _setting.MqttBroker.Sm2CACertificateFile
+                                    : _setting.MqttBroker.CACertificateFile;
                                 using (var entryStream = fileInArchive2.Open())
-                                using (var fileToCompressStream = new FileStream(_setting.MqttBroker.CACertificateFile, FileMode.Open))
+                                using (var fileToCompressStream = new FileStream(caFile, FileMode.Open, FileAccess.Read, FileShare.Read))
                                 {
                                     fileToCompressStream.CopyTo(entryStream);
                                 }

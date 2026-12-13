@@ -57,6 +57,13 @@ namespace IoTSharp.Controllers
             {
                 sysmenu.Add(new() { text = "用户列表", i18n = "", vi18n = "iot.userlist", routename = "userlist", link = "/iot/settings/userlist", vpath = "/iot/settings/userlist", });
             }
+            if (!User.IsInRole(nameof(UserRole.SystemAdmin))
+                && (User.IsInRole(nameof(UserRole.NormalUser))
+                    || User.IsInRole(nameof(UserRole.CustomerAdmin))
+                    || User.IsInRole(nameof(UserRole.TenantAdmin))))
+            {
+                sysmenu.Add(new() { text = "设备证书", i18n = "", vi18n = "iot.certmnt", routename = "certmnt", link = "/iot/settings/certmgr", vpath = "/iot/settings/certmgr", });
+            }
 
             var _user_menu = new List<MenuItem>
             {

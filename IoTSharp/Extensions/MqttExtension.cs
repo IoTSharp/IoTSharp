@@ -82,13 +82,17 @@ namespace IoTSharp
                         broker.CACertificate.LoadCAToRoot();
 
                     }
+                    if (broker.Sm2CACertificate != null)
+                    {
+                        broker.Sm2CACertificate.LoadCAToRoot();
+                    }
                     options.WithEncryptedEndpoint()
                         .WithEncryptedEndpointBoundIPAddress(ipv4BindAddress)
                         .WithEncryptedEndpointBoundIPV6Address(ipv6BindAddress);
                     options.WithEncryptedEndpointPort(broker.TlsPort);
                     if (broker.BrokerCertificate != null)
                     {
-                        options.WithEncryptionCertificate(broker.CACertificate.Export(X509ContentType.Pfx)).WithEncryptionSslProtocol(broker.SslProtocol);
+                        options.WithEncryptionCertificate(broker.BrokerCertificate.Export(X509ContentType.Pfx)).WithEncryptionSslProtocol(broker.SslProtocol);
                     }
                     options.WithClientCertificate((object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors sslPolicyErrors) =>
                     {
@@ -100,18 +104,26 @@ namespace IoTSharp
                             {
                                 result = true;
                             }
-                            else if (sslPolicyErrors == SslPolicyErrors.RemoteCertificateChainErrors
-                                && chain.ChainStatus.Count() == 1 && chain.ChainStatus.First().Status == X509ChainStatusFlags.UntrustedRoot)
+                            else if (sslPolicyErrors == SslPolicyErrors.RemoteCertificateChainErrors)
                             {
                                 //如果有是远程证书链有问题， 并且只有 UntrustedRoot 时，内部开始验证客户端是不是由本机CA证书颁发的
                                 chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
                                 chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
                                 chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-                                chain.ChainPolicy.CustomTrustStore.Add(broker.CACertificate);
+                                if (broker.CACertificate != null)
+                                {
+                                    chain.ChainPolicy.CustomTrustStore.Add(broker.CACertificate);
+                                }
+                                if (broker.Sm2CACertificate != null)
+                                {
+                                    chain.ChainPolicy.CustomTrustStore.Add(broker.Sm2CACertificate);
+                                }
                                 if (chain.Build((X509Certificate2)certificate))//如果是本CA办法， 则能构建成功， 如果是其他CA办法，则失败。 
                                 {
                                     //确认跟证书在当前
-                                    result = chain.ChainElements.Cast<X509ChainElement>().Any(a => a.Certificate.Thumbprint == broker.CACertificate.Thumbprint);
+                                    result = chain.ChainElements.Cast<X509ChainElement>().Any(a =>
+                                        (broker.CACertificate != null && a.Certificate.Thumbprint == broker.CACertificate.Thumbprint)
+                                        || (broker.Sm2CACertificate != null && a.Certificate.Thumbprint == broker.Sm2CACertificate.Thumbprint));
                                 }
                             }
                         }

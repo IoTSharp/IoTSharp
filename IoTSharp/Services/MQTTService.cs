@@ -32,6 +32,7 @@ namespace IoTSharp.Services
         private readonly FlowRuleProcessor _flowRuleProcessor;
         private readonly IMemoryCache _mqttAuthCache;
         private readonly ConcurrentDictionary<string, Device> _mqttAuthIndex = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, byte> _revokedCertificateThumbprints = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, byte> _mqttProductTokenIndex = new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<Guid, MqttConnectState> _connectStates = new();
         private readonly Channel<DeviceConnectStatus> _connectStatusQueue;
@@ -43,6 +44,18 @@ namespace IoTSharp.Services
         private static readonly TimeSpan MqttAuthDatabaseWaitTimeout = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan MqttAuthDatabaseBusyTimeout = TimeSpan.FromMilliseconds(250);
         private static readonly TimeSpan MqttAuthIndexRefreshInterval = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// 立即将证书指纹加入当前进程的拒绝集合，避免认证缓存等待刷新周期。
+        /// </summary>
+        /// <param name="thumbprint">已吊销或被替换的证书指纹。</param>
+        public void MarkCertificateRevoked(string thumbprint)
+        {
+            if (!string.IsNullOrWhiteSpace(thumbprint))
+            {
+                _revokedCertificateThumbprints[thumbprint] = 0;
+            }
+        }
         private static readonly TimeSpan MqttDisconnectGracePeriod = TimeSpan.FromSeconds(20);
         private static readonly TimeSpan MqttConnectStatusPublishFailureBackoff = TimeSpan.FromSeconds(30);
         private static readonly SemaphoreSlim MqttAuthDatabaseGate = new(4, 4);
@@ -151,7 +164,10 @@ namespace IoTSharp.Services
 
         private void AddDeviceIdentityToMqttAuthIndex(DeviceIdentity identity)
         {
-            if (identity?.Device == null || identity.Device.Deleted)
+            if (identity?.Device == null || identity.Device.Deleted
+                || (identity.IdentityType == IdentityType.X509Certificate
+                    && DeviceCertificateStore.TryRead(identity.IdentityValue, out var envelope)
+                    && DeviceCertificateStore.IsRevoked(envelope)))
             {
                 return;
             }
@@ -189,6 +205,12 @@ namespace IoTSharp.Services
                 var nextIndex = new ConcurrentDictionary<string, Device>(StringComparer.Ordinal);
                 foreach (var identity in identities)
                 {
+                    if (identity.IdentityType == IdentityType.X509Certificate
+                        && DeviceCertificateStore.TryRead(identity.IdentityValue, out var envelope)
+                        && DeviceCertificateStore.IsRevoked(envelope))
+                    {
+                        continue;
+                    }
                     var identityValue = identity.IdentityType == IdentityType.DevicePassword || identity.IdentityType == IdentityType.ProductToken
                         ? identity.IdentityValue
                         : string.Empty;
@@ -293,6 +315,10 @@ namespace IoTSharp.Services
 
         private bool TryAcceptFromMqttAuthIndex(ValidatingConnectionEventArgs e, string userName, string password, string thumbprint)
         {
+            if (!string.IsNullOrWhiteSpace(thumbprint) && _revokedCertificateThumbprints.ContainsKey(thumbprint))
+            {
+                return false;
+            }
             foreach (var indexKey in BuildMqttAuthIndexKeys(userName, password, thumbprint))
             {
                 if (_mqttAuthIndex.TryGetValue(indexKey, out var device) && device != null && !device.Deleted)
@@ -562,6 +588,11 @@ namespace IoTSharp.Services
                 {
                     _thumbprint = e.ClientCertificate?.Thumbprint;
                 }
+                if (!string.IsNullOrWhiteSpace(_thumbprint) && _revokedCertificateThumbprints.ContainsKey(_thumbprint))
+                {
+                    e.ReasonCode = MQTTnet.Protocol.MqttConnectReasonCode.BadUserNameOrPassword;
+                    return;
+                }
                 _logger.LogDebug(
                     "MQTT validating connection. ClientId={ClientId}, Endpoint={Endpoint}, Username={Username}, PasswordProvided={PasswordProvided}",
                     obj.ClientId,
@@ -622,11 +653,15 @@ namespace IoTSharp.Services
                     using (var scope = _scopeFactor.CreateScope())
                     using (var _dbContextcv = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>())
                     {
-                        var mcr = _dbContextcv.DeviceIdentities.Include(d => d.Device).FirstOrDefault(mc =>
+                        var matchingIdentities = _dbContextcv.DeviceIdentities.Include(d => d.Device).Where(mc =>
                                              (mc.IdentityType == IdentityType.AccessToken && mc.IdentityId == obj.UserName) ||
                                              (mc.IdentityType == IdentityType.X509Certificate && mc.IdentityId == _thumbprint) ||
                                              ((mc.IdentityType == IdentityType.DevicePassword || mc.IdentityType == IdentityType.ProductToken) && mc.IdentityId == obj.UserName && mc.IdentityValue == obj.Password)
-                                             );
+                                             ).ToList();
+                        var mcr = matchingIdentities.FirstOrDefault(mc =>
+                            mc.IdentityType != IdentityType.X509Certificate
+                            || !DeviceCertificateStore.TryRead(mc.IdentityValue, out var envelope)
+                            || !DeviceCertificateStore.IsRevoked(envelope));
                         if (mcr != null)
                         {
                             try
