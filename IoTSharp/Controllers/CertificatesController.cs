@@ -1,3 +1,4 @@
+#nullable enable annotations
 using IoTSharp.Contracts;
 using IoTSharp.Data;
 using IoTSharp.Data.Extensions;
@@ -13,10 +14,16 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.IO;
 using System.Linq;
 using System.Net;
+using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
+using CertificateFile = System.IO.File;
 
 namespace IoTSharp.Controllers
 {
@@ -28,6 +35,7 @@ namespace IoTSharp.Controllers
     [ApiController]
     public sealed class CertificatesController : ControllerBase
     {
+        private static readonly object RootInitializationGate = new();
         private readonly ApplicationDbContext _context;
         private readonly AppSettings _settings;
         private readonly ILogger<CertificatesController> _logger;
@@ -46,61 +54,82 @@ namespace IoTSharp.Controllers
         /// </summary>
         [HttpGet("Overview")]
         [Authorize(Roles = nameof(UserRole.NormalUser) + "," + nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin) + "," + nameof(UserRole.SystemAdmin))]
-        public async Task<ApiResult<CertificateOverviewDto>> Overview([FromQuery] CertificateQueryDto query)
+        public async Task<ApiResult<CertificateOverviewDto>> Overview([FromQuery] CertificateQueryDto query, CancellationToken cancellationToken = default)
         {
             query ??= new CertificateQueryDto();
             var root = BuildRootSummary();
             var devices = ApplyScope(_context.Device.AsNoTracking().Where(d => !d.Deleted));
-            var allowedIds = await devices.Select(d => d.Id).ToListAsync();
-            var identities = await _context.DeviceIdentities.AsNoTracking()
+            var allowedIds = devices.Select(d => d.Id);
+            var scopedIdentities = _context.DeviceIdentities.AsNoTracking()
+                .Where(c => c.IdentityType == IdentityType.X509Certificate && allowedIds.Contains(c.DeviceId)
+                    && c.IdentityValue != null && c.IdentityValue != "");
+            var identities = await scopedIdentities
                 .Include(c => c.Device)
                 .ThenInclude(d => d.Customer)
                 .Include(c => c.Device)
                 .ThenInclude(d => d.Tenant)
-                .Where(c => c.IdentityType == IdentityType.X509Certificate && allowedIds.Contains(c.DeviceId) && c.Device != null && !c.Device.Deleted)
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
-            var lastActivity = await _context.AttributeLatest.AsNoTracking()
-                .Where(a => allowedIds.Contains(a.DeviceId) && a.KeyName == Constants._LastActivityDateTime)
-                .GroupBy(a => a.DeviceId)
-                .Select(g => new { DeviceId = g.Key, LastUsedAtUtc = g.Max(a => a.DateTime) })
-                .ToDictionaryAsync(a => a.DeviceId, a => (DateTime?)a.LastUsedAtUtc);
+            var scopedEvents = ApplyAuditScope(_context.AuditLog.AsNoTracking()
+                .Where(a => a.ObjectType == ObjectType.Device && a.ActionName == MQTTService.CertificateAuthenticationAction
+                    && a.ActionData != null && allowedIds.Contains(a.ObjectID)));
+            var lastUses = await (from entry in scopedEvents
+                                  join identity in scopedIdentities
+                                      on new { DeviceId = entry.ObjectID, Fingerprint = entry.ActionData }
+                                      equals new { identity.DeviceId, Fingerprint = identity.IdentityId }
+                                  group entry by new { entry.ObjectID, entry.ActionData } into certificates
+                                  select new
+                                  {
+                                      certificates.Key.ObjectID,
+                                      certificates.Key.ActionData,
+                                      UsedAtUtc = certificates.Max(a => a.ActiveDateTime)
+                                  }).ToDictionaryAsync(
+                                      a => (a.ObjectID, a.ActionData),
+                                      a => DateTime.SpecifyKind(a.UsedAtUtc, DateTimeKind.Utc),
+                                      cancellationToken);
 
-            var rows = identities.Select(identity => ToCertificateRow(identity, lastActivity)).ToList();
+            var allRows = identities.Select(identity => ToCertificateRow(identity,
+                lastUses.TryGetValue((identity.DeviceId, identity.IdentityId), out var usedAt) ? usedAt : null)).ToList();
+            IEnumerable<CertificateRowDto> filteredRows = allRows;
             if (!string.IsNullOrWhiteSpace(query.Status))
             {
-                rows = rows.Where(row => string.Equals(row.Status, query.Status, StringComparison.OrdinalIgnoreCase)).ToList();
+                filteredRows = filteredRows.Where(row => string.Equals(row.Status, query.Status, StringComparison.OrdinalIgnoreCase));
             }
             if (!string.IsNullOrWhiteSpace(query.Profile))
             {
-                rows = rows.Where(row => string.Equals(row.Profile, query.Profile, StringComparison.OrdinalIgnoreCase)).ToList();
+                filteredRows = filteredRows.Where(row => string.Equals(row.Profile, query.Profile, StringComparison.OrdinalIgnoreCase));
             }
             if (!string.IsNullOrWhiteSpace(query.Search))
             {
-                rows = rows.Where(row => row.DeviceName.Contains(query.Search, StringComparison.OrdinalIgnoreCase)
-                    || row.Fingerprint.Contains(query.Search, StringComparison.OrdinalIgnoreCase)
-                    || (row.CustomerName?.Contains(query.Search, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+                var search = query.Search.Trim();
+                filteredRows = filteredRows.Where(row => row.DeviceName.Contains(search, StringComparison.OrdinalIgnoreCase)
+                    || (row.Fingerprint?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || (row.CustomerName?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || (row.TenantName?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false));
             }
 
+            var rows = filteredRows.ToList();
             var pageSize = Math.Clamp(query.Limit <= 0 ? 20 : query.Limit, 10, 100);
             var offset = Math.Max(query.Offset, 0);
             var page = rows.OrderByDescending(row => row.LastUsedAtUtc ?? row.IssuedAtUtc ?? DateTime.MinValue)
-                .Skip(offset).Take(pageSize).ToList();
-            var active = rows.Count(row => row.Status == "active");
-            var revoked = rows.Count(row => row.Status == "revoked");
-            var expiring = rows.Count(row => row.Status == "active" && row.NotAfterUtc.HasValue && row.NotAfterUtc.Value <= DateTime.UtcNow.AddDays(30));
-            var recent = rows.Where(row => row.LastUsedAtUtc.HasValue)
-                .OrderByDescending(row => row.LastUsedAtUtc)
+                .ThenBy(row => row.IdentityId).Skip(offset).Take(pageSize).ToList();
+            var active = allRows.Count(row => row.Status == "active");
+            var revoked = allRows.Count(row => row.Status == "revoked");
+            var expiring = allRows.Count(row => row.Status == "active" && row.NotAfterUtc.HasValue && row.NotAfterUtc.Value <= DateTime.UtcNow.AddDays(30));
+            var events = await scopedEvents.OrderByDescending(a => a.ActiveDateTime).ThenByDescending(a => a.Id)
                 .Take(8)
-                .Select(row => new CertificateRecentUseDto
-                {
-                    DeviceId = row.DeviceId,
-                    DeviceName = row.DeviceName,
-                    Fingerprint = row.Fingerprint,
-                    UsedAtUtc = row.LastUsedAtUtc.Value,
-                    Profile = row.Profile,
-                    Result = "已接入"
-                }).ToList();
+                .Select(a => new { a.ObjectID, a.ObjectName, a.ActionData, a.ActionResult, a.ActiveDateTime })
+                .ToListAsync(cancellationToken);
+            var profiles = allRows.ToDictionary(row => (row.DeviceId, row.Fingerprint), row => row.Profile);
+            var recent = events.Select(entry => new CertificateRecentUseDto
+            {
+                DeviceId = entry.ObjectID,
+                DeviceName = entry.ObjectName,
+                Fingerprint = entry.ActionData,
+                UsedAtUtc = DateTime.SpecifyKind(entry.ActiveDateTime, DateTimeKind.Utc),
+                Profile = profiles.GetValueOrDefault((entry.ObjectID, entry.ActionData)),
+                Result = entry.ActionResult
+            }).ToList();
 
             return new ApiResult<CertificateOverviewDto>(ApiCode.Success, "OK", new CertificateOverviewDto
             {
@@ -116,117 +145,152 @@ namespace IoTSharp.Controllers
             });
         }
 
+        /// <summary>查找可由系统管理员签发证书的设备和网关。</summary>
+        [HttpGet("Targets")]
+        [Authorize(Roles = nameof(UserRole.SystemAdmin))]
+        public async Task<ApiResult<List<CertificateTargetDto>>> Targets([FromQuery, MaxLength(256)] string? search = null,
+            CancellationToken cancellationToken = default)
+        {
+            var devices = _context.Device.AsNoTracking().Where(d => !d.Deleted);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToUpperInvariant();
+                var idMatches = Guid.TryParse(term, out var deviceId);
+                devices = devices.Where(d => (idMatches && d.Id == deviceId)
+                    || d.Name.ToUpper().Contains(term)
+                    || d.Tenant.Name.ToUpper().Contains(term)
+                    || d.Customer.Name.ToUpper().Contains(term));
+            }
+            var rows = await devices.Select(d => new
+                {
+                    d.Id,
+                    d.Name,
+                    d.DeviceType,
+                    TenantName = d.Tenant.Name,
+                    CustomerName = d.Customer.Name,
+                    Fingerprint = d.DeviceIdentity != null && d.DeviceIdentity.IdentityType == IdentityType.X509Certificate
+                        && d.DeviceIdentity.IdentityValue != null && d.DeviceIdentity.IdentityValue != "" ? d.DeviceIdentity.IdentityId : null
+                }).OrderBy(d => d.Fingerprint != null).ThenBy(d => d.Name).ThenBy(d => d.Id)
+                .Take(30).ToListAsync(cancellationToken);
+            return new ApiResult<List<CertificateTargetDto>>(ApiCode.Success, "OK", rows.Select(row => new CertificateTargetDto(
+                row.Id, row.Name, row.DeviceType.ToString(), row.TenantName, row.CustomerName, row.Fingerprint)).ToList());
+        }
+
         /// <summary>
         /// 初始化平台内部 CA 和 Broker 证书。此接口不影响浏览器 HTTPS 证书配置。
         /// </summary>
         [HttpPost("InitializeRoot")]
         [Authorize(Roles = nameof(UserRole.SystemAdmin))]
-        public ApiResult InitializeRoot()
+        public ApiResult InitializeRoot() => InitializeRootCertificates(_settings.MqttBroker, Request.Host.Host, _logger);
+
+        /// <summary>初始化配置中完全缺失的证书文件；已有或不完整的证书材料保持原样。</summary>
+        internal static ApiResult InitializeRootCertificates(MqttBrokerSetting broker, string host, ILogger logger)
         {
-            if (!_settings.MqttBroker.EnableTls)
+            lock (RootInitializationGate)
             {
-                return new ApiResult(ApiCode.NotEnableTls, "请先启用 MQTT 内部 TLS");
-            }
-            var hasRsaRoot = _settings.MqttBroker.CACertificate != null;
-            var hasSm2Root = Sm2CertificateFactory.TryLoadAuthority(_settings.MqttBroker.Sm2CACertificateFile, _settings.MqttBroker.Sm2CAPrivateKeyFile) != null;
-            if (hasRsaRoot && hasSm2Root)
-            {
-                return new ApiResult(ApiCode.AlreadyExists, "平台内部根证书已经存在");
-            }
-
-            var domain = _settings.MqttBroker.DomainName ?? Request.Host.ToString();
-            if (!Uri.TryCreate(domain, UriKind.Absolute, out var uri))
-            {
-                return new ApiResult(ApiCode.InValidData, "内部证书域名配置无效");
-            }
-
-            try
-            {
-                var tenant = _context.GetTenant(User.GetTenantId());
-                EnsureCertificateDirectories();
-                var option = _settings.MqttBroker;
-                string rsaThumbprint = null;
-                if (!hasRsaRoot)
+                var rsaPaths = RsaCertificatePaths(broker);
+                var sm2Paths = Sm2CertificatePaths(broker);
+                var createRsa = IsMissing(rsaPaths);
+                var createSm2 = broker.EnableSm2Certificates && IsMissing(sm2Paths);
+                if (!broker.EnableTls)
                 {
-                    var ca = uri.CreateCA(option.CACertificateFile, option.CAPrivateKeyFile);
-                    ca.CreateBrokerTlsCert(uri.Host, Dns.GetHostAddresses(uri.Host).FirstOrDefault(), option.CertificateFile, option.PrivateKeyFile, tenant?.Email);
-                    ca.LoadCAToRoot();
-                    rsaThumbprint = ca.Thumbprint;
+                    return new ApiResult(ApiCode.NotEnableTls, "请先启用 MQTT 内部 TLS");
                 }
-                if (!hasSm2Root && option.EnableSm2Certificates)
+                if (!createRsa && !createSm2)
                 {
-                    Sm2CertificateFactory.CreateRoot(
-                        $"C=CN,CN={uri.Host},O=IoTSharp,OU=SM2-Device-CA",
-                        option.Sm2CACertificateFile,
-                        option.Sm2CAPrivateKeyFile);
+                    return new ApiResult(ApiCode.AlreadyExists, "平台内部 CA 文件已存在，请核对证书和私钥");
                 }
-                return new ApiResult(ApiCode.Success, rsaThumbprint ?? "SM2 root initialized");
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "初始化平台内部根证书失败");
-                return new ApiResult(ApiCode.Exception, ex.Message);
+                if (!Uri.TryCreate(broker.DomainName ?? $"mqtts://{host}", UriKind.Absolute, out var uri)
+                    || uri.HostNameType == UriHostNameType.Unknown || string.IsNullOrWhiteSpace(uri.Host))
+                {
+                    return new ApiResult(ApiCode.InValidData, "内部证书域名配置无效");
+                }
+                try
+                {
+                    var configuredPaths = broker.EnableSm2Certificates ? rsaPaths.Concat(sm2Paths) : rsaPaths;
+                    if (configuredPaths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).Count()
+                            != (broker.EnableSm2Certificates ? 6 : 4))
+                    {
+                        return new ApiResult(ApiCode.InValidData, "每个内部证书和私钥必须使用独立路径");
+                    }
+                    if (!createRsa && !HasValidRsaCertificates(broker)
+                        || broker.EnableSm2Certificates && !createSm2 && !HasValidSm2Authority(broker))
+                    {
+                        return new ApiResult(ApiCode.InValidData, "已有 CA 文件不完整或无效，请先修复部署配置");
+                    }
+                    return InitializeCertificateFiles(uri, createRsa ? rsaPaths : [], createSm2 ? sm2Paths : [], logger);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "初始化平台内部根证书失败");
+                    return new ApiResult(ApiCode.Exception, "内部根证书初始化失败，请核对 CA 配置和服务日志");
+                }
             }
         }
 
         /// <summary>
-        /// 为当前授权范围内的设备签发当前可用的 X.509 证书，并保留国密档案的扩展入口。
+        /// 为设备签发 RSA 或 SM2/SM3 客户端证书，换发时核对当前证书指纹。
         /// </summary>
         [HttpPost("{deviceId:guid}/Issue")]
         [Authorize(Roles = nameof(UserRole.SystemAdmin))]
-        public async Task<ApiResult<CertificateRowDto>> Issue(Guid deviceId, [FromBody] CertificateIssueRequest request)
+        public async Task<ApiResult<CertificateRowDto>> Issue(Guid deviceId, [FromBody] CertificateIssueRequest request,
+            CancellationToken cancellationToken = default)
         {
-            if (!await CanAccessDeviceAsync(deviceId))
+            var device = await ApplyScope(_context.Device.Where(d => !d.Deleted))
+                .Include(d => d.Tenant).Include(d => d.Customer).Include(d => d.DeviceIdentity)
+                .FirstOrDefaultAsync(d => d.Id == deviceId, cancellationToken);
+            if (device == null)
             {
                 return new ApiResult<CertificateRowDto>(ApiCode.NotFoundDevice, "设备不在当前账号范围内", null);
             }
-            var profile = request?.Profile ?? "x509-rsa";
-            if (!string.Equals(profile, "x509-rsa", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(profile, "sm2", StringComparison.OrdinalIgnoreCase))
+            var profile = request?.Profile?.Trim().ToLowerInvariant() ?? "x509-rsa";
+            if (profile is not ("x509-rsa" or "sm2"))
             {
                 return new ApiResult<CertificateRowDto>(ApiCode.InValidData, "未知的设备证书档案", null);
             }
-            if (string.Equals(profile, "sm2", StringComparison.OrdinalIgnoreCase)
-                && Sm2CertificateFactory.TryLoadAuthority(_settings.MqttBroker.Sm2CACertificateFile, _settings.MqttBroker.Sm2CAPrivateKeyFile) == null)
+            var broker = _settings.MqttBroker;
+            if (profile == "sm2" && (!broker.EnableSm2Certificates || !CertificateFile.Exists(broker.Sm2CACertificateFile)
+                    || !CertificateFile.Exists(broker.Sm2CAPrivateKeyFile)))
             {
-                return new ApiResult<CertificateRowDto>(ApiCode.InValidData, "SM2/SM3 根证书尚未初始化", null);
+                return new ApiResult<CertificateRowDto>(ApiCode.InValidData, "SM2/SM3 CA 不可用", null);
             }
 
-            var device = await _context.Device.Include(d => d.Tenant).Include(d => d.Customer).Include(d => d.DeviceIdentity)
-                .FirstAsync(d => d.Id == deviceId);
-            var identity = device.DeviceIdentity ?? _context.EnsureDeviceIdentity(device, IdentityType.X509Certificate);
-            if (identity.IdentityType == IdentityType.X509Certificate && !string.IsNullOrWhiteSpace(identity.IdentityId))
+            var identity = device.DeviceIdentity;
+            var oldFingerprint = identity?.IdentityType == IdentityType.X509Certificate && !string.IsNullOrWhiteSpace(identity.IdentityValue)
+                ? identity.IdentityId : null;
+            if (!string.Equals(oldFingerprint, request?.ExpectedFingerprint?.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                _mqttService.MarkCertificateRevoked(identity.IdentityId);
+                return StaleCertificate();
             }
+            var previousCertificate = oldFingerprint == null ? null : ToCertificateRow(identity);
             try
             {
-                var issued = string.Equals(profile, "sm2", StringComparison.OrdinalIgnoreCase)
-                    ? DeviceCertificateIssuer.IssueSm2(device, _settings.MqttBroker)
-                    : DeviceCertificateIssuer.IssueX509(device, _settings.MqttBroker);
+                var issued = profile == "sm2"
+                    ? DeviceCertificateIssuer.IssueSm2(device, broker)
+                    : DeviceCertificateIssuer.IssueX509(device, broker);
                 using (issued.Certificate)
                 {
-                    identity.IdentityType = IdentityType.X509Certificate;
-                    identity.IdentityId = issued.Certificate.Thumbprint;
-                    identity.IdentityValue = DeviceCertificateStore.Serialize(new DeviceCertificateEnvelope
-                    {
-                        PrivateKey = issued.PrivateKey,
-                        PublicKey = issued.PublicKey,
-                                CertificateProfile = profile.ToLowerInvariant(),
-                        IssuedAtUtc = issued.Certificate.NotBefore.ToUniversalTime().ToString("O"),
-                        NotAfterUtc = issued.Certificate.NotAfter.ToUniversalTime().ToString("O"),
-                        SerialNumber = issued.Certificate.SerialNumber
-                    });
+                    identity ??= _context.EnsureDeviceIdentity(device, IdentityType.X509Certificate);
+                    DeviceCertificateStore.SetIssuedCertificate(identity, issued, profile);
                 }
-                await _context.SaveChangesAsync();
-                WriteAudit(device, "IssueCertificate", profile.ToLowerInvariant());
-                return new ApiResult<CertificateRowDto>(ApiCode.Success, "OK", ToCertificateRow(identity, new Dictionary<Guid, DateTime?>()));
+                AddAudit(_context, User, device, previousCertificate == null ? "IssueCertificate" : "ReissueCertificate", "已签发",
+                    new { Certificate = ToCertificateRow(identity), PreviousCertificate = previousCertificate });
+                await _context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return StaleCertificate();
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "签发设备证书失败。DeviceId={DeviceId}", deviceId);
-                return new ApiResult<CertificateRowDto>(ApiCode.ExceptionDeviceIdentity, ex.Message, null);
+                return new ApiResult<CertificateRowDto>(ApiCode.ExceptionDeviceIdentity, "设备证书签发失败，请核对 CA 配置和服务日志", null);
             }
+            if (oldFingerprint != null)
+            {
+                await DisconnectCertificateAsync(_mqttService, _logger, oldFingerprint);
+            }
+            return new ApiResult<CertificateRowDto>(ToCertificateRow(identity));
         }
 
         /// <summary>
@@ -234,24 +298,42 @@ namespace IoTSharp.Controllers
         /// </summary>
         [HttpPost("{deviceId:guid}/Revoke")]
         [Authorize(Roles = nameof(UserRole.SystemAdmin))]
-        public async Task<ApiResult<CertificateRowDto>> Revoke(Guid deviceId, [FromBody] CertificateRevokeRequest request)
+        public async Task<ApiResult<CertificateRowDto>> Revoke(Guid deviceId, [FromBody] CertificateRevokeRequest request,
+            CancellationToken cancellationToken = default)
         {
-            var identity = await _context.DeviceIdentities.Include(c => c.Device).FirstOrDefaultAsync(c => c.DeviceId == deviceId && c.IdentityType == IdentityType.X509Certificate && c.Device != null && !c.Device.Deleted);
-            if (identity == null)
+            var device = await ApplyScope(_context.Device.Where(d => !d.Deleted))
+                .Include(d => d.Tenant).Include(d => d.Customer).Include(d => d.DeviceIdentity)
+                .FirstOrDefaultAsync(d => d.Id == deviceId, cancellationToken);
+            var identity = device?.DeviceIdentity;
+            if (identity == null || identity.IdentityType != IdentityType.X509Certificate || string.IsNullOrWhiteSpace(identity.IdentityValue))
             {
                 return new ApiResult<CertificateRowDto>(ApiCode.CantFindObject, "未找到设备证书", null);
+            }
+            if (!string.Equals(identity.IdentityId, request?.ExpectedFingerprint?.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return StaleCertificate();
             }
             if (!DeviceCertificateStore.TryRead(identity.IdentityValue, out var envelope))
             {
                 return new ApiResult<CertificateRowDto>(ApiCode.InValidData, "证书载荷无法解析", null);
             }
-            _mqttService.MarkCertificateRevoked(identity.IdentityId);
-            envelope.RevokedAtUtc = DateTime.UtcNow.ToString("O");
-            envelope.RevocationReason = string.IsNullOrWhiteSpace(request?.Reason) ? "管理员吊销" : request.Reason.Trim();
-            identity.IdentityValue = DeviceCertificateStore.Serialize(envelope);
-            await _context.SaveChangesAsync();
-            WriteAudit(identity.Device, "RevokeCertificate", envelope.RevocationReason);
-            return new ApiResult<CertificateRowDto>(ApiCode.Success, "OK", ToCertificateRow(identity, new Dictionary<Guid, DateTime?>()));
+            if (!DeviceCertificateStore.IsRevoked(envelope))
+            {
+                envelope.RevokedAtUtc = DateTime.UtcNow.ToString("O");
+                envelope.RevocationReason = string.IsNullOrWhiteSpace(request?.Reason) ? "管理员吊销" : request.Reason.Trim();
+                identity.IdentityValue = DeviceCertificateStore.Serialize(envelope);
+                AddAudit(_context, User, device, "RevokeCertificate", "已吊销", ToCertificateRow(identity));
+                try
+                {
+                    await _context.SaveChangesAsync(cancellationToken);
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    return StaleCertificate();
+                }
+            }
+            await DisconnectCertificateAsync(_mqttService, _logger, identity.IdentityId);
+            return new ApiResult<CertificateRowDto>(ToCertificateRow(identity));
         }
 
         private IQueryable<Device> ApplyScope(IQueryable<Device> devices)
@@ -268,57 +350,84 @@ namespace IoTSharp.Controllers
             return devices.Where(d => d.TenantId == profile.Tenant && d.CustomerId == profile.Customer);
         }
 
-        private async Task<bool> CanAccessDeviceAsync(Guid deviceId)
+        private IQueryable<AuditLog> ApplyAuditScope(IQueryable<AuditLog> audit)
         {
-            return await ApplyScope(_context.Device.AsNoTracking().Where(d => d.Id == deviceId && !d.Deleted)).AnyAsync();
+            if (User.IsInRole(nameof(UserRole.SystemAdmin)))
+            {
+                return audit;
+            }
+            var profile = this.GetUserProfile();
+            return User.IsInRole(nameof(UserRole.TenantAdmin))
+                ? audit.Where(entry => entry.TenantId == profile.Tenant)
+                : audit.Where(entry => entry.TenantId == profile.Tenant && entry.CustomerId == profile.Customer);
+        }
+
+        private static ApiResult<CertificateRowDto> StaleCertificate() =>
+            new ApiResult<CertificateRowDto>(ApiCode.InValidData, "设备证书已变化，请刷新列表后重试", null);
+
+        internal static async Task DisconnectCertificateAsync(MQTTService mqtt, ILogger logger, string fingerprint)
+        {
+            try
+            {
+                await mqtt.DisconnectCertificateSessionsAsync(fingerprint);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "无法立即断开已失效证书的 MQTT 会话。Fingerprint={Fingerprint}", fingerprint);
+            }
         }
 
         private CertificateRootSummaryDto BuildRootSummary()
         {
-            var certificate = _settings.MqttBroker.CACertificate;
-            var sm2Authority = Sm2CertificateFactory.TryLoadAuthority(_settings.MqttBroker.Sm2CACertificateFile, _settings.MqttBroker.Sm2CAPrivateKeyFile);
-            var sm2Ready = _settings.MqttBroker.EnableSm2Certificates && sm2Authority != null;
-            if (certificate == null)
-            {
-                return new CertificateRootSummaryDto
-                {
-                    Enabled = _settings.MqttBroker.EnableTls,
-                    Initialized = false,
-                    Domain = _settings.MqttBroker.DomainName,
-                    Supports = new[]
-                    {
-                        new CertificateCapabilityDto { Profile = "x509-rsa", Label = "X.509 / RSA", State = "planned", Detail = "初始化内部根证书后生成 X.509 RSA 设备签发根" },
-                        new CertificateCapabilityDto { Profile = "sm2", Label = "国密 SM2 / SM3", State = sm2Ready ? "ready" : "planned", Detail = sm2Ready ? "平台已生成 SM2/SM3 内部根证书并可签发设备证书" : "初始化内部根证书后生成 SM2/SM3 设备签发根" }
-                    }
-                };
-            }
+            var broker = _settings.MqttBroker;
+            var rsaPaths = RsaCertificatePaths(broker);
+            var sm2Paths = Sm2CertificatePaths(broker);
+            using var certificate = LoadPublicCertificate(broker.CACertificateFile);
+            using var serverCertificate = LoadPublicCertificate(broker.CertificateFile);
+            using var sm2Certificate = LoadPublicCertificate(broker.Sm2CACertificateFile);
+            var rsaReady = certificate != null && CertificateFile.Exists(broker.CAPrivateKeyFile);
+            var rsaFilesValid = rsaReady && serverCertificate != null && CertificateFile.Exists(broker.PrivateKeyFile);
+            var sm2Ready = broker.EnableSm2Certificates && sm2Certificate != null && CertificateFile.Exists(broker.Sm2CAPrivateKeyFile);
+            var canInitialize = broker.EnableTls
+                && (IsMissing(rsaPaths) || rsaFilesValid)
+                && (!broker.EnableSm2Certificates || IsMissing(sm2Paths) || sm2Ready)
+                && (IsMissing(rsaPaths) || broker.EnableSm2Certificates && IsMissing(sm2Paths));
             return new CertificateRootSummaryDto
             {
-                Enabled = _settings.MqttBroker.EnableTls,
-                Initialized = true,
-                Domain = _settings.MqttBroker.DomainName,
-                Subject = certificate.Subject,
-                Issuer = certificate.Issuer,
-                Thumbprint = certificate.Thumbprint,
-                ValidFromUtc = certificate.NotBefore.ToUniversalTime(),
-                ValidToUtc = certificate.NotAfter.ToUniversalTime(),
-                SignatureAlgorithm = certificate.SignatureAlgorithm.FriendlyName ?? certificate.SignatureAlgorithm.Value,
-                KeyAlgorithm = certificate.PublicKey.Oid?.FriendlyName ?? certificate.PublicKey.Oid?.Value,
-                Supports = new[]
-                {
-                    new CertificateCapabilityDto { Profile = "x509-rsa", Label = "X.509 / RSA", State = "ready", Detail = "平台当前可直接签发和用于 MQTT 双向认证" },
-                    new CertificateCapabilityDto { Profile = "sm2", Label = "国密 SM2 / SM3", State = sm2Ready ? "ready" : "planned", Detail = sm2Ready ? "平台已生成 SM2/SM3 内部根证书并可签发设备证书" : "初始化内部根证书后生成 SM2/SM3 设备签发根" }
-                }
+                Enabled = broker.EnableTls,
+                Initialized = rsaFilesValid && (!broker.EnableSm2Certificates || sm2Ready),
+                CanInitialize = User.IsInRole(nameof(UserRole.SystemAdmin)) && canInitialize,
+                Domain = broker.DomainName,
+                Subject = certificate?.Subject,
+                Issuer = certificate?.Issuer,
+                Thumbprint = certificate?.Thumbprint,
+                ValidFromUtc = certificate?.NotBefore.ToUniversalTime(),
+                ValidToUtc = certificate?.NotAfter.ToUniversalTime(),
+                SignatureAlgorithm = certificate?.SignatureAlgorithm.FriendlyName ?? certificate?.SignatureAlgorithm.Value,
+                KeyAlgorithm = certificate?.PublicKey.Oid?.FriendlyName ?? certificate?.PublicKey.Oid?.Value,
+                Supports =
+                [
+                    new CertificateCapabilityDto
+                    {
+                        Profile = "x509-rsa", Label = "X.509 / RSA", State = rsaReady && broker.EnableTls ? "ready" : "planned",
+                        Detail = rsaReady && broker.EnableTls ? "已配置 RSA 签发材料。" : "启用 MQTT 内部 TLS 并初始化 RSA 签发材料。"
+                    },
+                    new CertificateCapabilityDto
+                    {
+                        Profile = "sm2", Label = "国密 SM2 / SM3", State = sm2Ready ? "ready" : "planned",
+                        Detail = sm2Ready ? "已配置 SM2/SM3 签发材料。当前 MQTT 入口只接受 RSA 客户端证书。" : "启用国密档案并初始化 SM2/SM3 签发材料。"
+                    }
+                ]
             };
         }
 
-        private static CertificateRowDto ToCertificateRow(DeviceIdentity identity, IReadOnlyDictionary<Guid, DateTime?> lastActivity)
+        internal static CertificateRowDto ToCertificateRow(DeviceIdentity identity, DateTime? lastUsed = null)
         {
             DeviceCertificateStore.TryRead(identity.IdentityValue, out var envelope);
             DateTime? Parse(string value) => DateTime.TryParse(value, out var result) ? result.ToUniversalTime() : null;
-            lastActivity.TryGetValue(identity.DeviceId, out var lastUsed);
             var issuedAt = Parse(envelope?.IssuedAtUtc);
             var notAfter = Parse(envelope?.NotAfterUtc);
+            var serialNumber = envelope?.SerialNumber;
             if (envelope != null && (!issuedAt.HasValue || !notAfter.HasValue))
             {
                 try
@@ -326,6 +435,7 @@ namespace IoTSharp.Controllers
                     using var certificate = X509Certificate2.CreateFromPem(envelope.PublicKey);
                     issuedAt ??= certificate.NotBefore.ToUniversalTime();
                     notAfter ??= certificate.NotAfter.ToUniversalTime();
+                    serialNumber ??= certificate.SerialNumber;
                 }
                 catch
                 {
@@ -342,7 +452,9 @@ namespace IoTSharp.Controllers
                 TenantName = identity.Device?.Tenant?.Name,
                 Fingerprint = identity.IdentityId,
                 Profile = envelope?.CertificateProfile ?? "x509-rsa",
-                Status = DeviceCertificateStore.IsRevoked(envelope) ? "revoked" : "active",
+                Status = DeviceCertificateStore.IsRevoked(envelope) ? "revoked"
+                    : notAfter == null ? "unknown" : notAfter <= DateTime.UtcNow ? "expired" : "active",
+                SerialNumber = serialNumber,
                 IssuedAtUtc = issuedAt,
                 NotAfterUtc = notAfter,
                 RevokedAtUtc = Parse(envelope?.RevokedAtUtc),
@@ -351,32 +463,134 @@ namespace IoTSharp.Controllers
             };
         }
 
-        private void WriteAudit(Device device, string action, string result)
+        internal static void AddAudit(ApplicationDbContext context, ClaimsPrincipal user, Device device, string action, string result, object metadata)
         {
-            _context.AuditLog.Add(new AuditLog
+            context.AuditLog.Add(new AuditLog
             {
                 TenantId = device.TenantId,
                 CustomerId = device.CustomerId,
-                UserId = User.GetUserId().ToString(),
-                UserName = User.Identity?.Name,
+                UserId = user.FindFirstValue(ClaimTypes.NameIdentifier),
+                UserName = user.Identity?.Name,
                 ObjectID = device.Id,
                 ObjectName = device.Name,
                 ObjectType = ObjectType.Device,
                 ActionName = action,
+                ActionData = JsonObjectSerializer.Serialize(metadata),
                 ActionResult = result,
                 ActiveDateTime = DateTime.UtcNow
             });
-            _context.SaveChanges();
         }
 
-        private void EnsureCertificateDirectories()
+        private static string[] RsaCertificatePaths(MqttBrokerSetting broker) =>
+            [broker.CACertificateFile, broker.CAPrivateKeyFile, broker.CertificateFile, broker.PrivateKeyFile];
+
+        private static string[] Sm2CertificatePaths(MqttBrokerSetting broker) =>
+            [broker.Sm2CACertificateFile, broker.Sm2CAPrivateKeyFile];
+
+        private static bool IsMissing(string[] paths) => paths.All(path => !CertificateFile.Exists(path) && !Directory.Exists(path));
+
+        private static X509Certificate2? LoadPublicCertificate(string path)
         {
-            foreach (var path in new[] { _settings.MqttBroker.CACertificateFile, _settings.MqttBroker.CAPrivateKeyFile, _settings.MqttBroker.Sm2CACertificateFile, _settings.MqttBroker.Sm2CAPrivateKeyFile, _settings.MqttBroker.CertificateFile, _settings.MqttBroker.PrivateKeyFile })
+            try
             {
-                var file = new System.IO.FileInfo(path);
-                if (file.Directory != null && !file.Directory.Exists)
+                return CertificateFile.Exists(path) ? X509Certificate2.CreateFromPem(CertificateFile.ReadAllText(path)) : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+            {
+                return null;
+            }
+        }
+
+        private static bool HasValidRsaCertificates(MqttBrokerSetting broker)
+        {
+            using var authority = X509Certificate2.CreateFromPemFile(broker.CACertificateFile, broker.CAPrivateKeyFile);
+            using var server = X509Certificate2.CreateFromPemFile(broker.CertificateFile, broker.PrivateKeyFile);
+            return authority.HasPrivateKey && server.HasPrivateKey
+                && authority.Extensions.OfType<X509BasicConstraintsExtension>().Any(extension => extension.CertificateAuthority);
+        }
+
+        private static bool HasValidSm2Authority(MqttBrokerSetting broker)
+        {
+            var authority = Sm2CertificateFactory.TryLoadAuthority(broker.Sm2CACertificateFile, broker.Sm2CAPrivateKeyFile);
+            using var certificate = authority?.Certificate;
+            return authority != null;
+        }
+
+        private static ApiResult InitializeCertificateFiles(Uri uri, string[] rsaPaths, string[] sm2Paths, ILogger logger)
+        {
+            var staging = Directory.CreateTempSubdirectory("iotsharp-ca-");
+            var writtenPaths = new List<string>(6);
+            try
+            {
+                var files = new List<(string Source, string Destination)>(6);
+                if (rsaPaths.Length > 0)
                 {
-                    file.Directory.Create();
+                    var caPath = Path.Combine(staging.FullName, "root-rsa.crt");
+                    var caKey = Path.Combine(staging.FullName, "root-rsa.key");
+                    var serverPath = Path.Combine(staging.FullName, "broker-rsa.crt");
+                    var serverKey = Path.Combine(staging.FullName, "broker-rsa.key");
+                    using var authority = uri.CreateCA(caPath, caKey);
+                    var alternativeNames = new SubjectAlternativeNameBuilder();
+                    if (IPAddress.TryParse(uri.Host, out var address))
+                    {
+                        alternativeNames.AddIpAddress(address);
+                    }
+                    else
+                    {
+                        alternativeNames.AddDnsName(uri.IdnHost);
+                    }
+                    using var server = authority.CreateTlsClientRSA($"CN={uri.IdnHost},O=IoTSharp", alternativeNames);
+                    server.SavePem(serverPath, serverKey);
+                    files.AddRange(new[] { caPath, caKey, serverPath, serverKey }.Zip(rsaPaths));
+                }
+                if (sm2Paths.Length > 0)
+                {
+                    var caPath = Path.Combine(staging.FullName, "root-sm2.crt");
+                    var caKey = Path.Combine(staging.FullName, "root-sm2.key");
+                    using var certificate = Sm2CertificateFactory.CreateRoot($"CN={uri.IdnHost},O=IoTSharp,OU=SM2-Device-CA", caPath, caKey);
+                    files.AddRange(new[] { caPath, caKey }.Zip(sm2Paths));
+                }
+                foreach (var (source, destination) in files)
+                {
+                    var fullPath = Path.GetFullPath(destination);
+                    Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+                    using var input = CertificateFile.OpenRead(source);
+                    var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                    }
+                    using var output = new FileStream(fullPath, options);
+                    writtenPaths.Add(fullPath);
+                    input.CopyTo(output);
+                }
+                return new ApiResult(ApiCode.Success, "内部 CA 文件已生成，MQTT 监听器将在服务重启后加载");
+            }
+            catch
+            {
+                foreach (var path in writtenPaths)
+                {
+                    try { CertificateFile.Delete(path); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        logger.LogWarning(ex, "无法回收本次写入的证书文件 {Path}", path);
+                    }
+                }
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    foreach (var path in new[] { "root-rsa.crt", "root-rsa.key", "broker-rsa.crt", "broker-rsa.key", "root-sm2.crt", "root-sm2.key" })
+                    {
+                        CertificateFile.Delete(Path.Combine(staging.FullName, path));
+                    }
+                    staging.Delete();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogWarning(ex, "无法清理临时证书目录 {Directory}", staging.FullName);
                 }
             }
         }
@@ -386,19 +600,24 @@ namespace IoTSharp.Controllers
     {
         public int Offset { get; set; }
         public int Limit { get; set; } = 20;
-        public string Status { get; set; }
-        public string Profile { get; set; }
-        public string Search { get; set; }
+        [MaxLength(32)] public string? Status { get; set; }
+        [MaxLength(32)] public string? Profile { get; set; }
+        [MaxLength(256)] public string? Search { get; set; }
     }
+
+    public sealed record CertificateTargetDto(Guid DeviceId, string DeviceName, string DeviceType,
+        string TenantName, string CustomerName, string? Fingerprint);
 
     public sealed class CertificateIssueRequest
     {
         public string Profile { get; set; } = "x509-rsa";
+        [MaxLength(128)] public string? ExpectedFingerprint { get; set; }
     }
 
     public sealed class CertificateRevokeRequest
     {
-        public string Reason { get; set; }
+        [MaxLength(256)] public string? Reason { get; set; }
+        [Required, MaxLength(128)] public string ExpectedFingerprint { get; set; }
     }
 
     public sealed class CertificateOverviewDto
@@ -418,6 +637,7 @@ namespace IoTSharp.Controllers
     {
         public bool Enabled { get; set; }
         public bool Initialized { get; set; }
+        public bool CanInitialize { get; set; }
         public string Domain { get; set; }
         public string Subject { get; set; }
         public string Issuer { get; set; }
@@ -446,6 +666,7 @@ namespace IoTSharp.Controllers
         public string CustomerName { get; set; }
         public string TenantName { get; set; }
         public string Fingerprint { get; set; }
+        public string SerialNumber { get; set; }
         public string Profile { get; set; }
         public string Status { get; set; }
         public DateTime? IssuedAtUtc { get; set; }
@@ -458,10 +679,10 @@ namespace IoTSharp.Controllers
     public sealed class CertificateRecentUseDto
     {
         public Guid DeviceId { get; set; }
-        public string DeviceName { get; set; }
-        public string Fingerprint { get; set; }
-        public string Profile { get; set; }
+        public string? DeviceName { get; set; }
+        public string? Fingerprint { get; set; }
+        public string? Profile { get; set; }
         public DateTime UsedAtUtc { get; set; }
-        public string Result { get; set; }
+        public string? Result { get; set; }
     }
 }

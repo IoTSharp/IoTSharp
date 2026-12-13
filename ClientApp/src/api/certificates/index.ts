@@ -3,13 +3,14 @@ import request from '/@/utils/request';
 export interface CertificateCapability {
 	profile: string;
 	label: string;
-	state: 'ready' | 'planned' | string;
+	state: string;
 	detail: string;
 }
 
 export interface CertificateRootSummary {
 	enabled: boolean;
 	initialized: boolean;
+	canInitialize: boolean;
 	domain?: string;
 	subject?: string;
 	issuer?: string;
@@ -28,9 +29,9 @@ export interface CertificateRow {
 	deviceType?: string;
 	customerName?: string;
 	tenantName?: string;
-	fingerprint: string;
+	fingerprint?: string;
 	profile: string;
-	status: 'active' | 'revoked' | string;
+	status: string;
 	issuedAtUtc?: string;
 	notAfterUtc?: string;
 	revokedAtUtc?: string;
@@ -42,9 +43,18 @@ export interface CertificateRecentUse {
 	deviceId: string;
 	deviceName: string;
 	fingerprint: string;
-	profile: string;
+	profile?: string | null;
 	usedAtUtc: string;
 	result: string;
+}
+
+export interface CertificateTarget {
+	deviceId: string;
+	deviceName: string;
+	deviceType?: string;
+	customerName?: string;
+	tenantName?: string;
+	fingerprint?: string | null;
 }
 
 export interface CertificateOverview {
@@ -74,18 +84,26 @@ export function initializeCertificateRoot() {
 	});
 }
 
-export function issueDeviceCertificate(deviceId: string, profile = 'x509-rsa') {
-	return request<unknown, { data: CertificateRow }>({
-		url: `/api/Certificates/${deviceId}/Issue`,
-		method: 'post',
-		data: { profile },
+export function getCertificateTargets(search: string) {
+	return request<unknown, { data: CertificateTarget[] }>({
+		url: '/api/Certificates/Targets',
+		method: 'get',
+		params: { search },
 	});
 }
 
-export function revokeDeviceCertificate(deviceId: string, reason: string) {
+export function issueDeviceCertificate(deviceId: string, profile: string, expectedFingerprint?: string | null) {
+	return request<unknown, { data: CertificateRow }>({
+		url: `/api/Certificates/${deviceId}/Issue`,
+		method: 'post',
+		data: { profile, expectedFingerprint },
+	});
+}
+
+export function revokeDeviceCertificate(deviceId: string, reason: string, expectedFingerprint: string) {
 	return request<unknown, { data: CertificateRow }>({
 		url: `/api/Certificates/${deviceId}/Revoke`,
 		method: 'post',
-		data: { reason },
+		data: { reason, expectedFingerprint },
 	});
 }

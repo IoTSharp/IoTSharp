@@ -450,7 +450,7 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="deviceId">设备标识；沿用设备查询的租户和客户权限范围。</param>
         /// <returns>生成后的认证摘要，不返回私钥。</returns>
-        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        [Authorize(Roles = nameof(UserRole.SystemAdmin))]
         [HttpGet("{deviceId}/CreateX509Identity")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
@@ -467,34 +467,35 @@ namespace IoTSharp.Controllers
                 var dev = await FoundAsync(deviceId);
                 if (dev != null)
                 {
-                    await EnsureDeviceIdentityAsync(dev);
                     var did = dev.DeviceIdentity;
-
+                    var previousCertificate = did?.IdentityType == IdentityType.X509Certificate && !string.IsNullOrWhiteSpace(did.IdentityValue)
+                        ? CertificatesController.ToCertificateRow(did) : null;
                     try
                     {
                         var issued = DeviceCertificateIssuer.IssueX509(dev, option);
                         using (issued.Certificate)
                         {
-                            did.IdentityType = IdentityType.X509Certificate;
-                            did.IdentityId = issued.Certificate.Thumbprint;
-                            did.IdentityValue = DeviceCertificateStore.Serialize(new DeviceCertificateEnvelope
-                            {
-                                PrivateKey = issued.PrivateKey,
-                                PublicKey = issued.PublicKey,
-                                CertificateProfile = "x509-rsa",
-                                IssuedAtUtc = issued.Certificate.NotBefore.ToUniversalTime().ToString("O"),
-                                NotAfterUtc = issued.Certificate.NotAfter.ToUniversalTime().ToString("O"),
-                                SerialNumber = issued.Certificate.SerialNumber
-                            });
+                            did ??= _context.EnsureDeviceIdentity(dev, IdentityType.X509Certificate);
+                            DeviceCertificateStore.SetIssuedCertificate(did, issued, "x509-rsa");
                         }
+                        CertificatesController.AddAudit(_context, User, dev,
+                            previousCertificate == null ? "IssueCertificate" : "ReissueCertificate", "已签发",
+                            new { Certificate = CertificatesController.ToCertificateRow(did), PreviousCertificate = previousCertificate });
                         await _context.SaveChangesAsync();
-                        return new ApiResult<DeviceIdentity>(ApiCode.Success, "OK", new DeviceIdentity() { Id = did.Id, IdentityType = did.IdentityType, IdentityId = did.IdentityId });
                     }
                     catch (Exception exception)
                     {
                         return new ApiResult<DeviceIdentity>(ApiCode.ExceptionDeviceIdentity, exception.Message, null);
                     }
-
+                    if (previousCertificate != null)
+                    {
+                        var mqtt = HttpContext.RequestServices?.GetService<MQTTService>();
+                        if (mqtt != null)
+                        {
+                            await CertificatesController.DisconnectCertificateAsync(mqtt, _logger, previousCertificate.Fingerprint);
+                        }
+                    }
+                    return new ApiResult<DeviceIdentity>(ApiCode.Success, "OK", new DeviceIdentity() { Id = did.Id, IdentityType = did.IdentityType, IdentityId = did.IdentityId });
                 }
                 else
                 {

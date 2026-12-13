@@ -2,6 +2,7 @@
 
 using IoTSharp.Extensions.X509;
 using System;
+using System.Formats.Asn1;
 using System.IO;
 using Xunit;
 
@@ -23,13 +24,20 @@ public sealed class Sm2CertificateFactoryTests
             using var root = Sm2CertificateFactory.CreateRoot("C=CN,CN=IoTSharp SM2 Root,O=IoTSharp", certificateFile, privateKeyFile);
             var authority = Sm2CertificateFactory.TryLoadAuthority(certificateFile, privateKeyFile);
             Assert.NotNull(authority);
+            using var reloadedRoot = authority!.Certificate;
 
-            var issued = Sm2CertificateFactory.CreateClient(authority!, "C=CN,CN=sm2-device,O=IoTSharp", root.NotAfter);
+            var issued = Sm2CertificateFactory.CreateClient(authority, "C=CN,CN=sm2-device,O=IoTSharp", root.NotAfter);
             using (issued.Certificate)
             {
                 Assert.False(string.IsNullOrWhiteSpace(issued.PublicKey));
                 Assert.Contains("BEGIN EC PRIVATE KEY", issued.PrivateKey, StringComparison.Ordinal);
                 Assert.NotEqual(root.Thumbprint, issued.Certificate.Thumbprint);
+                Assert.Equal("1.2.156.10197.1.501", issued.Certificate.SignatureAlgorithm.Value);
+                var encodedParameters = issued.Certificate.PublicKey.EncodedParameters;
+                Assert.NotNull(encodedParameters);
+                var parameters = new AsnReader(encodedParameters.RawData, AsnEncodingRules.DER);
+                Assert.Equal("1.2.156.10197.1.301", parameters.ReadObjectIdentifier());
+                parameters.ThrowIfNotEmpty();
             }
         }
         finally

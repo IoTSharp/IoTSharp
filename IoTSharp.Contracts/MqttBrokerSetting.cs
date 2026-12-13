@@ -39,32 +39,29 @@ namespace IoTSharp.Contracts
                 {
                     if (System.IO.File.Exists(CertificateFile) && System.IO.File.Exists(PrivateKeyFile))
                     {
-                        _BrokerCertificate = X509Certificate2.CreateFromPemFile(CertificateFile, PrivateKeyFile);
+                        var certificate = X509Certificate2.CreateFromPemFile(CertificateFile, PrivateKeyFile);
+                        // Schannel 需要通过 PKCS#12 加载服务端证书的私钥句柄。
+                        if (OperatingSystem.IsWindows())
+                        {
+                            using (certificate)
+                            {
+                                _BrokerCertificate = X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null);
+                            }
+                        }
+                        else
+                        {
+                            _BrokerCertificate = certificate;
+                        }
                     }
                 }
                 return _BrokerCertificate;
             }
         }
 
-        X509Certificate2? _Sm2CACertificate;
-        /// <summary>
-        /// 国密根证书的公开证书部分。私钥只由证书签发器读取，MQTT 信任链不加载私钥。
-        /// </summary>
-        public X509Certificate2? Sm2CACertificate
-        {
-            get
-            {
-                if (_Sm2CACertificate == null && EnableSm2Certificates && System.IO.File.Exists(Sm2CACertificateFile))
-                {
-                    _Sm2CACertificate = X509Certificate2.CreateFromPemFile(Sm2CACertificateFile);
-                }
-                return _Sm2CACertificate;
-            }
-        }
         public string CACertificateFile { get; set; } = "security/ca.crt";
         public string CAPrivateKeyFile { get; set; } = "security/ca.key";
         /// <summary>
-        /// 国密 SM2 根证书文件。该信任根用于设备证书签发和客户端证书链校验。
+        /// 国密 SM2 设备签发根证书文件。
         /// </summary>
         public string Sm2CACertificateFile { get; set; } = "security/sm2-ca.crt";
         /// <summary>国密 SM2 根证书私钥文件。</summary>

@@ -69,6 +69,9 @@ namespace IoTSharp.Data
             modelBuilder.Entity<ProductData>().HasDiscriminator<DataCatalog>(nameof(Data.DataStorage.Catalog));
 
             modelBuilder.Entity<Device>().HasOne(c => c.DeviceIdentity).WithOne(c => c.Device).HasForeignKey<DeviceIdentity>(c => c.DeviceId);
+            // 比较写入前的凭据，避免证书吊销和换发覆盖先提交的变更。
+            modelBuilder.Entity<DeviceIdentity>().Property(c => c.IdentityId).IsConcurrencyToken();
+            modelBuilder.Entity<DeviceIdentity>().Property(c => c.IdentityValue).IsConcurrencyToken();
             modelBuilder.Entity<Device>().HasOne(c => c.Product).WithMany(c => c.Devices).HasForeignKey("ProductId");
             modelBuilder.Entity<ProductCommand>().HasOne(c => c.Product).WithMany(c => c.Commands).HasForeignKey(c => c.ProductId);
             modelBuilder.Entity<ProductCommand>().HasIndex(c => new { c.ProductId, c.CommandStatus });

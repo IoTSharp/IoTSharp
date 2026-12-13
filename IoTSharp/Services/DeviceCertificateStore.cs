@@ -1,6 +1,9 @@
+using IoTSharp.Contracts;
+using IoTSharp.Data;
 using IoTSharp.Extensions;
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 
 namespace IoTSharp.Services
 {
@@ -38,7 +41,7 @@ namespace IoTSharp.Services
             {
                 values = JsonObjectSerializer.Deserialize<Dictionary<string, string>>(json);
             }
-            catch
+            catch (JsonException)
             {
                 return false;
             }
@@ -47,7 +50,14 @@ namespace IoTSharp.Services
                 return false;
             }
 
-            var normalized = new Dictionary<string, string>(values, StringComparer.OrdinalIgnoreCase);
+            var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in values)
+            {
+                if (!normalized.TryAdd(item.Key, item.Value))
+                {
+                    return false;
+                }
+            }
             if (!normalized.TryGetValue("PrivateKey", out var privateKey)
                 || !normalized.TryGetValue("PublicKey", out var publicKey)
                 || string.IsNullOrWhiteSpace(privateKey)
@@ -84,6 +94,22 @@ namespace IoTSharp.Services
         public static string Serialize(DeviceCertificateEnvelope envelope)
         {
             return JsonObjectSerializer.Serialize(envelope);
+        }
+
+        /// <summary>将新签发的证书、指纹和公开生命周期信息应用到设备身份。</summary>
+        public static void SetIssuedCertificate(DeviceIdentity identity, DeviceCertificateIssueResult issued, string profile)
+        {
+            identity.IdentityType = IdentityType.X509Certificate;
+            identity.IdentityId = issued.Certificate.Thumbprint;
+            identity.IdentityValue = Serialize(new DeviceCertificateEnvelope
+            {
+                PrivateKey = issued.PrivateKey,
+                PublicKey = issued.PublicKey,
+                CertificateProfile = profile,
+                IssuedAtUtc = issued.Certificate.NotBefore.ToUniversalTime().ToString("O"),
+                NotAfterUtc = issued.Certificate.NotAfter.ToUniversalTime().ToString("O"),
+                SerialNumber = issued.Certificate.SerialNumber
+            });
         }
 
         /// <summary>

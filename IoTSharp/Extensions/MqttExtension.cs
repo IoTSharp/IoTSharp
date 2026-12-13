@@ -14,7 +14,6 @@ using MQTTnet.AspNetCore.Routing;
 using IoTSharp.Data;
 using IoTSharp.Extensions;
 using IoTSharp.Contracts;
-using System.Net.Security;
 using System.Net;
 using System.Net.Sockets;
 using MQTTnet.Protocol;
@@ -75,64 +74,16 @@ namespace IoTSharp
                     .WithDefaultEndpointBoundIPAddress(ipv4BindAddress)
                     .WithDefaultEndpointBoundIPV6Address(ipv6BindAddress)
                     .WithDefaultEndpointPort(broker.Port);
-                if (broker.EnableTls)
+                if (broker.EnableTls && broker.BrokerCertificate is { } serverCertificate)
                 {
-                    if (broker.CACertificate != null)
-                    {
-                        broker.CACertificate.LoadCAToRoot();
-
-                    }
-                    if (broker.Sm2CACertificate != null)
-                    {
-                        broker.Sm2CACertificate.LoadCAToRoot();
-                    }
                     options.WithEncryptedEndpoint()
                         .WithEncryptedEndpointBoundIPAddress(ipv4BindAddress)
-                        .WithEncryptedEndpointBoundIPV6Address(ipv6BindAddress);
-                    options.WithEncryptedEndpointPort(broker.TlsPort);
-                    if (broker.BrokerCertificate != null)
-                    {
-                        options.WithEncryptionCertificate(broker.BrokerCertificate.Export(X509ContentType.Pfx)).WithEncryptionSslProtocol(broker.SslProtocol);
-                    }
-                    options.WithClientCertificate((object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors sslPolicyErrors) =>
-                    {
-                        bool result = false;
-                        try
-                        {
-                            //如果CA跟证书是受信任， 这里就是None。
-                            if (sslPolicyErrors == SslPolicyErrors.None)
-                            {
-                                result = true;
-                            }
-                            else if (sslPolicyErrors == SslPolicyErrors.RemoteCertificateChainErrors)
-                            {
-                                //如果有是远程证书链有问题， 并且只有 UntrustedRoot 时，内部开始验证客户端是不是由本机CA证书颁发的
-                                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                                chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
-                                chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-                                if (broker.CACertificate != null)
-                                {
-                                    chain.ChainPolicy.CustomTrustStore.Add(broker.CACertificate);
-                                }
-                                if (broker.Sm2CACertificate != null)
-                                {
-                                    chain.ChainPolicy.CustomTrustStore.Add(broker.Sm2CACertificate);
-                                }
-                                if (chain.Build((X509Certificate2)certificate))//如果是本CA办法， 则能构建成功， 如果是其他CA办法，则失败。 
-                                {
-                                    //确认跟证书在当前
-                                    result = chain.ChainElements.Cast<X509ChainElement>().Any(a =>
-                                        (broker.CACertificate != null && a.Certificate.Thumbprint == broker.CACertificate.Thumbprint)
-                                        || (broker.Sm2CACertificate != null && a.Certificate.Thumbprint == broker.Sm2CACertificate.Thumbprint));
-                                }
-                            }
-                        }
-                        catch { }
-
-                        return result;
-                    });
-
-
+                        .WithEncryptedEndpointBoundIPV6Address(ipv6BindAddress)
+                        .WithEncryptedEndpointPort(broker.TlsPort)
+                        .WithEncryptionCertificate(serverCertificate)
+                        .WithEncryptionSslProtocol(broker.SslProtocol)
+                        .WithClientCertificate((_, certificate, _, _) =>
+                            certificate is X509Certificate2 clientCertificate && ValidateDeviceCertificateChain(clientCertificate, broker.CACertificate));
                 }
                 else
                 {
@@ -144,6 +95,23 @@ namespace IoTSharp
             }).AddMqttConnectionHandler()
                     .AddConnections();
             services.AddMqttWebSocketServerAdapter();
+        }
+
+        /// <summary>验证设备证书用途、有效期和平台私有信任链。</summary>
+        internal static bool ValidateDeviceCertificateChain(X509Certificate2 certificate, X509Certificate2 authority)
+        {
+            if (authority == null || certificate.Extensions.OfType<X509BasicConstraintsExtension>().Any(e => e.CertificateAuthority))
+            {
+                return false;
+            }
+
+            using var chain = new X509Chain();
+            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            chain.ChainPolicy.CustomTrustStore.Add(authority);
+            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            chain.ChainPolicy.DisableCertificateDownloads = true;
+            chain.ChainPolicy.ApplicationPolicy.Add(new System.Security.Cryptography.Oid("1.3.6.1.5.5.7.3.2"));
+            return chain.Build(certificate);
         }
 
         public static void UseIotSharpMqttServer(this IApplicationBuilder app)

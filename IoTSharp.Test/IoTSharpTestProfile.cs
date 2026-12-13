@@ -24,6 +24,7 @@ public sealed class IoTSharpTestProfile
     public CachingUseIn CachingUseIn { get; init; } = CachingUseIn.InMemory;
     public bool PersistQuartzJobs { get; init; }
     public int MqttBrokerPort { get; init; } = 1883;
+    public MqttBrokerSetting? MqttTls { get; init; }
     public int CoapPort { get; init; } = 5683;
 
     public string? MainConnectionString { get; init; }
@@ -77,6 +78,18 @@ public sealed class IoTSharpTestProfile
             ["ConnectionStrings:EventBusMQ"] = EventBusMqConnectionString ?? string.Empty,
             ["ConnectionStrings:BlobStorage"] = BlobStorageConnectionString ?? string.Empty
         };
+
+        if (MqttTls is { } tls)
+        {
+            settings["MqttBroker:BindAddress"] = tls.BindAddress;
+            settings["MqttBroker:EnableTls"] = tls.EnableTls.ToString();
+            settings["MqttBroker:TlsPort"] = tls.TlsPort.ToString();
+            settings["MqttBroker:DomainName"] = tls.DomainName;
+            settings["MqttBroker:CACertificateFile"] = tls.CACertificateFile;
+            settings["MqttBroker:CAPrivateKeyFile"] = tls.CAPrivateKeyFile;
+            settings["MqttBroker:CertificateFile"] = tls.CertificateFile;
+            settings["MqttBroker:PrivateKeyFile"] = tls.PrivateKeyFile;
+        }
 
         // 根据当前测试条件选择对应的验证路径。
         if (!string.IsNullOrWhiteSpace(CachingUseRedisHosts))

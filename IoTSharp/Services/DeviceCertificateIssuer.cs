@@ -2,7 +2,6 @@ using IoTSharp.Contracts;
 using IoTSharp.Data;
 using IoTSharp.Extensions.X509;
 using System;
-using System.Net;
 using System.Security.Cryptography.X509Certificates;
 
 namespace IoTSharp.Services
@@ -65,7 +64,8 @@ namespace IoTSharp.Services
             var customer = device.Customer?.Name ?? "IoTSharp";
             var tenant = device.Tenant?.Name ?? "IoTSharp";
             var subject = $"CN={device.Name},C=CN,O={customer},OU={tenant},SERIALNUMBER={device.Id:N}";
-            var issued = Sm2CertificateFactory.CreateClient(authority, subject, authority.Certificate.NotAfter);
+            using var authorityCertificate = authority.Certificate;
+            var issued = Sm2CertificateFactory.CreateClient(authority, subject, authorityCertificate.NotAfter);
             return new DeviceCertificateIssueResult(issued.Certificate, issued.PublicKey, issued.PrivateKey);
         }
     }
