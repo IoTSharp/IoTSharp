@@ -21,7 +21,7 @@ namespace IoTSharp.Storage
         private const int SchemaLockStripeCount = 64;
         private const int MaxRemoteWriteBatchSize = 128;
         private const int MaxRowsPerInsert = 256;
-        private const string IngestionKeyField = "__iotsharp_ingestion_key";
+        internal const string IngestionKeyField = "__iotsharp_ingestion_key";
 
         private static readonly HashSet<string> StorageOptionNames = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -470,9 +470,25 @@ namespace IoTSharp.Storage
             return connection;
         }
 
-        private string GetMeasurement(Guid deviceId)
+        internal string GetMeasurement(Guid deviceId)
         {
             return $"{_measurementPrefix}_{deviceId:N}";
+        }
+
+        /// <summary>解析回执适配器需要的远程目标。嵌入式数据库没有 HTTP 回执端点，因此不能启用该适配器。</summary>
+        internal (Uri BaseAddress, string Database, string? Token) ReceiptTarget()
+        {
+            if (_providerMode != SndbProviderMode.Remote)
+                throw new NotSupportedException("逐点回执适配器需要 SonnetDB 远程服务端。");
+            var builder = new SndbConnectionStringBuilder(_connectionString);
+            var database = builder.ResolveDatabase();
+            if (string.IsNullOrWhiteSpace(database))
+                throw new InvalidOperationException("逐点回执适配器需要明确的 SonnetDB Database。");
+            if (!string.IsNullOrWhiteSpace(builder.Username))
+                throw new NotSupportedException("逐点回执适配器当前使用 Bearer Token，暂不接受 Basic 账号。");
+            if (string.IsNullOrWhiteSpace(builder.Token))
+                throw new InvalidOperationException("逐点回执适配器需要 SonnetDB Token。");
+            return (new Uri(builder.ResolveBaseUrl(), UriKind.Absolute), database, builder.Token);
         }
 
         private MeasurementSchemaInfo? EnsureMeasurement(SndbConnection connection, string measurement, IReadOnlyList<TelemetryData> telemetries)
@@ -1192,7 +1208,7 @@ namespace IoTSharp.Storage
         }
 
         /// <summary>转换单条或批量写入的有效测点，保留队列中 JSON 对象和数组的原文。</summary>
-        private static List<TelemetryData> ToTelemetryData(PlayloadData msg)
+        internal static List<TelemetryData> ToTelemetryData(PlayloadData msg)
         {
             var telemetries = new List<TelemetryData>();
             foreach (var item in msg.MsgBody)
@@ -1246,7 +1262,7 @@ namespace IoTSharp.Storage
             };
         }
 
-        private static bool TryGetFieldValue(TelemetryData telemetry, DataType dataType, out object value)
+        internal static bool TryGetFieldValue(TelemetryData telemetry, DataType dataType, out object value)
         {
             value = DBNull.Value;
             switch (dataType)
@@ -1321,7 +1337,7 @@ namespace IoTSharp.Storage
             };
         }
 
-        private static long ToUnixMilliseconds(DateTime dateTime)
+        internal static long ToUnixMilliseconds(DateTime dateTime)
         {
             var utc = dateTime.Kind == DateTimeKind.Unspecified
                 ? DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)
@@ -1329,12 +1345,12 @@ namespace IoTSharp.Storage
             return new DateTimeOffset(utc).ToUnixTimeMilliseconds();
         }
 
-        private static bool IsReservedColumnName(string columnName)
+        internal static bool IsReservedColumnName(string columnName)
         {
             return string.Equals(columnName, "time", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static DataType ToFieldDataType(DataType dataType)
+        internal static DataType ToFieldDataType(DataType dataType)
         {
             return dataType switch
             {

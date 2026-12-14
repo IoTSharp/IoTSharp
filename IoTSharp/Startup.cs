@@ -18,6 +18,7 @@ using IoTSharp.McpTools;
 using IoTSharp.Services;
 using IoTSharp.Services.Coap;
 using IoTSharp.TaskActions;
+using IoTSharp.Storage;
 using Jdenticon.AspNetCore;
 using Jdenticon.Rendering;
 using LettuceEncrypt;
@@ -317,6 +318,25 @@ namespace IoTSharp
                 }
             });
             services.AddTelemetryStorage(settings, healthChecks);
+            if (Configuration.GetValue<bool>("SonnetDB:PointReceiptEnabled"))
+            {
+                if (settings.TelemetryStorage != TelemetryStorage.SonnetDB)
+                    throw new InvalidOperationException("SonnetDB:PointReceiptEnabled 仅适用于 SonnetDB 遥测存储。");
+                var journalPath = Configuration.GetValue<string>("SonnetDB:ReceiptJournalPath");
+                if (string.IsNullOrWhiteSpace(journalPath) || !Path.IsPathFullyQualified(journalPath))
+                    throw new InvalidOperationException("启用逐点回执必须配置本机持久卷上的 SonnetDB:ReceiptJournalPath 绝对路径。");
+                services.AddSingleton<SonnetDbReceiptWriter>(provider =>
+                {
+                    var storage = provider.GetRequiredService<IStorage>() as SonnetDBStorage
+                        ?? throw new InvalidOperationException("逐点回执需要 SonnetDBStorage。");
+                    return SonnetDbReceiptWriter.Create(
+                        storage,
+                        provider.GetRequiredService<IServiceScopeFactory>(),
+                        journalPath,
+                        Math.Clamp(Configuration.GetValue<int>("SonnetDB:ReceiptRealtimeConcurrency", 1), 1, 16),
+                        Math.Clamp(Configuration.GetValue<int>("SonnetDB:ReceiptBackfillConcurrency", 1), 1, 16));
+                });
+            }
             services.AddSingleton<DashboardTrendCounters>();
             services.AddHostedService<DashboardTrendCollector>();
             services.AddEventBus(opt =>

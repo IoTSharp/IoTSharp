@@ -152,9 +152,38 @@ internal sealed class SonnetDbPointReceiptBatch
     internal async Task<SonnetDbPointReceiptResult> SubmitOnceAsync(
         HttpClient client, bool backfill, CancellationToken cancellationToken)
     {
-        var result = await SendAsync(client, HttpMethod.Post, backfill, cancellationToken).ConfigureAwait(false);
+        var result = await PostAsync(client, backfill, cancellationToken).ConfigureAwait(false);
         return result.Action == SonnetDbPointReceiptAction.Query
-            ? await QueryAsync(client, cancellationToken).ConfigureAwait(false) : result;
+            ? Merge(result, await QueryAsync(client, cancellationToken).ConfigureAwait(false)) : result;
+    }
+
+    /// <summary>只发送一次原始 POST。调用方必须先持久化请求和身份，再决定是否补查。</summary>
+    internal Task<SonnetDbPointReceiptResult> PostAsync(
+        HttpClient client, bool backfill, CancellationToken cancellationToken)
+        => SendAsync(client, HttpMethod.Post, backfill, cancellationToken);
+
+    /// <summary>只用同一来源的新证据补齐未知点。缺失响应不能抹掉已知结果，矛盾证据必须人工核实。</summary>
+    internal static SonnetDbPointReceiptResult Merge(SonnetDbPointReceiptResult previous, SonnetDbPointReceiptResult current)
+    {
+        var conflict = previous with { Action = SonnetDbPointReceiptAction.Conflict };
+        if (previous.Action == SonnetDbPointReceiptAction.Conflict || current.Action == SonnetDbPointReceiptAction.Conflict
+            || previous.Items.Count != current.Items.Count || previous.Items.Count is < 1 or > MaxPoints)
+            return conflict;
+
+        var merged = previous.Items.ToArray();
+        var action = SonnetDbPointReceiptAction.Complete;
+        for (var i = 0; i < merged.Length; i++)
+        {
+            var next = current.Items[i];
+            if (merged[i].Source != next.Source || (merged[i].Status != SonnetDbPointReceiptStatus.Unknown
+                && next.Status != SonnetDbPointReceiptStatus.Unknown && merged[i] != next))
+                return conflict;
+            if (merged[i].Status == SonnetDbPointReceiptStatus.Unknown)
+                merged[i] = next;
+            if (merged[i].Status == SonnetDbPointReceiptStatus.Unknown)
+                action = SonnetDbPointReceiptAction.Query;
+        }
+        return new(action, Array.AsReadOnly(merged));
     }
 
     /// <summary>仅按原路径对账。GET 未查到不代表写入失败。</summary>

@@ -24,9 +24,11 @@ namespace IoTSharp.EventBus
         private readonly IStorage _storage;
         private readonly IEasyCachingProvider _caching;
         private readonly EventBusOption _eventBusOption;
+        private readonly SonnetDbReceiptWriter? _receiptWriter;
 
         public EventBusSubscriber(ILogger logger, IServiceScopeFactory scopeFactor
            , IStorage storage, IEasyCachingProviderFactory factory, EventBusOption eventBusOption
+           , SonnetDbReceiptWriter? receiptWriter = null
             )
         {
             string _hc_Caching = $"{nameof(CachingUseIn)}-{Enum.GetName(eventBusOption.AppSettings.CachingUseIn)}";
@@ -35,6 +37,7 @@ namespace IoTSharp.EventBus
             _storage = storage;
             _caching = factory.GetCachingProvider(_hc_Caching);
             _eventBusOption = eventBusOption;
+            _receiptWriter = receiptWriter;
         }
         public async Task StoreAttributeData(PlayloadData msg)
         {
@@ -165,6 +168,11 @@ namespace IoTSharp.EventBus
         /// <param name="msg">设备遥测消息。</param>
         public async Task StoreTelemetryData(PlayloadData msg)
         {
+            if (_receiptWriter is { } receiptWriter)
+            {
+                await StoreTelemetryDataBatch(new[] { msg });
+                return;
+            }
             (bool result, List<TelemetryData> telemetries) result;
             using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryStore))
             using (SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.TelemetryStore))
@@ -196,6 +204,34 @@ namespace IoTSharp.EventBus
         {
             if (messages.Count == 0)
             {
+                return;
+            }
+
+            if (_receiptWriter is { } receiptWriter)
+            {
+                var ordered = messages.ToArray();
+                var window = await receiptWriter.WriteAsync(
+                    ordered, SonnetDbWriteRecovery.IsEnabled, SonnetDbWriteRecovery.DispatchToken);
+                var confirmed = Math.Clamp(window.Confirmed, 0, ordered.Length);
+                if (confirmed != 0)
+                {
+                    using var rules = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryRules);
+                    var concurrency = SonnetDbWriteRecovery.IsEnabled && _eventBusOption.EventBus == EventBusFramework.SonnetMQ
+                        ? _eventBusOption.TelemetryRuleConcurrency : 1;
+                    await TelemetryRuleDispatcher.RunAsync(
+                        ordered[..confirmed], concurrency,
+                        message => receiptWriter.RunRulesOnceAsync(window, message,
+                            () => RunStoredTelemetryRulesAsync(message), SonnetDbWriteRecovery.DispatchToken),
+                        SonnetDbWriteRecovery.DispatchToken);
+                }
+                if (window.Failure is { } failure)
+                {
+                    failure.PrefixCompleted = confirmed > 0;
+                    throw failure;
+                }
+                if (confirmed != ordered.Length)
+                    throw SonnetDbWriteRecovery.AfterTelemetryStorageWrites(
+                        new SonnetDbReceiptPendingException(confirmed));
                 return;
             }
 

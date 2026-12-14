@@ -22,8 +22,9 @@ namespace IoTSharp.EventBus.CAP
     {
         public CapSubscriber(ILogger<EventBusSubscriber> logger, IServiceScopeFactory scopeFactor
            , IStorage storage, IEasyCachingProviderFactory factory, EventBusOption eventBusOption,
-             DashboardTrendCounters trend = null
-            ) : base(logger, scopeFactor, storage, factory, eventBusOption, trend)
+             DashboardTrendCounters trend = null,
+             SonnetDbReceiptWriter? receiptWriter = null
+            ) : base(logger, scopeFactor, storage, factory, eventBusOption, trend, receiptWriter)
         {
 
         }

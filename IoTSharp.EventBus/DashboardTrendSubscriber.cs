@@ -14,8 +14,9 @@ public abstract class DashboardTrendSubscriber(
     IStorage storage,
     IEasyCachingProviderFactory factory,
     EventBusOption options,
-    DashboardTrendCounters? trend)
-    : EventBusSubscriber(logger, scopeFactory, storage, factory, options), ISubscriber
+    DashboardTrendCounters? trend,
+    SonnetDbReceiptWriter? receiptWriter = null)
+    : EventBusSubscriber(logger, scopeFactory, storage, factory, options, receiptWriter), ISubscriber
 {
     public new async Task StoreAttributeData(PlayloadData message)
     {

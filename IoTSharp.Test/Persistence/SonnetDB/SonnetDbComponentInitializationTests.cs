@@ -36,7 +36,7 @@ using Xunit;
 namespace IoTSharp.Test.Persistence.SonnetDB;
 
 /// <summary>集中验证 SonnetDbComponentInitializationTests 相关的测试行为。</summary>
-public sealed class SonnetDbComponentInitializationTests : IDisposable
+public sealed partial class SonnetDbComponentInitializationTests : IDisposable
 {
     private readonly string _root;
 
@@ -836,7 +836,9 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
         }
     }
 
-    private ServiceProvider CreateConsumer(RecordingTelemetryStorage storage, int budget, Action<EventBusOption>? configure = null)
+    /// <summary>建立真实嵌入式 SonnetMQ 消费者，按需向容器添加本例专用服务。</summary>
+    private ServiceProvider CreateConsumer(RecordingTelemetryStorage storage, int budget, Action<EventBusOption>? configure = null,
+        Action<IServiceCollection>? register = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -855,6 +857,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
             options.UseSonnetMQ();
         });
         services.Configure<SonnetMqEventBusOptions>(options => options.TelemetryBatchMaxBytes = budget);
+        register?.Invoke(services);
         return services.BuildServiceProvider();
     }
 

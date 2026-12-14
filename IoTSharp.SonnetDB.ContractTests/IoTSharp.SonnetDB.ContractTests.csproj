@@ -10,10 +10,13 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <Compile Include="..\IoTSharp.Data.TimeSeries\SonnetDbPointReceiptBatch.cs" Link="SonnetDbPointReceiptBatch.cs" />
+    <Compile Include="..\IoTSharp.Data.TimeSeries\SonnetDbReceiptJournal.cs" Link="SonnetDbReceiptJournal.cs" />
+    <Compile Include="..\IoTSharp.Data.TimeSeries\SonnetDbRuleLedger.cs" Link="SonnetDbRuleLedger.cs" />
     <ProjectReference Include="$(SonnetDbSourceRoot)\src\SonnetDB\SonnetDB.csproj"
                       Condition="'$(SonnetDbSourceRoot)' == 'D:\source\SonnetDB'" />
   </ItemGroup>

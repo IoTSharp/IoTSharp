@@ -82,11 +82,14 @@ public sealed class SonnetDbPointReceiptContractTests
                 var original = await RequestAsync(client, batch, false, HttpStatusCode.OK, token);
                 Assert.Equal(saved.Items.ToArray(), original.Items.ToArray());
 
+                await VerifyLostResponsesAsync(address, writer, Path.Combine(root.FullName, "receipts.db"),
+                    new SonnetDbPointReceiptSource(tenant, device, "mq:45", 0), token);
+
                 Assert.True(app.Services.GetRequiredService<TsdbRegistry>().TryGet("telemetry", out var db));
                 var series = Assert.Single(db!.Catalog.Find("meter", new Dictionary<string, string> { ["host"] = "a" }));
                 var values = db.Query.Execute(new PointQuery(series.Id, "value", TimeRange.All))
-                    .Take(3).Select(point => point.Value.AsDouble()).ToArray();
-                Assert.Equal(new[] { 1.5, 3.5 }, values);
+                    .Take(4).Select(point => point.Value.AsDouble()).ToArray();
+                Assert.Equal(new[] { 1.5, 3.5, 4.5 }, values);
             }
             finally
             {
@@ -101,6 +104,72 @@ public sealed class SonnetDbPointReceiptContractTests
                 && root.Parent?.FullName == Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()))
                 && root.Name.StartsWith("iotsharp-receipt-contract-", StringComparison.Ordinal))
                 root.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>服务端已完成写入，客户端却没有拿到回执。重开凭证库后，即使重新分批也只能查询原批次。</summary>
+    private static async Task VerifyLostResponsesAsync(Uri address, string writer, string path,
+        SonnetDbPointReceiptSource source, CancellationToken token)
+    {
+        var payload = """
+            {"precision":"ms","points":[{"t":1004,"tags":{"host":"a"},"fields":{"value":4.5}}]}
+            """u8.ToArray();
+        var batch = SonnetDbPointReceiptBatch.Prepare("telemetry", "meter", Guid.NewGuid(), [source], payload);
+        var transport = new LostReceiptHandler(batch.Path);
+        using var client = new HttpClient(transport) { BaseAddress = address };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", writer);
+        var unknown = await new SonnetDbReceiptJournal(path)
+            .WriteAsync(client, "telemetry", "meter", batch, backfill: false, token);
+        Assert.Equal(SonnetDbPointReceiptAction.Query, unknown.Action);
+        Assert.Equal(SonnetDbPointReceiptStatus.Unknown, Assert.Single(unknown.Items).Status);
+        Assert.Equal(new[] { HttpMethod.Post, HttpMethod.Get }, transport.Methods);
+
+        var ruleCalls = 0;
+        async Task ResumeAsync()
+        {
+            var redelivery = SonnetDbPointReceiptBatch.Prepare("telemetry", "meter", Guid.NewGuid(), [source], payload);
+            var recovered = await new SonnetDbReceiptJournal(path)
+                .WriteAsync(client, "telemetry", "meter", redelivery, backfill: false, token);
+            Assert.Equal(SonnetDbPointReceiptAction.Complete, recovered.Action);
+            var item = Assert.Single(recovered.Items);
+            Assert.Equal(source, item.Source);
+            Assert.Equal(SonnetDbPointReceiptStatus.Confirmed, item.Status);
+            await new SonnetDbRuleLedger(path).ExecuteOnceAsync(source.TenantId, source.DeviceId, source.MessageId,
+                redelivery.PayloadSha256, () =>
+                {
+                    ruleCalls++;
+                    return Task.CompletedTask;
+                }, token);
+        }
+
+        await ResumeAsync();
+        Assert.Equal(1, ruleCalls);
+        Assert.Equal(new[] { HttpMethod.Post, HttpMethod.Get, HttpMethod.Get }, transport.Methods);
+        // 模拟规则已完成、队列尚未收到 ACK 时再次重开。两份本地凭证均应生效。
+        await ResumeAsync();
+        Assert.Equal(1, ruleCalls);
+        Assert.Equal(new[] { HttpMethod.Post, HttpMethod.Get, HttpMethod.Get }, transport.Methods);
+    }
+
+    /// <summary>请求真实到达 Kestrel 并返回成功后，丢弃首次提交与首次自动查询的响应。</summary>
+    private sealed class LostReceiptHandler(string originalPath) : DelegatingHandler(new HttpClientHandler())
+    {
+        internal List<HttpMethod> Methods { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.Equal(originalPath, request.RequestUri!.AbsolutePath);
+            Methods.Add(request.Method);
+            var response = await base.SendAsync(request, token);
+            if (Methods.Count > 2)
+                return response;
+
+            using (response)
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                await response.Content.ReadAsByteArrayAsync(token);
+                throw new HttpRequestException("模拟写入及首次查询的成功响应均丢失。");
+            }
         }
     }
 
