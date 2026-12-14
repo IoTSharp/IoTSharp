@@ -78,6 +78,7 @@ The recommended documentation entry points are:
 - Deployment guide: <https://iotsharp.net/guide/deployment/>
 - Product docs: <https://iotsharp.net/docs/intro>
 - Installation options: <https://iotsharp.net/docs/getting-started/installation-options>
+- One-click deploy (single container with SQLite): [Deploy with ZopDay](https://zop.dev/zopday/app/deploy?image=maikebing/iotsharp:latest&name=iotsharp&port=8080&env=DataBase%3DSqlite&env=ConnectionStrings__IoTSharp%3DData%20Source%3D%2Ftmp%2FIoTSharp.db&env=ConnectionStrings__TelemetryStorage%3DData%20Source%3D%2Ftmp%2FTelemetryStorage.db&env=TelemetryStorage%3DSharding&env=EventBusStore%3DInMemory&env=EventBusMQ%3DInMemory&env=EventBus%3DCAP&utm_source=github&utm_medium=one_click&utm_content=IoTSharp) to managed ZopCloud or to your own AWS or GCP account
 
 For frontend development, the current local dev server default is:
 
