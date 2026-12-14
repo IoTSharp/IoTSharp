@@ -67,13 +67,20 @@ namespace IoTSharp
             System.Text.Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             var settings = new AppSettings();
             Configuration.Bind(settings);
+            var certificateSettings = new SystemCertificateSettings(Configuration);
+            certificateSettings.Apply(settings.MqttBroker);
             var hostOptions = new IoTSharpHostOptions();
             Configuration.Bind(hostOptions);
             services.Configure<HostOptions>(options =>
             {
                 options.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore;
             });
-            services.Configure<AppSettings>(setting => Configuration.Bind(setting));
+            services.AddSingleton(certificateSettings);
+            services.Configure<AppSettings>(setting =>
+            {
+                Configuration.Bind(setting);
+                certificateSettings.Apply(setting.MqttBroker);
+            });
             var healthChecksUI = services.AddHealthChecksUI(setup =>
             {
                 setup.SetHeaderText("IoTSharp HealthChecks");

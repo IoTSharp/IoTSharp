@@ -21,6 +21,14 @@
 				:closable="false"
 				show-icon
 			/>
+			<el-alert v-if="canManage && overview?.root.canEnable" title="内部 TLS 尚未启用。输入平台域名后，系统会生成内部 CA 和 MQTT Broker 证书，并在服务重启后启用加密监听。" type="warning" show-icon :closable="false" class="tls-enable-alert">
+				<template #default>
+					<div class="tls-enable-form">
+						<el-input v-model="tlsDomain" maxlength="253" placeholder="例如 mqtts.iotsharp.online" aria-label="内部 TLS 平台域名" />
+						<el-button type="warning" :loading="tlsEnabling" :disabled="!tlsDomain.trim()" @click="enableTls">按域名启用内部 TLS</el-button>
+					</div>
+				</template>
+			</el-alert>
 			<el-skeleton v-else-if="!overview" :rows="5" animated />
 			<section v-if="overview" class="certificate-grid" aria-label="证书管理概览">
 				<article class="root-panel panel-surface">
@@ -176,6 +184,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import ConsolePageShell from '/@/components/console/ConsolePageShell.vue';
 import {
 	getCertificateOverview, getCertificateTargets, initializeCertificateRoot, issueDeviceCertificate, revokeDeviceCertificate,
+	enableCertificateTls,
 	type CertificateOverview, type CertificateRow, type CertificateTarget,
 } from '/@/api/certificates';
 
@@ -199,6 +208,8 @@ const targetLoading = ref(false);
 const targetLoadFailed = ref(false);
 const targetId = ref('');
 const issueProfile = ref('');
+const tlsDomain = ref('');
+const tlsEnabling = ref(false);
 const targets = ref<CertificateTarget[]>([]);
 let targetRequestId = 0;
 
@@ -297,6 +308,21 @@ async function initializeRoot() {
 		ElMessage.success('平台内部根证书已初始化');
 		await load();
 	});
+}
+
+async function enableTls() {
+	if (!canManage.value || !tlsDomain.value.trim() || tlsEnabling.value) return;
+	await ElMessageBox.confirm('系统会按该域名生成内部 CA 和 MQTT Broker 证书，服务重启后开始使用内部 TLS。是否继续？', '启用内部 TLS', {
+		type: 'warning', confirmButtonText: '启用', cancelButtonText: '取消',
+	});
+	tlsEnabling.value = true;
+	try {
+		const response = await enableCertificateTls(tlsDomain.value.trim());
+		ElMessage.success(response.msg || '内部 TLS 已启用，请重启服务');
+		await load();
+	} finally {
+		tlsEnabling.value = false;
+	}
 }
 
 function openIssueDialog() {
@@ -429,6 +455,9 @@ onMounted(load);
 .ledger-pagination { justify-content: flex-end; margin-top: 12px; }
 .target-search { display: flex; gap: 8px; width: 100%; }
 .certificate-page :deep(.console-page-shell__body) { gap: 12px; }
+.tls-enable-alert { margin-block: 2px; }
+.tls-enable-form { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 8px; }
+.tls-enable-form .el-input { max-width: 360px; }
 .certificate-grid, .workspace-grid { display: grid; gap: 12px; min-width: 0; }
 .certificate-grid { grid-template-columns: minmax(0, 1.28fr) minmax(320px, .72fr); }
 .workspace-grid { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
@@ -456,4 +485,5 @@ onMounted(load);
 @media (prefers-reduced-motion: reduce) { .root-orbit__ring--outer { animation: none; } }
 @media (max-width: 1050px) { .certificate-grid, .workspace-grid { grid-template-columns: 1fr; }.activity-panel { order: 3; }.activity-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; } }
 @media (max-width: 620px) { .root-content { align-items: flex-start; flex-direction: column; }.root-orbit { align-self: center; }.ledger-toolbar { flex-wrap: wrap; }.ledger-toolbar .el-input { flex-basis: 100%; }.ledger-toolbar .el-select { flex: 1; width: auto; }.activity-list { grid-template-columns: 1fr; }.ledger-table :deep(.el-table__cell) { padding: 7px 0; } }
+@media (max-width: 620px) { .tls-enable-form { align-items: stretch; flex-direction: column; }.tls-enable-form .el-input { max-width: none; } }
 </style>
