@@ -56,47 +56,48 @@ namespace IoTSharp.Services.MQTTControllers
         }
 
         [MqttRoute("telemetry")]
-        public async Task telemetry()
-        {
-            var _dev = GetSessionItem<Device>();
-            var lst = JsonObjectSerializer.Deserialize<Dictionary<string, List<GatewayPlayload>>>(Message.ConvertPayloadToString());
-            _logger.LogInformation($"{ClientId}的数据{Message.Topic}是网关数据， 解析到{lst?.Count}个设备");
-            await _queue.PublishActive(_dev.Id, ActivityStatus.Activity);
-
-            lst?.Keys.ToList().ForEach(async dev =>
-            {
-                var plst = lst[dev];
-                var device = _dev.JudgeOrCreateNewDevice(dev, _scopeFactor, _logger);
-                await _queue.PublishActive(device.Id, ActivityStatus.Activity);
-                _logger.LogInformation($"{ClientId}的网关数据正在处理设备{dev}， 设备ID为{_dev?.Id}");
-                plst.ForEach(p =>
-                {
-                    _queue.PublishTelemetryData(new PlayloadData() { DeviceId = device.Id, ts = new DateTime(p.Ticks, DateTimeKind.Utc), MsgBody = p.Values, DataSide = DataSide.ClientSide, DataCatalog = DataCatalog.TelemetryData });
-                });
-                _logger.LogInformation($"{ClientId}的网关数据处理完成，设备{dev}ID为{device?.Id}共计{plst.Count}条");
-            });
-            await Ok();
-        }
+        public Task telemetry() => PublishReportsAsync(DataCatalog.TelemetryData);
 
         [MqttRoute("attributes")]
-        public async Task Attributes()
+        public Task Attributes() => PublishReportsAsync(DataCatalog.AttributeData);
+
+        /// <summary>按子设备和原始上报顺序入队。失败时终止后缀，已入队的前缀不自动重发。</summary>
+        private async Task PublishReportsAsync(DataCatalog catalog)
         {
-            var _dev = GetSessionItem<Device>();
-            var lst = JsonObjectSerializer.Deserialize<Dictionary<string, List<GatewayPlayload>>>(Message.ConvertPayloadToString());
-            _logger.LogInformation($"{ClientId}的数据{Message.Topic}是网关数据， 解析到{lst?.Count}个设备");
-            await _queue.PublishActive(_dev.Id, ActivityStatus.Activity);
-            lst?.Keys.ToList().ForEach(async dev =>
+            try
             {
-                var plst = lst[dev];
-                var device = _dev.JudgeOrCreateNewDevice(dev, _scopeFactor, _logger);
-                await _queue.PublishActive(device.Id, ActivityStatus.Activity);
-                _logger.LogInformation($"{ClientId}的网关数据正在处理设备{dev}， 设备ID为{device?.Id}");
-                plst.ForEach(async p =>
+                var gateway = GetSessionItem<Device>();
+                var reports = JsonObjectSerializer.Deserialize<Dictionary<string, List<GatewayPlayload>>>(Message.ConvertPayloadToString())
+                    ?? throw new FormatException("网关上报为空。");
+                await _queue.PublishActive(gateway.Id, ActivityStatus.Activity);
+                foreach (var (name, items) in reports)
                 {
-                    await _queue.PublishAttributeData(new PlayloadData() { DeviceId = device.Id, ts = new DateTime(p.Ticks, DateTimeKind.Utc), MsgBody = p.Values, DataSide = DataSide.ClientSide, DataCatalog = DataCatalog.TelemetryData });
-                });
-                _logger.LogInformation($"{ClientId}的网关数据处理完成，设备{dev}ID为{device?.Id}共计{plst.Count}条");
-            });
+                    var child = gateway.JudgeOrCreateNewDevice(name, _scopeFactor, _logger)
+                        ?? throw new InvalidOperationException("未找到上报的子设备。");
+                    await _queue.PublishActive(child.Id, ActivityStatus.Activity);
+                    foreach (var item in items)
+                    {
+                        var data = new PlayloadData
+                        {
+                            DeviceId = child.Id,
+                            ts = new DateTime(item.Ticks, DateTimeKind.Utc),
+                            MsgBody = item.Values,
+                            DataSide = DataSide.ClientSide,
+                            DataCatalog = catalog
+                        };
+                        if (catalog == DataCatalog.AttributeData)
+                            await _queue.PublishAttributeData(data);
+                        else
+                            await _queue.PublishTelemetryData(data);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("网关 {Catalog} 上报未确认，异常类型 {ErrorType}", catalog, ex.GetType().Name);
+                await BadMessage();
+                return;
+            }
             await Ok();
         }
         [MqttRoute("{devname}/connect")]

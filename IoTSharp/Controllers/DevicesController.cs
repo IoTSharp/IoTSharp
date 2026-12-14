@@ -1304,30 +1304,31 @@ namespace IoTSharp.Controllers
         }
 
         /// <summary>
-        /// HTTP方式上传遥测数据
+        /// 上传设备遥测。发布方确认接收后才返回成功，存储与规则处理仍由消费者完成。
         /// </summary>
-        /// <param name="access_token">Device 's access token</param>
-        /// <param name="telemetrys"></param>
-        /// <returns></returns>
+        /// <param name="access_token">设备访问令牌。</param>
+        /// <param name="telemetrys">设备上报的测点和值。</param>
+        /// <returns>设备验证或入队结果。无法确认入队时返回 503。</returns>
         [AllowAnonymous]
         [HttpPost("{access_token}/Telemetry")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResult<Dic>), StatusCodes.Status404NotFound)]
+        [ProducesResponseType(typeof(ApiResult<Dic>), StatusCodes.Status503ServiceUnavailable)]
         [ProducesDefaultResponseType]
-        public ActionResult<ApiResult<Dic>> Telemetry(string access_token, Dictionary<string, object> telemetrys)
+        public async Task<ActionResult<ApiResult<Dic>>> Telemetry(string access_token, Dictionary<string, object> telemetrys)
         {
-            Dic exceptions = new Dic();
-            var (ok, device) = _context.GetDeviceByToken(access_token);
-            if (ok)
+            var (notFound, device) = _context.GetDeviceByToken(access_token);
+            if (notFound)
             {
                 return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, "device access token not found", null));
             }
-            else
+
+            if (!await TryPublishDeviceReportAsync(device.Id, DataCatalog.TelemetryData, telemetrys))
             {
-                _queue.PublishActive(device.Id, ActivityStatus.Activity);
-                _queue.PublishTelemetryData(new PlayloadData() { DeviceId = device.Id, MsgBody = telemetrys, DataSide = DataSide.ClientSide, DataCatalog = DataCatalog.TelemetryData });
-                return Ok(new ApiResult<Dic>(ApiCode.Success, "OK", null));
+                return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                    new ApiResult<Dic>(ApiCode.Exception, "Telemetry enqueue unconfirmed. Verify receipt before retrying.", null));
             }
+            return Ok(new ApiResult<Dic>(ApiCode.Success, "OK", null));
         }
 
         /// <summary>
@@ -1416,28 +1417,60 @@ namespace IoTSharp.Controllers
         }
 
         /// <summary>
-        /// 上传客户侧属性数据
+        /// 上传设备客户端属性并等待发布方确认接收。
         /// </summary>
-        /// <param name="access_token">Device 's access token </param>
-        /// <param name="attributes">attributes</param>
-        /// <returns></returns>
+        /// <param name="access_token">设备访问令牌。</param>
+        /// <param name="attributes">设备上报的属性和值。</param>
+        /// <returns>设备验证或入队结果。无法确认入队时返回 503。</returns>
         [AllowAnonymous]
         [HttpPost("{access_token}/Attributes")]
         [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ApiResult), StatusCodes.Status503ServiceUnavailable)]
         [ProducesDefaultResponseType]
-        public ActionResult<ApiResult> Attributes(string access_token, Dictionary<string, object> attributes)
+        public async Task<ActionResult<ApiResult>> Attributes(string access_token, Dictionary<string, object> attributes)
         {
-            var (ok, dev) = _context.GetDeviceByToken(access_token);
-            if (ok)
+            var (notFound, device) = _context.GetDeviceByToken(access_token);
+            if (notFound)
             {
                 return Ok(new ApiResult(ApiCode.NotFoundDevice, "device access token not found"));
             }
-            else
+
+            if (!await TryPublishDeviceReportAsync(device.Id, DataCatalog.AttributeData, attributes))
             {
-                _queue.PublishActive(dev.Id, ActivityStatus.Activity);
-                _queue.PublishAttributeData(new PlayloadData() { DeviceId = dev.Id, MsgBody = attributes, DataSide = DataSide.ClientSide, DataCatalog = DataCatalog.AttributeData });
-                return Ok(new ApiResult(ApiCode.Success, "OK"));
+                return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                    new ApiResult(ApiCode.Exception, "Attribute enqueue unconfirmed. Verify receipt before retrying."));
             }
+            return Ok(new ApiResult(ApiCode.Success, "OK"));
+        }
+
+        /// <summary>先确认设备数据入队。附属活动通知失败时保留数据回执，避免设备重复上报已接收的数据。</summary>
+        private async Task<bool> TryPublishDeviceReportAsync(Guid deviceId, DataCatalog catalog, Dictionary<string, object> values)
+        {
+            var message = new PlayloadData { DeviceId = deviceId, MsgBody = values, DataSide = DataSide.ClientSide, DataCatalog = catalog };
+            try
+            {
+                if (catalog == DataCatalog.TelemetryData)
+                    await _queue.PublishTelemetryData(message);
+                else
+                    await _queue.PublishAttributeData(message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("设备上报入队未确认。DeviceId={DeviceId}, Catalog={Catalog}, Error={Error}",
+                    deviceId, catalog, ex.GetType().Name);
+                return false;
+            }
+
+            try
+            {
+                await _queue.PublishActive(deviceId, ActivityStatus.Activity);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("设备上报已入队，活动通知未确认。DeviceId={DeviceId}, Catalog={Catalog}, Error={Error}",
+                    deviceId, catalog, ex.GetType().Name);
+            }
+            return true;
         }
 
         /// <summary>

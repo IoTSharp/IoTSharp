@@ -168,6 +168,130 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
         }
     }
 
+    /// <summary>用真实嵌入式队列和时序库验证混合设备批次中，只有冲突消息被队列转入死信。</summary>
+    [Theory]
+    [InlineData(3, 1)]
+    [InlineData(3, 1, true)]
+    [InlineData(640, 0)]
+    [InlineData(640, 163)]
+    [InlineData(640, 639)]
+    public async Task SonnetMQ_FieldConflict_ConfirmsOnlyProcessedPrefix(int size, int badIndex, bool failRecoveryRule = false)
+    {
+        const string source = "iotsharp.services.datastream.telemetrydata";
+        var topic = failRecoveryRule ? source + ".recovery" : source;
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddEasyCaching(options => options.UseInMemory("CachingUseIn-InMemory"));
+        var settings = new AppSettings
+        {
+            EventBus = EventBusFramework.SonnetMQ,
+            EventBusMQ = EventBusMQ.SonnetMQ,
+            ConsumerThreadCount = 10,
+            ConnectionStrings = new Dictionary<string, string>
+            {
+                ["TelemetryStorage"] = $"Data Source={Path.Combine(_root, "series")};AutoCreate=true"
+            }
+        };
+        var storage = new SonnetDBStorage(NullLogger<SonnetDBStorage>.Instance, Options.Create(settings));
+        services.AddSingleton<IStorage>(storage);
+        var health = services.AddHealthChecks();
+        var rules = new ConcurrentQueue<(Guid Device, EventType Kind)>();
+        var ruleFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        services.AddEventBus(options =>
+        {
+            options.AppSettings = settings;
+            options.EventBusMQ = $"Data Source={Path.Combine(_root, "events")}";
+            options.HealthChecks = health;
+            options.RunRules = (id, _, kind) =>
+            {
+                rules.Enqueue((id, kind));
+                if (failRecoveryRule && kind == EventType.TelemetryArray)
+                {
+                    ruleFailed.TrySetResult();
+                    throw new InvalidOperationException("Rule failed after a side effect.");
+                }
+                return Task.CompletedTask;
+            };
+            options.UseSonnetMQ();
+        });
+
+        await using var provider = services.BuildServiceProvider();
+        var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>());
+        var client = provider.GetRequiredService<SndbMqClient>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        var start = new DateTime(2026, 12, 9, 11, 59, 47, DateTimeKind.Utc);
+        var devices = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+        PlayloadData Payload(int index) => new()
+        {
+            DeviceId = devices[(index + devices.Length) % devices.Length],
+            DataCatalog = DataCatalog.TelemetryData,
+            DataSide = DataSide.ClientSide,
+            ts = start.AddMilliseconds(index),
+            MsgBody = new Dictionary<string, object> { ["readerStatus"] = index == badIndex ? "offline" : 1.5 }
+        };
+        // 先建好数值列，让冲突出现在批首时也能复现。
+        var seed = Payload(badIndex % devices.Length - devices.Length);
+        Assert.True((await storage.StoreTelemetryAsync(seed)).result);
+        byte[]? badPayload = null;
+        for (var index = 0; index < size; index++)
+        {
+            var payload = Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(Payload(index)));
+            if (index == badIndex)
+                badPayload = payload;
+            var headers = new Dictionary<string, string>();
+            if (failRecoveryRule)
+            {
+                headers["x-original-topic"] = source;
+                headers["x-original-offset"] = (100 + index).ToString();
+            }
+            await client.PublishAsync(topic, payload, headers, timeout.Token);
+        }
+
+        await worker.StartAsync(timeout.Token);
+        try
+        {
+            if (failRecoveryRule)
+            {
+                await ruleFailed.Task.WaitAsync(timeout.Token);
+                // 覆盖恢复主题原有的首次重投等待时间，不能重复第一条规则的副作用。
+                await Task.Delay(1500, timeout.Token);
+                Assert.Equal(2, rules.Count);
+                Assert.Equal(0, (await client.GetStatsAsync(topic, timeout.Token)).ConsumerOffsets.GetValueOrDefault("iotsharp"));
+                Assert.Equal(0, (await client.GetStatsAsync(topic + ".dlq", timeout.Token)).NextOffset);
+                return;
+            }
+            for (var attempt = 0; attempt < 300; attempt++)
+            {
+                var stats = await client.GetStatsAsync(topic, timeout.Token);
+                if (stats.ConsumerOffsets.GetValueOrDefault("iotsharp") == size)
+                    break;
+                await Task.Delay(100, timeout.Token);
+            }
+            Assert.Equal(size, (await client.GetStatsAsync(topic, timeout.Token)).ConsumerOffsets["iotsharp"]);
+            var dead = Assert.Single(await client.PullAsync(topic + ".dlq", "check", 2, timeout.Token));
+            Assert.Equal(badIndex.ToString(), dead.Headers["x-original-offset"]);
+            Assert.Equal(badPayload, dead.Payload);
+            Assert.Contains("readerStatus", dead.Headers["x-dead-letter-reason"]);
+            Assert.Equal(0, (await client.GetStatsAsync(topic + ".errors", timeout.Token)).NextOffset);
+            Assert.Equal(0, (await client.GetStatsAsync(topic + ".recovery", timeout.Token)).NextOffset);
+            var expected = Enumerable.Range(0, size).Where(i => i != badIndex).ToArray();
+            Assert.Equal(expected.SelectMany(i => new[] { (devices[i % 3], EventType.Telemetry),
+                (devices[i % 3], EventType.TelemetryArray) }), rules.ToArray());
+            foreach (var device in devices)
+            {
+                var history = await storage.LoadTelemetryAsync(device, "readerStatus", start,
+                    start.AddMilliseconds(size), TimeSpan.Zero, Aggregate.None);
+                Assert.Equal(expected.Where(i => devices[i % 3] == device).Select(i => start.AddMilliseconds(i)),
+                    history.Select(point => point.DateTime));
+            }
+        }
+        finally
+        {
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await worker.StopAsync(shutdown.Token);
+        }
+    }
+
     /// <summary>验证 SonnetMQ_WriteRecoveryRequired_RetriesAtSameOffsetWithoutDeadLetter 对应的测试场景。</summary>
     [Fact]
     public async Task SonnetMQ_WriteRecoveryRequired_RetriesAtSameOffsetWithoutDeadLetter()

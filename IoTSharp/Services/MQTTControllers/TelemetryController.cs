@@ -56,55 +56,42 @@ namespace IoTSharp.Services.MQTTControllers
         }
 
         [MqttRoute("xml/{keyname}")]
-        public Task telemetry_xml(string keyname)
+        public Task telemetry_xml(string keyname) => PublishAsync(() =>
         {
-            Dictionary<string, object> keyValues = new Dictionary<string, object>();
-            try
-            {
-                var xml = new System.Xml.XmlDocument();
-                xml.LoadXml(Message.ConvertPayloadToString());
-                keyValues.Add(keyname, xml);
-                _queue.PublishTelemetryData(device, keyValues);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, $"{ex.Message}");
-            }
-            return Ok();
-        }
+            var xml = new System.Xml.XmlDocument();
+            xml.LoadXml(Message.ConvertPayloadToString());
+            return new Dictionary<string, object> { [keyname] = xml };
+        });
 
         [MqttRoute("binary/{keyname}")]
-        public Task telemetry_binary(string keyname)
-        {
-            Dictionary<string, object> keyValues = new Dictionary<string, object>();
-            try
-            {
-                keyValues.Add(keyname, Message.Payload.ToArray());
-                _queue.PublishTelemetryData(device, keyValues);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, $"{ex.Message}");
-            }
-            return Ok();
-        }
+        public Task telemetry_binary(string keyname) => PublishAsync(() =>
+            new Dictionary<string, object> { [keyname] = Message.Payload.ToArray() });
 
         [MqttRoute()]
-        public Task telemetry()
+        public Task telemetry() => Message.Payload.Length == 0
+            ? Ok()
+            : PublishAsync(() => Message.ConvertPayloadToDictionary());
+
+        /// <summary>等待消息总线接收后再允许路由转发。失败时不记录原始报文。</summary>
+        private async Task PublishAsync(Func<Dictionary<string, object>> decode)
         {
             try
             {
-                if (Message.Payload.Length > 0)
+                await _queue.PublishTelemetryData(new PlayloadData
                 {
-                    var keyValues = Message.ConvertPayloadToDictionary();
-                    _queue.PublishTelemetryData(device, keyValues);
-                }
+                    DeviceId = device.Id,
+                    MsgBody = decode(),
+                    DataSide = DataSide.ClientSide,
+                    DataCatalog = DataCatalog.TelemetryData
+                });
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, $"{ex.Message}");
+                _logger.LogWarning("设备遥测上报未确认，异常类型 {ErrorType}", ex.GetType().Name);
+                await BadMessage();
+                return;
             }
-            return Ok();
+            await Ok();
         }
     }
 }

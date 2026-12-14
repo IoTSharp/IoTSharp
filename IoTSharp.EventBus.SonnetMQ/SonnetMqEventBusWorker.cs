@@ -77,6 +77,13 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                     var stats = await _client.GetStatsAsync(subscription.Topic, stoppingToken);
                     progress.NextOffset = stats.ConsumerOffsets.GetValueOrDefault(
                         _options.ConsumerGroup, stats.NextOffset - stats.MessageCount);
+                    if (progress.ConflictOffset is long rejected && progress.NextOffset != rejected
+                        && progress.NextOffset != rejected + 1)
+                    {
+                        _logger.LogCritical("SonnetMQ unexpected position after an unconfirmed NACK. Topic={Topic}, rejected={Rejected}, next={Next}.",
+                            subscription.Topic, rejected, progress.NextOffset);
+                        return;
+                    }
                 }
 
                 bool processed = await PullAndDispatchAsync(subscription, progress, stoppingToken);
@@ -90,7 +97,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             }
             catch (Exception ex) when (!confirming && SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.Partial)
             {
-                if (subscription.Kind == SonnetMqEventKinds.TelemetryRecovery)
+                // 只有存储阶段的部分写入能按摄取键重试。规则可能已经产生外部副作用。
+                if (subscription.Kind == SonnetMqEventKinds.TelemetryRecovery
+                    && SonnetDbWriteRecovery.IsTelemetryStoragePartial(ex))
                 {
                     progress.DeliveryActive = false;
                     _logger.LogWarning(
@@ -175,7 +184,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             messages = await _client.PullAsync(
                 subscription.Topic,
                 _options.ConsumerGroup,
-                Math.Max(1, _options.PullBatchSize),
+                // 重投期间只取冲突消息，不重复解码整批尚未处理的后缀。
+                progress.ConflictOffset.HasValue && progress.NextOffset == progress.ConflictOffset
+                    ? 1 : Math.Max(1, _options.PullBatchSize),
                 cancellationToken);
         }
         if (progress.NextOffset is long expected && IsOrderedData(subscription))
@@ -200,6 +211,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         progress.DeliveryActive = true;
         progress.ActiveMessages = messages;
         progress.DispatchOffset = messages[0].Offset;
+        if (progress.DispatchOffset != progress.ConflictOffset)
+            progress.ConflictOffset = null;
         if (subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery)
             await DispatchTelemetryBatchAsync(subscription, messages, progress, cancellationToken);
         else
@@ -290,6 +303,24 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 using var scope = _scopeFactory.CreateScope();
                 var subscriber = scope.ServiceProvider.GetRequiredService<ISubscriber>();
                 await subscriber.StoreTelemetryDataBatch(new ArraySegment<PlayloadData>(payloads, 0, decoded));
+            }
+            catch (TelemetryFieldConflictException ex) when (!cancellationToken.IsCancellationRequested
+                && ex.PrefixCompleted && (uint)ex.MessageIndex < (uint)decoded
+                && payloads[ex.MessageIndex].DeviceId == ex.DeviceId)
+            {
+                progress.DeliveryActive = false;
+                progress.ConflictOffset = messages[ex.MessageIndex].Offset;
+                if (ex.MessageIndex > 0)
+                {
+                    // 确认失败只重试 ACK。由下一次 Pull 验证冲突位点已成为当前组的队首。
+                    progress.Complete(messages[ex.MessageIndex - 1].Offset);
+                    return;
+                }
+
+                // NACK 若已到达服务端但响应丢失，先核对组位点，不能直接拒绝下一条消息。
+                progress.NextOffset = null;
+                await RetryAtQueueAsync(subscription, progress, ex, cancellationToken);
+                return;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested
                 && SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.None)
@@ -388,11 +419,24 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 ["x-original-topic"] = message.Topic,
                 ["x-original-offset"] = message.Offset.ToString(System.Globalization.CultureInfo.InvariantCulture)
             };
-            await _client.PublishAsync(
-                SonnetMqEventBusTopics.TelemetryRecovery,
-                message.Payload,
-                headers,
-                cancellationToken);
+            try
+            {
+                await _client.PublishAsync(
+                    SonnetMqEventBusTopics.TelemetryRecovery,
+                    message.Payload,
+                    headers,
+                    cancellationToken);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // 部分转发可能已被恢复消费者执行，不能自动从批首重发。
+                progress.Halted = true;
+                progress.DeliveryActive = false;
+                _logger.LogCritical(ex,
+                    "SonnetMQ recovery publish unconfirmed. Subscription halted. Topic={Topic}, batchStart={Start}, unconfirmed={Offset}.",
+                    message.Topic, messages[0].Offset, message.Offset);
+                return;
+            }
         }
 
         progress.DeliveryActive = false;
@@ -420,6 +464,13 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             cancellationToken);
         progress.NextOffset = result.NextOffset;
         progress.DeliveryActive = false;
+        if (IsOrderedData(subscription) && result.NextOffset != progress.DispatchOffset + (result.DeadLettered ? 1 : 0))
+        {
+            progress.Halted = true;
+            _logger.LogCritical("SonnetMQ unexpected NACK result. Topic={Topic}, rejected={Rejected}, next={Next}.",
+                subscription.Topic, progress.DispatchOffset, result.NextOffset);
+            return;
+        }
         _logger.LogWarning(
             exception,
             "SonnetMQ event processing failed. The queue will redeliver or dead-letter it. topic={Topic}, offset={Offset}, deliveryAttempt={DeliveryAttempt}, deadLettered={DeadLettered}.",
@@ -450,6 +501,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         public long? PendingAck { get; set; }
         public long? NextOffset { get; set; }
         public long DispatchOffset { get; set; }
+        public long? ConflictOffset { get; set; }
         public long? FailedOffset { get; set; }
         public int FailedAttempts { get; set; }
         public IReadOnlyList<SndbMqMessage>? ActiveMessages { get; set; }

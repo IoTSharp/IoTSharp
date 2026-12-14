@@ -191,6 +191,7 @@ namespace IoTSharp.EventBus
             await RunTelemetryRulesAfterStorageAsync(msg.DeviceId, exps, array);
         }
 
+        /// <summary>写入遥测批次。可定位的字段冲突只允许完成已持久化前缀的规则。</summary>
         public async Task StoreTelemetryDataBatch(IReadOnlyCollection<PlayloadData> messages)
         {
             if (messages.Count == 0)
@@ -198,24 +199,34 @@ namespace IoTSharp.EventBus
                 return;
             }
 
-            TelemetryBatchStoreResult storeResult;
-            using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryStore))
-            using (SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.TelemetryStore))
+            try
             {
-                try
-                {
-                    storeResult = await _storage.StoreTelemetryBatchAsync(messages);
-                }
-                catch (Exception ex) when (SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.Partial)
-                {
-                    throw SonnetDbWriteRecovery.AfterTelemetryStorageWrites(ex);
-                }
+                using var duration = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryStore);
+                using var scope = SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.TelemetryStore);
+                var storeResult = await _storage.StoreTelemetryBatchAsync(messages);
+                if (!storeResult.Result)
+                    throw new InvalidOperationException($"Telemetry batch storage failed. MessageCount={storeResult.MessageCount}");
             }
-            if (!storeResult.Result)
+            catch (TelemetryFieldConflictException ex) when (SonnetDbWriteRecovery.IsEnabled
+                && messages is IReadOnlyList<PlayloadData> ordered
+                && (uint)ex.MessageIndex < (uint)ordered.Count
+                && ordered[ex.MessageIndex].DeviceId == ex.DeviceId)
             {
-                throw new InvalidOperationException($"Telemetry batch storage failed. MessageCount={storeResult.MessageCount}");
+                if (ex.MessageIndex > 0)
+                    await RunStoredTelemetryBatchRulesAsync(messages.Take(ex.MessageIndex).ToArray());
+                ex.PrefixCompleted = true;
+                throw;
             }
+            catch (Exception ex) when (SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.Partial)
+            {
+                throw SonnetDbWriteRecovery.AfterTelemetryStorageWrites(ex);
+            }
+            await RunStoredTelemetryBatchRulesAsync(messages);
+        }
 
+        /// <summary>只为已经确认写入的消息检查规则绑定和执行遥测规则。</summary>
+        private async Task RunStoredTelemetryBatchRulesAsync(IReadOnlyCollection<PlayloadData> messages)
+        {
             var hasNoRules = _eventBusOption.HasNoTelemetryRulesAsync;
             if (hasNoRules != null)
             {

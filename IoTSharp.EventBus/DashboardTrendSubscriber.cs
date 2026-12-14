@@ -31,7 +31,15 @@ public abstract class DashboardTrendSubscriber(
 
     public new async Task StoreTelemetryDataBatch(IReadOnlyCollection<PlayloadData> messages)
     {
-        await base.StoreTelemetryDataBatch(messages);
+        try
+        {
+            await base.StoreTelemetryDataBatch(messages);
+        }
+        catch (TelemetryFieldConflictException ex) when (ex.PrefixCompleted)
+        {
+            trend?.RecordProcessed(messages.Take(ex.MessageIndex).ToArray());
+            throw;
+        }
         trend?.RecordProcessed(messages);
     }
 

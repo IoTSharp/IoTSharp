@@ -9,6 +9,7 @@ using System.Data.Common;
 using System.Net;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using DataType = IoTSharp.Contracts.DataType;
 
 namespace IoTSharp.Storage
@@ -136,13 +137,13 @@ namespace IoTSharp.Storage
                     return Task.FromResult((false, telemetries));
                 }
 
-                if (msg.IsRecoveryReplay && HasPersistedIngestionKey(connection, measurement, schema, msg.IngestionKey))
+                if (msg.IsRecoveryReplay && HasPersistedIngestionKey(connection, measurement, schema, msg))
                 {
                     msg.StorageAlreadyCommitted = true;
                     return Task.FromResult((true, telemetries));
                 }
 
-                var writable = ResolveWritableFields(measurement, schema, writableTelemetries, out var skipped, out var schemaChanged);
+                var writable = ResolveWritableFields(measurement, schema, writableTelemetries, out var skipped, out var schemaChanged, out _);
                 RejectSkippedQueueValues(skipped);
                 if (writable.Count == 0)
                 {
@@ -175,7 +176,7 @@ namespace IoTSharp.Storage
         /// <param name="messages">按入队位点排列的遥测。</param>
         /// <returns>批次计数以及明确写入成功的行数。</returns>
         public Task<SonnetDbTelemetryBatchWriteReport> StoreTelemetryBatchAsync(IEnumerable<PlayloadData> messages)
-            => Task.FromResult(StoreTelemetryBatch(messages, null));
+            => StoreTelemetryBatchCoreAsync(messages, null);
 
         /// <summary>删除调用方已经核验归属的设备历史，设备 ID 与测量名称一一对应。</summary>
         public async Task RemoveDeviceHistoryAsync(Guid deviceId, CancellationToken cancellationToken)
@@ -189,7 +190,9 @@ namespace IoTSharp.Storage
             _schemas.TryRemove(measurement, out _);
         }
 
-        private SonnetDbTelemetryBatchWriteReport StoreTelemetryBatch(IEnumerable<PlayloadData> messages, List<TelemetryData>? collected)
+        /// <summary>依次提交兼容的语句组，收齐数据库响应后才继续处理后续消息。</summary>
+        private async Task<SonnetDbTelemetryBatchWriteReport> StoreTelemetryBatchCoreAsync(
+            IEnumerable<PlayloadData> messages, List<TelemetryData>? collected)
         {
             ArgumentNullException.ThrowIfNull(messages);
 
@@ -197,7 +200,7 @@ namespace IoTSharp.Storage
             var totalGroups = 0;
             var totalTelemetryValues = 0;
             var skippedTelemetryValues = 0;
-            var writtenRows = 0;
+            var progress = new BatchWriteProgress();
 
             try
             {
@@ -215,23 +218,47 @@ namespace IoTSharp.Storage
                         continue;
                     }
 
+                    if (SonnetDbWriteRecovery.IsEnabled && message.MsgBody.ContainsKey(IngestionKeyField))
+                    {
+                        // 设备不能借自动建列改变摄取标记的类型或冒充已写入的消息。
+                        await FlushPendingAsync().ConfigureAwait(false);
+                        throw new TelemetryFieldConflictException(totalMessages - 1, message.DeviceId, IngestionKeyField, "reserved_field");
+                    }
                     var measurement = GetMeasurement(message.DeviceId);
                     var writableTelemetries = AddIngestionMarker(message, telemetries);
                     var schema = EnsureMeasurement(connection, measurement, writableTelemetries);
                     if (schema == null)
                     {
+                        if (SonnetDbWriteRecovery.IsEnabled && telemetries.FirstOrDefault(t => IsReservedColumnName(t.KeyName)) is { } reserved)
+                        {
+                            await FlushPendingAsync().ConfigureAwait(false);
+                            throw new TelemetryFieldConflictException(totalMessages - 1, message.DeviceId, reserved.KeyName, "reserved_field");
+                        }
                         skippedTelemetryValues += telemetries.Count;
                         RejectSkippedQueueValues(telemetries.Count);
                         continue;
                     }
 
-                    if (message.IsRecoveryReplay && HasPersistedIngestionKey(connection, measurement, schema, message.IngestionKey))
+                    if (message.IsRecoveryReplay && HasPersistedIngestionKey(connection, measurement, schema, message))
                     {
                         message.StorageAlreadyCommitted = true;
                         continue;
                     }
 
-                    var writable = ResolveWritableFields(measurement, schema, writableTelemetries, out var skipped, out var schemaChanged);
+                    var writable = ResolveWritableFields(measurement, schema, writableTelemetries, out var skipped, out var schemaChanged, out var conflict);
+                    if (SonnetDbWriteRecovery.IsEnabled && conflict is { VerifySchema: true })
+                    {
+                        // 缓存可能落后于其他写入者，不能据此隔离一条本可写入的消息。
+                        var current = TryLoadSchema(connection, measurement, bypassCache: true)
+                            ?? throw new InvalidOperationException($"Cannot verify telemetry schema for '{measurement}'.");
+                        writable = ResolveWritableFields(measurement, current, writableTelemetries, out skipped, out schemaChanged, out conflict);
+                    }
+                    if (SonnetDbWriteRecovery.IsEnabled && conflict is { } error)
+                    {
+                        // 前缀提交失败或结果未知时让存储异常优先传播，不能跳过尚未确认的消息。
+                        await FlushPendingAsync().ConfigureAwait(false);
+                        throw new TelemetryFieldConflictException(totalMessages - 1, message.DeviceId, error.Name, error.Reason);
+                    }
                     skippedTelemetryValues += skipped;
                     RejectSkippedQueueValues(skipped);
                     if (writable.Count == 0)
@@ -245,7 +272,7 @@ namespace IoTSharp.Storage
                     {
                         if (schemaChanged || pending.Count == statementLimit)
                         {
-                            FlushPending();
+                            await FlushPendingAsync().ConfigureAwait(false);
                         }
                         group = new BatchWriteGroup(measurement, writable);
                         pending.Add(group);
@@ -262,28 +289,35 @@ namespace IoTSharp.Storage
                     if (schemaChanged)
                     {
                         // 先确认列创建或类型提升，再为后续消息解析字段。
-                        FlushPending();
+                        await FlushPendingAsync().ConfigureAwait(false);
                         RefreshSchema(connection, measurement);
                     }
                 }
 
-                FlushPending();
+                await FlushPendingAsync().ConfigureAwait(false);
 
                 return new SonnetDbTelemetryBatchWriteReport(
                     totalMessages,
                     totalGroups,
-                    writtenRows,
+                    progress.WrittenRows,
                     totalTelemetryValues,
                     skippedTelemetryValues,
                     true);
 
-                void FlushPending()
+                async ValueTask FlushPendingAsync()
                 {
-                    InsertTelemetryGroups(connection, pending, ref writtenRows);
+                    if (pending.Count == 0)
+                        return;
+
+                    await InsertTelemetryGroupsAsync(connection, pending, progress).ConfigureAwait(false);
                     pending.Clear();
                 }
             }
-            catch (Exception ex) when (SonnetDbWriteRecovery.IsEnabled && writtenRows > 0
+            catch (TelemetryFieldConflictException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (SonnetDbWriteRecovery.IsEnabled && progress.WrittenRows > 0
                                        && SonnetDbWriteRecovery.Classify(ex) != SonnetDbWriteRecovery.Outcome.Partial)
             {
                 throw SonnetDbWriteRecovery.AfterEarlierWrites(ex);
@@ -294,22 +328,22 @@ namespace IoTSharp.Storage
                 return new SonnetDbTelemetryBatchWriteReport(
                     totalMessages,
                     totalGroups,
-                    writtenRows,
+                    progress.WrittenRows,
                     totalTelemetryValues,
                     skippedTelemetryValues,
                     false);
             }
         }
 
-        Task<TelemetryBatchStoreResult> IStorage.StoreTelemetryBatchAsync(IReadOnlyCollection<PlayloadData> messages)
+        async Task<TelemetryBatchStoreResult> IStorage.StoreTelemetryBatchAsync(IReadOnlyCollection<PlayloadData> messages)
         {
             var telemetries = new List<TelemetryData>();
-            var report = StoreTelemetryBatch(messages, telemetries);
+            var report = await StoreTelemetryBatchCoreAsync(messages, telemetries).ConfigureAwait(false);
             if (report.MessageCount != messages.Count)
             {
                 telemetries = messages.SelectMany(ToTelemetryData).ToList();
             }
-            return Task.FromResult(new TelemetryBatchStoreResult(report.IsComplete, telemetries, messages.Count));
+            return new TelemetryBatchStoreResult(report.IsComplete, telemetries, messages.Count);
         }
 
         /// <summary>
@@ -480,9 +514,10 @@ namespace IoTSharp.Storage
             }
         }
 
-        private MeasurementSchemaInfo? TryLoadSchema(SndbConnection connection, string measurement)
+        /// <summary>读取测量定义。复核队列字段冲突时绕过本地缓存，成功后更新缓存。</summary>
+        private MeasurementSchemaInfo? TryLoadSchema(SndbConnection connection, string measurement, bool bypassCache = false)
         {
-            if (TryGetCachedSchema(measurement, out var cached))
+            if (!bypassCache && TryGetCachedSchema(measurement, out var cached))
             {
                 return cached;
             }
@@ -530,7 +565,15 @@ namespace IoTSharp.Storage
             }
 
             var schema = new MeasurementSchemaInfo(columns);
-            CacheSchema(measurement, schema);
+            if (!bypassCache)
+            {
+                CacheSchema(measurement, schema);
+            }
+            else if (_schemas.TryGetValue(measurement, out var previous))
+            {
+                // 反复复核同一冲突时复用原淘汰位点，避免队列因同一测量反复入队而膨胀。
+                _schemas.TryUpdate(measurement, previous with { Schema = schema }, previous);
+            }
             return schema;
         }
 
@@ -575,43 +618,60 @@ namespace IoTSharp.Storage
             return result;
         }
 
+        /// <summary>优先在写入毫秒内核对摄取键。旧消息重放可能重新生成时间戳，未命中时仍按原键核验。</summary>
         private static bool HasPersistedIngestionKey(
             SndbConnection connection,
             string measurement,
             MeasurementSchemaInfo schema,
-            string? ingestionKey)
+            PlayloadData message)
         {
-            if (string.IsNullOrWhiteSpace(ingestionKey)
+            if (string.IsNullOrWhiteSpace(message.IngestionKey)
                 || !schema.Fields.ContainsKey(IngestionKeyField))
             {
                 return false;
             }
 
-            using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT time FROM {QuoteIdentifier(measurement)} WHERE {QuoteIdentifier(IngestionKeyField)} = @ingestionKey LIMIT 1";
-            command.Parameters.AddWithValue("@ingestionKey", ingestionKey);
-            using var reader = command.ExecuteReader();
-            return reader.Read();
+            var timestamp = ToUnixMilliseconds(message.ts);
+            return ContainsKey(atTimestamp: true) || ContainsKey(atTimestamp: false);
+
+            bool ContainsKey(bool atTimestamp)
+            {
+                using var command = connection.CreateCommand();
+                var range = atTimestamp ? "time >= @begin AND time < @end AND " : string.Empty;
+                command.CommandText = $"SELECT time FROM {QuoteIdentifier(measurement)} WHERE {range}{QuoteIdentifier(IngestionKeyField)} = @ingestionKey LIMIT 1";
+                if (atTimestamp)
+                {
+                    command.Parameters.AddWithValue("@begin", timestamp);
+                    command.Parameters.AddWithValue("@end", timestamp + 1);
+                }
+                command.Parameters.AddWithValue("@ingestionKey", message.IngestionKey);
+                using var reader = command.ExecuteReader();
+                return reader.Read();
+            }
         }
 
+        /// <summary>按列类型解析写入值，并区分可定位到输入字段的冲突和存储配置问题。</summary>
         private List<FieldWrite> ResolveWritableFields(
             string measurement,
             MeasurementSchemaInfo schema,
             IReadOnlyList<TelemetryData> telemetries,
             out int skipped,
-            out bool schemaChanged)
+            out bool schemaChanged,
+            out FieldConflict? conflict)
         {
             var writable = new List<FieldWrite>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             skipped = 0;
             schemaChanged = false;
+            conflict = null;
 
             foreach (var telemetry in telemetries)
             {
-                if (IsReservedColumnName(telemetry.KeyName)
-                    || !seen.Add(telemetry.KeyName))
+                var reserved = IsReservedColumnName(telemetry.KeyName);
+                if (reserved || !seen.Add(telemetry.KeyName))
                 {
                     skipped++;
+                    conflict ??= new FieldConflict(telemetry.KeyName, reserved ? "reserved_field" : "duplicate_field");
                     continue;
                 }
 
@@ -635,6 +695,10 @@ namespace IoTSharp.Storage
                 if (!TryGetFieldValue(telemetry, field.DataType, out var value))
                 {
                     skipped++;
+                    if (telemetry.KeyName != IngestionKeyField)
+                    {
+                        conflict ??= new FieldConflict(telemetry.KeyName, $"type_mismatch:{telemetry.Type}->{field.DataType}", VerifySchema: true);
+                    }
                     _logger.LogWarning("SonnetDB measurement {Measurement} skipped telemetry key {KeyName} because the payload type {PayloadType} does not match FIELD type {FieldType}.", measurement, telemetry.KeyName, telemetry.Type, field.DataType);
                     continue;
                 }
@@ -985,12 +1049,9 @@ namespace IoTSharp.Storage
         /// <summary>
         /// 发送有界 SQL 批次。完整读取每条语句的结束记录后，结果才能用于事件总线确认。
         /// </summary>
-        private static void InsertTelemetryGroups(SndbConnection connection, IReadOnlyList<BatchWriteGroup> groups, ref int writtenRows)
+        private static async ValueTask InsertTelemetryGroupsAsync(SndbConnection connection,
+            IReadOnlyList<BatchWriteGroup> groups, BatchWriteProgress progress)
         {
-            if (groups.Count == 0)
-            {
-                return;
-            }
             using var command = connection.CreateCommand();
             var statements = new string[groups.Count];
             for (var index = 0; index < groups.Count; index++)
@@ -1003,26 +1064,27 @@ namespace IoTSharp.Storage
             {
                 if (groups.Count == 1)
                 {
-                    writtenRows += CheckWrittenRows(command.ExecuteNonQuery(), groups[0].Rows.Count);
+                    var affected = await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                    progress.WrittenRows += CheckWrittenRows(affected, groups[0].Rows.Count);
                     return;
                 }
 
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(
                     connection.ConnectionTimeout > 0 ? connection.ConnectionTimeout : 30));
-                using var reader = command.ExecuteReaderAsync(deadline.Token).GetAwaiter().GetResult();
+                await using var reader = await command.ExecuteReaderAsync(deadline.Token).ConfigureAwait(false);
                 for (var index = 0; index < groups.Count; index++)
                 {
-                    if (index > 0 && !reader.NextResultAsync(deadline.Token).GetAwaiter().GetResult())
+                    if (index > 0 && !await reader.NextResultAsync(deadline.Token).ConfigureAwait(false))
                     {
                         throw new InvalidOperationException("SonnetDB did not return every telemetry INSERT result.");
                     }
-                    if (reader.ReadAsync(deadline.Token).GetAwaiter().GetResult())
+                    if (await reader.ReadAsync(deadline.Token).ConfigureAwait(false))
                     {
                         throw new InvalidOperationException("SonnetDB returned rows for a telemetry INSERT.");
                     }
-                    writtenRows += CheckWrittenRows(reader.RecordsAffected, groups[index].Rows.Count);
+                    progress.WrittenRows += CheckWrittenRows(reader.RecordsAffected, groups[index].Rows.Count);
                 }
-                if (reader.NextResultAsync(deadline.Token).GetAwaiter().GetResult())
+                if (await reader.NextResultAsync(deadline.Token).ConfigureAwait(false))
                 {
                     throw new InvalidOperationException("SonnetDB returned an extra telemetry INSERT result.");
                 }
@@ -1129,6 +1191,7 @@ namespace IoTSharp.Storage
             return sql.ToString();
         }
 
+        /// <summary>转换单条或批量写入的有效测点，保留队列中 JSON 对象和数组的原文。</summary>
         private static List<TelemetryData> ToTelemetryData(PlayloadData msg)
         {
             var telemetries = new List<TelemetryData>();
@@ -1147,7 +1210,16 @@ namespace IoTSharp.Storage
                     DataSide = msg.DataSide,
                     Value_DateTime = DateTime.UnixEpoch
                 };
-                telemetry.FillKVToMe(item);
+                // 与规则侧 PlayloadData.ToDictionary 一致，直接取原文，避免重复序列化或丢失嵌套字段。
+                if (item.Value is JsonElement { ValueKind: JsonValueKind.Object or JsonValueKind.Array } element)
+                {
+                    telemetry.Type = DataType.String;
+                    telemetry.Value_String = element.GetRawText();
+                }
+                else
+                {
+                    telemetry.FillKVToMe(item);
+                }
 
                 if (HasValue(telemetry))
                 {
@@ -1422,7 +1494,15 @@ namespace IoTSharp.Storage
 
         private sealed record ColumnInfo(string Name, ColumnRole Role, DataType DataType);
 
+        /// <summary>每批独立记录已确认行数，后续异步读取失败时仍保留已写入的前缀。</summary>
+        private sealed class BatchWriteProgress
+        {
+            public int WrittenRows { get; set; }
+        }
+
         private sealed record FieldWrite(ColumnInfo Field, object Value);
+
+        private readonly record struct FieldConflict(string Name, string Reason, bool VerifySchema = false);
 
         private sealed record CachedMeasurementSchema(MeasurementSchemaInfo Schema, long Version);
 

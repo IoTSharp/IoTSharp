@@ -72,57 +72,42 @@ namespace IoTSharp.Services.MQTTControllers
         }
 
         [MqttRoute("xml/{keyname}")]
-        public Task attributes_xml(string keyname)
+        public Task attributes_xml(string keyname) => PublishAsync(() =>
         {
-            Dictionary<string, object> keyValues = new Dictionary<string, object>();
-            try
-            {
-                var xml = new System.Xml.XmlDocument();
-                xml.LoadXml(Message.ConvertPayloadToString());
-                keyValues.Add(keyname, xml);
-                _queue.PublishAttributeData(device, keyValues);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, $"{ex.Message}");
-            }
-            return Ok();
-        }
+            var xml = new System.Xml.XmlDocument();
+            xml.LoadXml(Message.ConvertPayloadToString());
+            return new Dictionary<string, object> { [keyname] = xml };
+        });
 
         [MqttRoute("binary/{keyname}")]
-        public Task attributes_binary(string keyname)
-        {
-            Dictionary<string, object> keyValues = new Dictionary<string, object>();
-            try
-            {
-                keyValues.Add(keyname, Message.Payload.ToArray());
-                _queue.PublishAttributeData(device, keyValues);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, $"{ex.Message}");
-            }
-            return Ok();
-        }
+        public Task attributes_binary(string keyname) => PublishAsync(() =>
+            new Dictionary<string, object> { [keyname] = Message.Payload.ToArray() });
 
-        // Supports template routing with typed constraints
         [MqttRoute()]
-        public Task attributes()
+        public Task attributes() => Message.Payload.Length == 0
+            ? Ok()
+            : PublishAsync(() => Message.ConvertPayloadToDictionary());
+
+        /// <summary>等待消息总线接收后再允许路由转发。失败时不记录原始报文。</summary>
+        private async Task PublishAsync(Func<Dictionary<string, object>> decode)
         {
-            Dictionary<string, object> keyValues = new Dictionary<string, object>();
             try
             {
-                if (Message.Payload.Length > 0)
+                await _queue.PublishAttributeData(new PlayloadData
                 {
-                    keyValues = Message.ConvertPayloadToDictionary();
-                    _queue.PublishAttributeData(device, keyValues);
-                }
+                    DeviceId = device.Id,
+                    MsgBody = decode(),
+                    DataSide = DataSide.ClientSide,
+                    DataCatalog = DataCatalog.AttributeData
+                });
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, $"{ex.Message}");
+                _logger.LogWarning("设备属性上报未确认，异常类型 {ErrorType}", ex.GetType().Name);
+                await BadMessage();
+                return;
             }
-            return Ok();
+            await Ok();
         }
 
         [MqttRoute("request/{keyname}/{requestid}/xml")]

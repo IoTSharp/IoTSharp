@@ -5,10 +5,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using IoTSharp.Contracts;
 using IoTSharp.Data;
+using IoTSharp.Data.Extensions;
 using IoTSharp.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -80,8 +82,11 @@ public sealed class SonnetDBStorageTests : IDisposable
     [InlineData(false, "unexpected_count", true)]
     [InlineData(true, "unexpected_count", false)]
     [InlineData(true, "all_written", true)]
+    [InlineData(false, SonnetDbWriteRecovery.Required, true, true)]
+    [InlineData(true, SonnetDbWriteRecovery.Required, true, true)]
+    [InlineData(false, "unexpected_count", true, true)]
     public async Task StoreTelemetryBatch_WriteFailure_StopsAndPreservesPriorRequestOutcome(
-        bool firstWriteSucceeded, string errorCode, bool fromQueue)
+        bool firstWriteSucceeded, string errorCode, bool fromQueue, bool conflictAfterPendingRow = false)
     {
         const string describe = """
             {"type":"meta","columns":["column_name","column_type","data_type"]}
@@ -144,6 +149,11 @@ public sealed class SonnetDBStorageTests : IDisposable
                 CreatePayload(device, timestamp.AddSeconds(-1), new() { ["temperature"] = 101.0, ["humidity"] = 60L }),
                 CreatePayload(device, timestamp, new() { ["temperature"] = 102.0 }),
             ];
+            if (conflictAfterPendingRow)
+            {
+                // 校验冲突之前的待写行若遭拒绝或结果未知，不能越过它报告后面的坏消息。
+                messages[firstWriteSucceeded ? 2 : 1].MsgBody["temperature"] = "not-a-number";
+            }
             // 根据当前测试条件选择对应的验证路径。
             if (errorCode == "all_written")
             {
@@ -184,6 +194,291 @@ public sealed class SonnetDBStorageTests : IDisposable
             using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             await server.StopAsync(shutdown.Token);
         }
+    }
+
+    /// <summary>交错设备只发送一次多语句写请求，异步等待每个结果，保留已经确认的写入行数。</summary>
+    [Theory]
+    [InlineData("ok", true)]
+    [InlineData("rejected", true)]
+    [InlineData("missing", true)]
+    [InlineData("extra", true)]
+    [InlineData("wrong_count", true)]
+    [InlineData("wrong_count", false)]
+    public async Task StoreTelemetryBatch_RemoteInterleavedWrites_AwaitsEveryResult(string outcome, bool queued)
+    {
+        const string describe = """
+            {"type":"meta","columns":["column_name","column_type","data_type"]}
+            ["temperature","field","FLOAT"]
+            {"type":"end","rowCount":1,"recordsAffected":-1}
+            """;
+        const string one = """{"type":"end","rowCount":0,"recordsAffected":1}""";
+        const string two = """{"type":"end","rowCount":0,"recordsAffected":2}""";
+        var requests = new ConcurrentQueue<string[]>();
+        var received = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var server = builder.Build();
+        server.MapGet("/v1/db", () => Results.Json(new { databases = new[] { "telemetry" } }));
+        server.MapPost("/v1/db/telemetry/sql", async (HttpContext context) =>
+        {
+            var body = await context.Request.ReadFromJsonAsync<JsonElement>(context.RequestAborted);
+            return body.GetProperty("sql").GetString()!.StartsWith("DESCRIBE MEASUREMENT", StringComparison.Ordinal)
+                ? Results.Text(describe, "application/x-ndjson")
+                : Results.BadRequest();
+        });
+        server.MapPost("/v1/db/telemetry/sql/batch", async (HttpContext context) =>
+        {
+            var body = await context.Request.ReadFromJsonAsync<JsonElement>(context.RequestAborted);
+            requests.Enqueue(body.GetProperty("statements").EnumerateArray()
+                .Select(item => item.GetProperty("sql").GetString()!).ToArray());
+            received.TrySetResult(true);
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(4), context.RequestAborted);
+            if (outcome == "rejected")
+                return Results.Json(new { error = SonnetDbWriteRecovery.Required, message = "Synthetic rejection." },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+
+            var results = outcome switch
+            {
+                "missing" => new[] { one, two },
+                "extra" => new[] { one, two, one, one },
+                "wrong_count" => new[] { one, one, one },
+                _ => new[] { one, two, one }
+            };
+            context.Response.Headers["X-SonnetDB-Sql-Result-Count"] =
+                results.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Results.Text(string.Join("\n", results), "application/x-ndjson");
+        });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        await server.StartAsync(timeout.Token);
+        try
+        {
+            var settings = new AppSettings
+            {
+                ConnectionStrings = new Dictionary<string, string>
+                {
+                    ["TelemetryStorage"] = $"Data Source=sonnetdb+{server.Urls.Single()}/telemetry;Protocol=Rest;Timeout=6;RemoteWriteBatchSize=3"
+                }
+            };
+            var storage = new SonnetDBStorage(NullLogger<SonnetDBStorage>.Instance, Options.Create(settings));
+            var a = Guid.NewGuid();
+            var b = Guid.NewGuid();
+            var messages = new[] { CreatePayload(a, 1.0), CreatePayload(b, 2.0), CreatePayload(b, 3.0), CreatePayload(a, 4.0) };
+            using var recovery = queued ? SonnetDbWriteRecovery.Enable() : default;
+            var write = storage.StoreTelemetryBatchAsync(messages);
+            await received.Task.WaitAsync(timeout.Token);
+            Assert.False(write.IsCompleted);
+            release.TrySetResult(true);
+            if (queued && outcome != "ok")
+            {
+                var error = await Assert.ThrowsAsync<SndbServerException>(() => write);
+                Assert.Equal(outcome == "rejected" ? SonnetDbWriteRecovery.Required : SonnetDbWriteRecovery.Partial, error.Error);
+            }
+            else
+            {
+                var report = await write;
+                Assert.Equal(outcome == "ok", report.IsComplete);
+                Assert.Equal(outcome == "ok" ? 4 : 1, report.WrittenRows);
+            }
+            Assert.Collection(Assert.Single(requests),
+                sql => Assert.Contains($"TelemetryData_{a:N}", sql),
+                sql => Assert.Contains($"TelemetryData_{b:N}", sql),
+                sql => Assert.Contains($"TelemetryData_{a:N}", sql));
+        }
+        finally
+        {
+            release.TrySetResult(true);
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await server.StopAsync(shutdown.Token);
+        }
+    }
+
+    /// <summary>列类型变化时复核当前定义。重放命中写入毫秒内的摄取键后不再进行全表核验。</summary>
+    [Fact]
+    public async Task StoreTelemetryBatch_ChangedSchemaAndReplay_RechecksTypeAndBoundsKeyLookup()
+    {
+        var timestamp = new DateTime(2026, 12, 14, 3, 0, 0, DateTimeKind.Utc).AddTicks(12345);
+        var milliseconds = new DateTimeOffset(timestamp).ToUnixTimeMilliseconds();
+        var requests = new ConcurrentQueue<string>();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var server = builder.Build();
+        server.MapGet("/v1/db", () => Results.Json(new { databases = new[] { "telemetry" } }));
+        server.MapPost("/v1/db/telemetry/sql", async (HttpContext context) =>
+        {
+            var request = await context.Request.ReadFromJsonAsync<System.Text.Json.JsonElement>(context.RequestAborted);
+            var sql = request.GetProperty("sql").GetString()!;
+            requests.Enqueue(sql);
+            if (sql.StartsWith("DESCRIBE MEASUREMENT", StringComparison.Ordinal))
+            {
+                var type = requests.Count == 1 ? "FLOAT" : "STRING";
+                return Results.Text($$"""
+                    {"type":"meta","columns":["column_name","column_type","data_type"]}
+                    ["temperature","field","{{type}}"]
+                    ["__iotsharp_ingestion_key","field","STRING"]
+                    {"type":"end","rowCount":2,"recordsAffected":-1}
+                    """, "application/x-ndjson");
+            }
+            if (sql.StartsWith("INSERT INTO", StringComparison.Ordinal))
+                return Results.Text("""{"type":"end","rowCount":0,"recordsAffected":1}""", "application/x-ndjson");
+            if (sql.StartsWith("SELECT time", StringComparison.Ordinal))
+                return Results.Text($$"""
+                    {"type":"meta","columns":["time"]}
+                    [{{milliseconds}}]
+                    {"type":"end","rowCount":1,"recordsAffected":-1}
+                    """, "application/x-ndjson");
+            return Results.BadRequest();
+        });
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        await server.StartAsync(timeout.Token);
+        try
+        {
+            var settings = new AppSettings
+            {
+                ConnectionStrings = new Dictionary<string, string>
+                {
+                    ["TelemetryStorage"] = $"Data Source=sonnetdb+{server.Urls.Single()}/telemetry;Protocol=Rest;Timeout=2"
+                }
+            };
+            var storage = new SonnetDBStorage(NullLogger<SonnetDBStorage>.Instance, Options.Create(settings));
+            var message = CreatePayload(Guid.NewGuid(), timestamp, new() { ["temperature"] = "sensor-offline" });
+            message.IngestionKey = "sonnetmq:telemetry:test:140";
+            using var recovery = SonnetDbWriteRecovery.Enable();
+            var first = await storage.StoreTelemetryBatchAsync(new[] { message });
+            message.IsRecoveryReplay = true;
+            var replay = await storage.StoreTelemetryBatchAsync(new[] { message });
+            Assert.Equal(1, first.WrittenRows);
+            Assert.Equal(0, replay.WrittenRows);
+            Assert.True(message.StorageAlreadyCommitted);
+            Assert.Collection(requests,
+                sql => Assert.StartsWith("DESCRIBE MEASUREMENT", sql),
+                sql => Assert.StartsWith("DESCRIBE MEASUREMENT", sql),
+                sql => Assert.StartsWith("INSERT INTO", sql),
+                sql =>
+                {
+                    Assert.Contains($"time >= {milliseconds} AND time < {milliseconds + 1} AND", sql);
+                    Assert.Contains(message.IngestionKey, sql);
+                });
+        }
+        finally
+        {
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await server.StopAsync(shutdown.Token);
+        }
+    }
+
+    /// <summary>输入字段与现有列类型冲突时，只提交冲突消息之前的完整前缀。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task StoreTelemetryBatch_TypeConflict_ReportsExactIndexAfterConfirmedPrefix(int index)
+    {
+        var storage = CreateStorage("TelemetryData");
+        var deviceId = Guid.NewGuid();
+        var timestamp = new DateTime(2026, 12, 14, 1, 0, 0, DateTimeKind.Utc);
+        var seed = await storage.StoreTelemetryAsync(CreatePayload(deviceId, timestamp.AddSeconds(-1), new() { ["temperature"] = 20.5 }));
+        Assert.True(seed.result);
+        PlayloadData[] messages =
+        [
+            CreatePayload(deviceId, timestamp, new() { ["temperature"] = 21.5 }),
+            CreatePayload(deviceId, timestamp.AddSeconds(1), new() { ["temperature"] = 22.5 }),
+            CreatePayload(deviceId, timestamp.AddSeconds(2), new() { ["temperature"] = 23.5 })
+        ];
+        messages[index].MsgBody["temperature"] = "invalid-temperature";
+        messages[index].MsgBody["humidity"] = 50L;
+
+        using var recovery = SonnetDbWriteRecovery.Enable();
+        var error = await Assert.ThrowsAsync<TelemetryFieldConflictException>(
+            () => ((IStorage)storage).StoreTelemetryBatchAsync(messages));
+
+        Assert.Equal(index, error.MessageIndex);
+        Assert.Equal(deviceId, error.DeviceId);
+        Assert.Equal("temperature", error.FieldName);
+        Assert.Equal("type_mismatch:String->Double", error.Reason);
+        Assert.DoesNotContain("invalid-temperature", error.Message);
+        var history = await storage.LoadTelemetryAsync(deviceId, "temperature,humidity",
+            timestamp, timestamp.AddSeconds(3), TimeSpan.Zero, Aggregate.None);
+        Assert.Equal(messages.Take(index).Select(message => message.ts), history.Select(point => point.DateTime));
+    }
+
+    /// <summary>队列 JSON 中，纯嵌套消息和混合消息都应按规则侧的精确原文入库。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StoreTelemetryBatch_QueuedObjectAndArray_PreserveOriginalJson(bool mixed)
+    {
+        const string nested = """{ "voltage": 1.2300, "text": "\u4e00\n" }""";
+        const string array = """[ 1, null, { "status": true } ]""";
+        var raw = "{\"status\":" + nested + ",\"samples\":" + array
+            + (mixed ? ",\"temperature\":21.5,\"enabled\":true,\"label\":\"online\",\"missing\":null" : "") + "}";
+        var body = JsonSerializer.Deserialize<Dictionary<string, object>>(raw, IoTSharp.Extensions.JsonOptions.Default)!;
+        var device = Guid.NewGuid();
+        var timestamp = new DateTime(2026, 12, 9, 11, 59, 47, DateTimeKind.Utc);
+        var message = CreatePayload(device, timestamp, body);
+        message.IngestionKey = "sonnetmq:telemetry:test:22";
+        var storage = CreateStorage("TelemetryData");
+        using var recovery = SonnetDbWriteRecovery.Enable();
+
+        var report = await storage.StoreTelemetryBatchAsync(new[] { message });
+        var stored = (await storage.GetTelemetryLatest(device)).ToDictionary(row => row.KeyName, row => row.Value);
+        var ruleValues = message.ToDictionary();
+
+        Assert.True(report.IsComplete);
+        Assert.Equal(1, report.WrittenRows);
+        Assert.Equal(mixed ? 5 : 2, report.TelemetryValueCount);
+        Assert.Equal(0, report.SkippedTelemetryValueCount);
+        Assert.Equal(nested, stored["status"]);
+        Assert.Equal(array, stored["samples"]);
+        Assert.Equal(ruleValues.Count, stored.Count);
+        Assert.All(ruleValues, pair => Assert.Equal(pair.Value, stored[pair.Key]));
+    }
+
+    /// <summary>嵌套字段与既有数值列不兼容时，精确标识冲突，不能仅写入同条消息的其他字段。</summary>
+    [Fact]
+    public async Task StoreTelemetryBatch_QueuedObjectInNumericColumn_RejectsWholeMessage()
+    {
+        var storage = CreateStorage("TelemetryData");
+        var device = Guid.NewGuid();
+        var timestamp = new DateTime(2026, 12, 9, 11, 59, 47, DateTimeKind.Utc);
+        var first = CreatePayload(device, timestamp, new() { ["status"] = 2.0, ["temperature"] = 20.0 });
+        var body = JsonSerializer.Deserialize<Dictionary<string, object>>(
+            """{"status":{"code":2},"temperature":21.5}""", IoTSharp.Extensions.JsonOptions.Default)!;
+        var conflict = CreatePayload(device, timestamp.AddSeconds(1), body);
+        conflict.IngestionKey = "sonnetmq:telemetry:test:24";
+        using var recovery = SonnetDbWriteRecovery.Enable();
+        var error = await Assert.ThrowsAsync<TelemetryFieldConflictException>(
+            () => storage.StoreTelemetryBatchAsync(new[] { first, conflict }));
+
+        Assert.Equal(1, error.MessageIndex);
+        Assert.Equal("status", error.FieldName);
+        var latest = await storage.GetTelemetryLatest(device, "status,temperature");
+        Assert.Equal(2, latest.Count);
+        Assert.All(latest, point => Assert.Equal(timestamp, point.DateTime));
+    }
+
+    /// <summary>保留字段不能充当设备数据，尤其不能让第一条消息以非字符串类型创建内部摄取键。</summary>
+    [Theory]
+    [InlineData("Time")]
+    [InlineData("__iotsharp_ingestion_key")]
+    public async Task StoreTelemetryBatch_ReservedField_DoesNotPoisonMeasurement(string field)
+    {
+        var storage = CreateStorage("TelemetryData");
+        var deviceId = Guid.NewGuid();
+        var timestamp = new DateTime(2026, 12, 14, 2, 0, 0, DateTimeKind.Utc);
+        var bad = CreatePayload(deviceId, timestamp, new() { [field] = 42L });
+        var good = CreatePayload(deviceId, timestamp.AddSeconds(1), new() { ["temperature"] = 21.5 });
+        good.IngestionKey = "sonnetmq:telemetry:test:15";
+        using var recovery = SonnetDbWriteRecovery.Enable();
+        var error = await Assert.ThrowsAsync<TelemetryFieldConflictException>(
+            () => storage.StoreTelemetryBatchAsync(new[] { bad, good }));
+        Assert.Equal(0, error.MessageIndex);
+        Assert.Equal(field, error.FieldName);
+        Assert.Equal("reserved_field", error.Reason);
+        var report = await storage.StoreTelemetryBatchAsync(new[] { good });
+        Assert.True(report.IsComplete);
+        Assert.Equal(1, report.WrittenRows);
     }
 
     /// <summary>验证 StoreTelemetryBatch_InterleavedFieldsAndDuplicateTimestamps_PreserveEnqueueOrder 对应的测试场景。</summary>
@@ -362,9 +657,11 @@ public sealed class SonnetDBStorageTests : IDisposable
         Assert.Contains(latest, x => x.KeyName == "humidity" && Equals(64L, x.Value));
     }
 
-    /// <summary>验证 StoreTelemetryBatchAsync_WithSameIngestionKey_DoesNotDuplicateThePoint 对应的测试场景。</summary>
-    [Fact]
-    public async Task StoreTelemetryBatchAsync_WithSameIngestionKey_DoesNotDuplicateThePoint()
+    /// <summary>时间戳相同及旧消息重放时重建时间戳，都按原始摄取键去重。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task StoreTelemetryBatchAsync_WithSameIngestionKey_DoesNotDuplicateThePoint(int retryOffsetMilliseconds)
     {
         var deviceId = Guid.NewGuid();
         var storage = CreateStorage("TelemetryData");
@@ -374,7 +671,7 @@ public sealed class SonnetDBStorageTests : IDisposable
             ["temperature"] = 20.5
         });
         first.IngestionKey = "sonnetmq:telemetry:test:100";
-        var retry = CreatePayload(deviceId, timestamp, new Dictionary<string, object>
+        var retry = CreatePayload(deviceId, timestamp.AddMilliseconds(retryOffsetMilliseconds), new Dictionary<string, object>
         {
             ["temperature"] = 20.5
         });
@@ -396,6 +693,7 @@ public sealed class SonnetDBStorageTests : IDisposable
         Assert.True(retryReport.IsComplete);
         Assert.Equal(1, firstReport.WrittenRows);
         Assert.Equal(0, retryReport.WrittenRows);
+        Assert.True(retry.StorageAlreadyCommitted);
         Assert.Single(history);
         Assert.Contains(latest, item => item.KeyName == "temperature" && Equals(20.5, item.Value));
         Assert.DoesNotContain(latest, item => item.KeyName == "__iotsharp_ingestion_key");

@@ -110,6 +110,9 @@ namespace IoTSharp.Data
             Dictionary<string, object> data, Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp)
             where L : DataStorage, new()
         {
+            if (sourceTimestamp.HasValue)
+                sourceTimestamp = ToAttributeUtc(sourceTimestamp.Value);
+
             Dic exceptions = new Dic();
             var keyNames = data
                 .Where(kp => kp.Key != null && kp.Value != null)
@@ -121,19 +124,33 @@ namespace IoTSharp.Data
             var deviceData = new Dictionary<string, L>();
             if (keyNames.Count > 0)
             {
-                var deviceRows = _context.Set<L>().AsTracking().Where(row => row.DeviceId == deviceId);
+                var set = _context.Set<L>();
+                var deviceRows = set.AsTracking().Where(row => row.DeviceId == deviceId);
                 IEnumerable<L> matchingRows;
+                using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributePreRead);
                 if (typeof(L) == typeof(AttributeLatest) && _context.Database.ProviderName == "SonnetDB.EntityFrameworkCore")
                 {
-                    // 按属性分类和设备读取，避免多键 IN 让 SonnetDB 跨设备扫描同名属性。
-                    var requestedKeys = keyNames.ToHashSet(StringComparer.Ordinal);
-                    matchingRows = deviceRows.AsEnumerable().Where(row => requestedKeys.Contains(row.KeyName));
+                    if (keyNames.Count == 1)
+                    {
+                        // 连同属性鉴别列和设备 ID 形成完整主键等值查询。
+                        var key = keyNames[0];
+                        matchingRows = deviceRows.Where(row => row.KeyName == key);
+                    }
+                    else
+                    {
+                        // 多键 IN 会跨设备扫描同名属性，保留设备索引范围，只跟踪本次命中的行。
+                        var requestedKeys = keyNames.ToHashSet(StringComparer.Ordinal);
+                        var local = set.Local;
+                        matchingRows = deviceRows.AsNoTracking().AsEnumerable()
+                            .Where(row => requestedKeys.Contains(row.KeyName))
+                            .Select(row => local.FindEntryUntyped(new object[] { row.Catalog, row.DeviceId, row.KeyName })?.Entity
+                                ?? set.Attach(row).Entity);
+                    }
                 }
                 else
                 {
                     matchingRows = deviceRows.Where(row => keyNames.Contains(row.KeyName));
                 }
-                using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributePreRead);
                 deviceData = matchingRows.ToDictionary(row => row.KeyName);
             }
             var catalog = GetCatalog<L>();
@@ -153,6 +170,11 @@ namespace IoTSharp.Data
                     {
                         if (deviceData.TryGetValue(kp.Key, out var tx))
                         {
+                            // 旧上报只跳过已更新的键，同一时间戳沿用队列顺序，规则仍处理原始消息。
+                            if (typeof(L) == typeof(AttributeLatest) && sourceTimestamp.HasValue
+                                && sourceTimestamp.Value < ToAttributeUtc(tx.DateTime))
+                                continue;
+
                             tx.FillKVToMe(kp);
                             tx.DateTime = sourceTimestamp ?? DateTime.UtcNow;
                             if (!sourceTimestamp.HasValue)
@@ -179,6 +201,12 @@ namespace IoTSharp.Data
             }
             return exceptions;
         }
+
+        /// <summary>与遥测写入保持相同的时间约定，未标时区的历史值按 UTC 解释。</summary>
+        private static DateTime ToAttributeUtc(DateTime timestamp)
+            => timestamp.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)
+                : timestamp.ToUniversalTime();
 
         /// <summary>
         /// 准备产品属性定义对应的设备数据；缺少明确服务器侧来源的列表不能写入配置保留键。
