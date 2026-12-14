@@ -5,6 +5,7 @@ using IoTSharp.Test;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.Metrics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -177,6 +178,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
     [InlineData(640, 639)]
     public async Task SonnetMQ_FieldConflict_ConfirmsOnlyProcessedPrefix(int size, int badIndex, bool failRecoveryRule = false)
     {
+        using var observations = ObserveDeliveries(out var counts);
         const string source = "iotsharp.services.datastream.telemetrydata";
         var topic = failRecoveryRule ? source + ".recovery" : source;
         var services = new ServiceCollection();
@@ -256,6 +258,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
                 // 覆盖恢复主题原有的首次重投等待时间，不能重复第一条规则的副作用。
                 await Task.Delay(1500, timeout.Token);
                 Assert.Equal(2, rules.Count);
+                Assert.Empty(counts);
                 Assert.Equal(0, (await client.GetStatsAsync(topic, timeout.Token)).ConsumerOffsets.GetValueOrDefault("iotsharp"));
                 Assert.Equal(0, (await client.GetStatsAsync(topic + ".dlq", timeout.Token)).NextOffset);
                 return;
@@ -263,12 +266,16 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
             for (var attempt = 0; attempt < 300; attempt++)
             {
                 var stats = await client.GetStatsAsync(topic, timeout.Token);
-                if (stats.ConsumerOffsets.GetValueOrDefault("iotsharp") == size)
+                if (stats.ConsumerOffsets.GetValueOrDefault("iotsharp") == size
+                    && counts.GetValueOrDefault("completed") == size - 1 && counts.GetValueOrDefault("dead_lettered") == 1)
                     break;
                 await Task.Delay(100, timeout.Token);
             }
             Assert.Equal(size, (await client.GetStatsAsync(topic, timeout.Token)).ConsumerOffsets["iotsharp"]);
             var dead = Assert.Single(await client.PullAsync(topic + ".dlq", "check", 2, timeout.Token));
+            Assert.Equal(size - 1, counts["completed"]);
+            Assert.Equal(1, counts["dead_lettered"]);
+            Assert.True(counts["retry"] > 0);
             Assert.Equal(badIndex.ToString(), dead.Headers["x-original-offset"]);
             Assert.Equal(badPayload, dead.Payload);
             Assert.Contains("readerStatus", dead.Headers["x-dead-letter-reason"]);
@@ -331,6 +338,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
         bool guardFromRules = false,
         bool expectRecoveryParking = false)
     {
+        using var observations = ObserveDeliveries(out var counts);
         const string topic = "iotsharp.services.datastream.telemetrydata";
         var services = new ServiceCollection();
         services.AddLogging();
@@ -391,6 +399,8 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
             Assert.Equal(0, recoveryStats.ConsumerOffsets.GetValueOrDefault("iotsharp"));
             Assert.Equal(0, (await client.GetStatsAsync(topic + ".errors", timeout.Token)).NextOffset);
             Assert.Equal(0, storage.IndividualWrites);
+            Assert.Equal(expectRecoveryParking ? 1 : 0, counts.GetValueOrDefault("parked"));
+            Assert.Equal(0, counts.GetValueOrDefault("completed"));
 
             // 根据当前测试条件选择对应的验证路径。
             if (!expectRecovery)
@@ -402,7 +412,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
             {
                 var stats = await client.GetStatsAsync(expectRecoveryParking ? topic + ".recovery" : topic, timeout.Token);
                 // 根据当前测试条件选择对应的验证路径。
-                if (stats.ConsumerOffsets.GetValueOrDefault("iotsharp") == 1)
+                if (stats.ConsumerOffsets.GetValueOrDefault("iotsharp") == 1 && counts.GetValueOrDefault("completed") == 1)
                 {
                     Assert.Equal(1, storage.SuccessfulWrites);
                     Assert.Equal(0, (await client.GetStatsAsync(topic + ".errors", timeout.Token)).NextOffset);
@@ -518,6 +528,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
     public async Task SonnetMQ_ConfirmsCompletedTelemetryWithoutReplayingWritesOrSkippingAnOffset(
         bool failFirstAck, bool commitBeforeLostResponse, bool offsetGap)
     {
+        using var observations = ObserveDeliveries(out var counts);
         const string topic = "iotsharp.services.datastream.telemetrydata";
         var timestamp = DateTimeOffset.UtcNow;
         var payload = Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(new PlayloadData
@@ -650,6 +661,9 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
             Assert.Equal(0, Volatile.Read(ref ruleCalls));
             releaseRules.TrySetResult();
             await acknowledgementCompleted.Task.WaitAsync(timeout.Token);
+            // 模拟服务端先提交位点再回包。等待消费者收到成功结果后再取消工作线程。
+            for (int attempt = 0; attempt < 50 && counts.GetValueOrDefault("completed") == 0; attempt++)
+                await Task.Delay(20, timeout.Token);
             Assert.Equal(0, storage.IndividualWrites);
             Assert.Equal(1, Volatile.Read(ref pullsBeforeAck));
             Assert.Equal(failFirstAck ? [(12L, 1, 12), (12L, 1, 12)] : new[] { (12L, 1, 12) }, acknowledgements.ToArray());
@@ -662,6 +676,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
             await worker.StopAsync(shutdown.Token);
             await broker.StopAsync(shutdown.Token);
         }
+        Assert.Equal(3, counts.GetValueOrDefault("completed"));
     }
 
     /// <summary>按载荷切分的各批必须覆盖原连续消息，超大消息单独执行。主队列忽略伪造的恢复身份。</summary>
@@ -701,6 +716,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
     [Fact]
     public async Task SonnetMQ_Recovery_RequiresOriginalTelemetryIdentity()
     {
+        using var observations = ObserveDeliveries(out var counts);
         const string source = "iotsharp.services.datastream.telemetrydata";
         const string topic = source + ".recovery";
         var storage = new RecordingTelemetryStorage();
@@ -724,6 +740,28 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
         Assert.Equal(new[] { $"sonnetmq:telemetry:{source}:42", $"sonnetmq:telemetry:{source}:0" }, rows.Select(m => m.IngestionKey));
         Assert.All(rows, message => Assert.True(message.IsRecoveryReplay));
         Assert.Equal(5, (await client.GetStatsAsync(topic + ".errors", timeout.Token)).NextOffset);
+        Assert.Equal(5, counts["invalid"]);
+        Assert.Equal(2, counts["completed"]);
+    }
+
+    /// <summary>按处理结果收集本例的实际计数，测试程序集禁用用例间并行。</summary>
+    private static MeterListener ObserveDeliveries(out ConcurrentDictionary<string, long> counts)
+    {
+        var results = counts = new ConcurrentDictionary<string, long>();
+        var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, source) =>
+        {
+            if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing" && instrument.Name == "delivery.messages")
+                source.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+        {
+            foreach (var tag in tags)
+                if (tag.Key == "outcome" && tag.Value is string outcome)
+                    results.AddOrUpdate(outcome, count, (_, previous) => previous + count);
+        });
+        listener.Start();
+        return listener;
     }
 
     private ServiceProvider CreateConsumer(RecordingTelemetryStorage storage, int budget)

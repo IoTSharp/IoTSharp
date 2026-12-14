@@ -67,6 +67,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                         return;
                     }
                     progress.NextOffset = next;
+                    progress.RecordAcknowledged(subscription.Kind, offset);
+                    progress.ActiveMessages = null;
                 }
 
                 if (progress.Halted)
@@ -208,6 +210,15 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
 
         if (messages.Count == 0)
             return false;
+
+        var age = subscription.Kind switch
+        {
+            SonnetMqEventKinds.TelemetryData => SonnetMqProcessingMetrics.TelemetryQueueAge,
+            SonnetMqEventKinds.AttributeData => SonnetMqProcessingMetrics.AttributeQueueAge,
+            _ => null
+        };
+        if (age?.Enabled == true)
+            age.Record(Math.Max(0, (DateTimeOffset.UtcNow - messages[0].TimestampUtc).TotalMilliseconds));
 
         if (_options.TelemetryBatchMaxBytes > 0 && !retryingConflict
             && subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery)
@@ -402,6 +413,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         }
 
         await PublishDeadLetterAsync(subscription, message, exception, attempts, cancellationToken);
+        progress.LastMessageInvalid = true;
         progress.Complete(message.Offset);
         _logger.LogError(
             exception,
@@ -474,6 +486,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         }
 
         progress.DeliveryActive = false;
+        progress.ParkedForRecovery = true;
         progress.Complete(messages[^1].Offset);
     }
 
@@ -488,6 +501,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             long next = await AckAsync(subscription, acknowledgedOffset, cancellationToken);
             progress.PendingAck = null;
             progress.NextOffset = next;
+            progress.RecordAcknowledged(subscription.Kind, acknowledgedOffset);
         }
 
         var result = await _client.NackAsync(
@@ -505,6 +519,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 subscription.Topic, progress.DispatchOffset, result.NextOffset);
             return;
         }
+        SonnetMqProcessingMetrics.RecordDelivery(subscription.Kind, result.DeadLettered ? "dead_lettered" : "retry", 1);
+        progress.ActiveMessages = null;
         _logger.LogWarning(
             exception,
             "SonnetMQ event processing failed. The queue will redeliver or dead-letter it. topic={Topic}, offset={Offset}, deliveryAttempt={DeliveryAttempt}, deadLettered={DeadLettered}.",
@@ -542,6 +558,25 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         public IReadOnlyList<SndbMqMessage>? ActiveMessages { get; set; }
         public bool DeliveryActive { get; set; }
         public bool Halted { get; set; }
+        public bool LastMessageInvalid { get; set; }
+        public bool ParkedForRecovery { get; set; }
+
+        /// <summary>ACK 读回成功后仅计一次。末条转入错误队列时，前面完成的消息单独计数。</summary>
+        public void RecordAcknowledged(string kind, long offset)
+        {
+            if (ActiveMessages is { Count: > 0 } messages)
+            {
+                long confirmed = offset - messages[0].Offset + 1;
+                if (LastMessageInvalid)
+                {
+                    SonnetMqProcessingMetrics.RecordDelivery(kind, "invalid", 1);
+                    confirmed--;
+                }
+                SonnetMqProcessingMetrics.RecordDelivery(kind, ParkedForRecovery ? "parked" : "completed", confirmed);
+            }
+            LastMessageInvalid = false;
+            ParkedForRecovery = false;
+        }
 
         public void Complete(long offset)
         {

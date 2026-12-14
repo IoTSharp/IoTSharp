@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Threading;
@@ -14,6 +15,17 @@ internal static class SonnetMqProcessingMetrics
     private static readonly AsyncLocal<bool> InAttributeSaveChanges = new();
 
     internal static readonly Histogram<double> TelemetryPull = Create("telemetry.pull");
+    internal static readonly Histogram<double> TelemetryQueueAge = Create("telemetry.queue_age");
+    internal static readonly Histogram<double> AttributeQueueAge = Create("attribute.queue_age");
+    private static readonly Counter<long> Deliveries = Meter.CreateCounter<long>("delivery.messages", "{message}");
+
+    /// <summary>仅使用固定订阅类型和处理结果，避免设备或位点成为高基数标签。</summary>
+    internal static void RecordDelivery(string kind, string outcome, long count)
+    {
+        if (count > 0 && Deliveries.Enabled)
+            Deliveries.Add(count, new KeyValuePair<string, object>("kind", kind),
+                new KeyValuePair<string, object>("outcome", outcome));
+    }
     internal static readonly Histogram<double> TelemetryBatchDispatch = Create("telemetry.batch.dispatch");
     internal static readonly Histogram<double> TelemetryBatchDecode = Create("telemetry.batch.decode");
     internal static readonly Histogram<double> TelemetrySingleDispatch = Create("telemetry.single.dispatch");

@@ -19,6 +19,7 @@ internal static class SonnetMqProcessingLog
         }
 
         var stages = new ConcurrentDictionary<string, StageWindow>(StringComparer.Ordinal);
+        var counts = new ConcurrentDictionary<(string Kind, string Outcome), DeliveryCount>();
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, source) =>
         {
@@ -26,7 +27,14 @@ internal static class SonnetMqProcessingLog
             {
                 source.EnableMeasurementEvents(instrument, stages.GetOrAdd(instrument.Name, static _ => new StageWindow()));
             }
+            else if (instrument.Meter.Name == SonnetMqProcessingMetrics.MeterName && instrument.Name == "delivery.messages")
+                source.EnableMeasurementEvents(instrument);
         };
+        listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+        {
+            if (tags.Length == 2 && tags[0].Value is string kind && tags[1].Value is string outcome)
+                counts.GetOrAdd((kind, outcome), static _ => new DeliveryCount()).Add(count);
+        });
         listener.SetMeasurementEventCallback<double>(static (_, milliseconds, _, state) =>
         {
             ((StageWindow)state!).Record(milliseconds);
@@ -41,6 +49,14 @@ internal static class SonnetMqProcessingLog
             {
                 var window = Math.Min(WindowSeconds, duration - elapsed);
                 await Task.Delay(TimeSpan.FromSeconds(window), stoppingToken);
+                foreach (var (key, values) in counts)
+                {
+                    long count = values.Take();
+                    if (count > 0)
+                        logger.LogInformation(
+                            "SonnetMQ delivery {Kind} {Outcome} over {WindowSeconds}s. Messages={Messages} Rate={Rate:F2}/s",
+                            key.Kind, key.Outcome, window, count, (double)count / window);
+                }
                 foreach (var (stage, values) in stages)
                 {
                     if (values.TakeSnapshot() is { } sample)
@@ -55,6 +71,13 @@ internal static class SonnetMqProcessingLog
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
+    }
+
+    private sealed class DeliveryCount
+    {
+        private long _count;
+        internal void Add(long value) => Interlocked.Add(ref _count, value);
+        internal long Take() => Interlocked.Exchange(ref _count, 0);
     }
 
     private sealed class StageWindow
