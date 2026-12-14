@@ -664,6 +664,112 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
         }
     }
 
+    /// <summary>按载荷切分的各批必须覆盖原连续消息，超大消息单独执行。主队列忽略伪造的恢复身份。</summary>
+    [Theory]
+    [InlineData(0, "5")]
+    [InlineData(1, "1,1,1,1,1")]
+    [InlineData(2, "2,1,2")]
+    [InlineData(3, "2,1,2")]
+    public async Task SonnetMQ_TelemetryBudget_ConfirmsOnlyDispatchedBytes(int multiple, string batches)
+    {
+        const string topic = "iotsharp.services.datastream.telemetrydata";
+        var storage = new RecordingTelemetryStorage();
+        var deviceId = Guid.NewGuid();
+        byte[] Report(string text) => Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(new PlayloadData
+        {
+            DeviceId = deviceId,
+            ts = DateTime.UnixEpoch,
+            MsgBody = new() { ["state"] = text }
+        }));
+        var small = Report("a");
+        var large = Report(new string('b', 2048));
+        await using var provider = CreateConsumer(storage, multiple * small.Length);
+        var client = provider.GetRequiredService<SndbMqClient>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var headers = new Dictionary<string, string> { ["x-original-topic"] = topic, ["x-original-offset"] = "900" };
+        foreach (var payload in new[] { small, small, large, small, small })
+            await client.PublishAsync(topic, payload, headers, timeout.Token);
+
+        await ConsumeAsync(provider, topic, 5, timeout.Token);
+        Assert.Equal(batches, string.Join(",", storage.Batches.Select(batch => batch.Length)));
+        Assert.Equal(Enumerable.Range(0, 5).Select(i => $"sonnetmq:telemetry:{topic}:{i}"),
+            storage.Batches.SelectMany(batch => batch).Select(message => message.IngestionKey));
+        Assert.All(storage.Batches.SelectMany(batch => batch), message => Assert.False(message.IsRecoveryReplay));
+    }
+
+    /// <summary>缺失、跨主题及非法原始位点都不能作为摄取键，合法历史恢复消息仍能对账。</summary>
+    [Fact]
+    public async Task SonnetMQ_Recovery_RequiresOriginalTelemetryIdentity()
+    {
+        const string source = "iotsharp.services.datastream.telemetrydata";
+        const string topic = source + ".recovery";
+        var storage = new RecordingTelemetryStorage();
+        await using var provider = CreateConsumer(storage, 0);
+        var client = provider.GetRequiredService<SndbMqClient>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        byte[] payload = Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(new PlayloadData
+        {
+            DeviceId = Guid.NewGuid(), MsgBody = new() { ["reading"] = 7 }
+        }));
+        foreach (var (origin, offset) in new[] { (source, "42"), (topic, "43"), (source, "-1"), (source, " +1"),
+            (source, "9223372036854775808"), (source, ""), (source, "0") })
+        {
+            var headers = new Dictionary<string, string> { ["x-original-topic"] = origin };
+            if (offset.Length > 0)
+                headers["x-original-offset"] = offset;
+            await client.PublishAsync(topic, payload, headers, timeout.Token);
+        }
+        await ConsumeAsync(provider, topic, 7, timeout.Token);
+        var rows = storage.Batches.SelectMany(batch => batch).ToArray();
+        Assert.Equal(new[] { $"sonnetmq:telemetry:{source}:42", $"sonnetmq:telemetry:{source}:0" }, rows.Select(m => m.IngestionKey));
+        Assert.All(rows, message => Assert.True(message.IsRecoveryReplay));
+        Assert.Equal(5, (await client.GetStatsAsync(topic + ".errors", timeout.Token)).NextOffset);
+    }
+
+    private ServiceProvider CreateConsumer(RecordingTelemetryStorage storage, int budget)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddEasyCaching(options => options.UseInMemory("CachingUseIn-InMemory"));
+        services.AddSingleton<IStorage>(storage);
+        var health = services.AddHealthChecks();
+        services.AddEventBus(options =>
+        {
+            options.AppSettings = new AppSettings
+            {
+                EventBus = EventBusFramework.SonnetMQ, EventBusMQ = EventBusMQ.SonnetMQ, ConsumerThreadCount = 1
+            };
+            options.EventBusMQ = $"Data Source={Path.Combine(_root, "events")}";
+            options.HealthChecks = health;
+            options.UseSonnetMQ();
+        });
+        services.Configure<SonnetMqEventBusOptions>(options => options.TelemetryBatchMaxBytes = budget);
+        return services.BuildServiceProvider();
+    }
+
+    private static async Task ConsumeAsync(ServiceProvider provider, string topic, long expected, CancellationToken token)
+    {
+        var client = provider.GetRequiredService<SndbMqClient>();
+        var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>());
+        await worker.StartAsync(token);
+        try
+        {
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                var stats = await client.GetStatsAsync(topic, token);
+                if (stats.ConsumerOffsets.GetValueOrDefault("iotsharp") == expected)
+                    return;
+                await Task.Delay(100, token);
+            }
+            Assert.Fail($"Consumer did not reach {expected}.");
+        }
+        finally
+        {
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await worker.StopAsync(shutdown.Token);
+        }
+    }
+
     /// <summary>集中验证 RecordingTelemetryStorage 相关的测试行为。</summary>
     private sealed class RecordingTelemetryStorage()
         : EFStorage(NullLogger<EFStorage>.Instance, null!, Options.Create(new AppSettings()))
@@ -672,6 +778,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
         private int _individualWrites;
 
         public int BatchWrites => Volatile.Read(ref _batchWrites);
+        public ConcurrentQueue<PlayloadData[]> Batches { get; } = new();
         public int IndividualWrites => Volatile.Read(ref _individualWrites);
 
         /// <summary>验证 StoreTelemetryAsync 对应的测试场景。</summary>
@@ -685,6 +792,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
         public override Task<TelemetryBatchStoreResult> StoreTelemetryBatchAsync(IReadOnlyCollection<PlayloadData> messages)
         {
             Interlocked.Increment(ref _batchWrites);
+            Batches.Enqueue(messages.ToArray());
             return Task.FromResult(new TelemetryBatchStoreResult(true, [], messages.Count));
         }
     }

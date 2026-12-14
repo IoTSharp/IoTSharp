@@ -40,9 +40,6 @@ namespace IoTSharp.Services.MQTTControllers
         private readonly ILogger _logger;
         private readonly IServiceScopeFactory _scopeFactor;
         private readonly IPublisher _queue;
-        private readonly IServiceScope _scope;
-        private readonly RawDataGateway _rawData;
-        private readonly KepServerEx _kep;
         public GatewayController(ILogger<GatewayController> logger, IServiceScopeFactory scopeFactor,
             IOptions<AppSettings> options, IPublisher queue
             )
@@ -50,9 +47,6 @@ namespace IoTSharp.Services.MQTTControllers
             _logger = logger;
             _scopeFactor = scopeFactor;
             _queue = queue;
-            _scope = scopeFactor.CreateScope();
-            _rawData = _scope.ServiceProvider.GetService<RawDataGateway>();
-            _kep = _scope.ServiceProvider.GetService<KepServerEx>();
         }
 
         [MqttRoute("telemetry")]
@@ -69,17 +63,18 @@ namespace IoTSharp.Services.MQTTControllers
                 var gateway = GetSessionItem<Device>();
                 var reports = JsonObjectSerializer.Deserialize<Dictionary<string, List<GatewayPlayload>>>(Message.ConvertPayloadToString())
                     ?? throw new FormatException("网关上报为空。");
+                ValidateReports(reports);
+                var targets = await gateway.ResolveGatewayReportTargetsAsync(reports.Keys, _scopeFactor);
                 await _queue.PublishActive(gateway.Id, ActivityStatus.Activity);
                 foreach (var (name, items) in reports)
                 {
-                    var child = gateway.JudgeOrCreateNewDevice(name, _scopeFactor, _logger)
-                        ?? throw new InvalidOperationException("未找到上报的子设备。");
-                    await _queue.PublishActive(child.Id, ActivityStatus.Activity);
+                    var childId = targets[name];
+                    await _queue.PublishActive(childId, ActivityStatus.Activity);
                     foreach (var item in items)
                     {
                         var data = new PlayloadData
                         {
-                            DeviceId = child.Id,
+                            DeviceId = childId,
                             ts = new DateTime(item.Ticks, DateTimeKind.Utc),
                             MsgBody = item.Values,
                             DataSide = DataSide.ClientSide,
@@ -100,6 +95,26 @@ namespace IoTSharp.Services.MQTTControllers
             }
             await Ok();
         }
+
+        /// <summary>先验证整包的名称、测点和 .NET ticks，防止报文尾部格式错误时已创建设备或发布前缀。</summary>
+        private static void ValidateReports(Dictionary<string, List<GatewayPlayload>> reports)
+        {
+            if (reports.Count == 0)
+                throw new FormatException("网关上报缺少设备。");
+            foreach (var (name, items) in reports)
+            {
+                if (string.IsNullOrWhiteSpace(name) || items is not { Count: > 0 })
+                    throw new FormatException("网关上报缺少设备名称或数据项。");
+                foreach (var item in items)
+                {
+                    if (item?.Values is not { Count: > 0 }
+                        || item.Ticks < DateTime.MinValue.Ticks || item.Ticks > DateTime.MaxValue.Ticks
+                        || item.Values.Keys.Any(string.IsNullOrWhiteSpace))
+                        throw new FormatException("网关上报的采集时间或测点无效。");
+                }
+            }
+        }
+
         [MqttRoute("{devname}/connect")]
         public async Task on_connect_bydevname(string devname)
         {
@@ -190,7 +205,9 @@ namespace IoTSharp.Services.MQTTControllers
             {
                 var _dev = GetSessionItem<Device>();
                 await _queue.PublishActive(_dev.Id, ActivityStatus.Activity);
-                var result = await _rawData.ExecuteAsync(_dev, "xml", Message.ConvertPayloadToString());
+                await using var scope = _scopeFactor.CreateAsyncScope();
+                var result = await scope.ServiceProvider.GetRequiredService<RawDataGateway>()
+                    .ExecuteAsync(_dev, "xml", Message.ConvertPayloadToString());
                 _logger.LogInformation($"调用XML网关处理语句返回:{result.Code}-{result.Msg}");
             }
             catch (Exception ex)
@@ -207,7 +224,9 @@ namespace IoTSharp.Services.MQTTControllers
             {
                 var _dev = GetSessionItem<Device>();
                 await _queue.PublishActive(_dev.Id, ActivityStatus.Activity);
-                var result = await _rawData.ExecuteAsync(_dev, "json", Message.ConvertPayloadToString());
+                await using var scope = _scopeFactor.CreateAsyncScope();
+                var result = await scope.ServiceProvider.GetRequiredService<RawDataGateway>()
+                    .ExecuteAsync(_dev, "json", Message.ConvertPayloadToString());
                 _logger.LogInformation($"调用Json网关处理语句返回:{result.Code}-{result.Msg}");
             }
             catch (Exception ex)
@@ -226,7 +245,9 @@ namespace IoTSharp.Services.MQTTControllers
                 if (_dev != null)
                 {
                     await _queue.PublishActive(_dev.Id, ActivityStatus.Activity);
-                    var result = await _kep.ExecuteAsync(_dev, Message.Payload.ToArray());
+                    await using var scope = _scopeFactor.CreateAsyncScope();
+                    var result = await scope.ServiceProvider.GetRequiredService<KepServerEx>()
+                        .ExecuteAsync(_dev, Message.Payload.ToArray());
                     _logger.LogInformation($"调用KepServerEx网关处理语句返回:{result.Code}-{result.Msg}");
                     await Ok();
                 }

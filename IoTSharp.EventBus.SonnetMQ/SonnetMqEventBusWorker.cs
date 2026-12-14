@@ -174,6 +174,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         SonnetMqSubscription subscription, SubscriptionProgress progress, CancellationToken cancellationToken)
     {
         IReadOnlyList<SndbMqMessage> messages;
+        int limit = Math.Max(1, _options.PullBatchSize);
+        bool retryingConflict = progress.ConflictOffset.HasValue && progress.NextOffset == progress.ConflictOffset;
         using (SonnetMqProcessingMetrics.Measure(subscription.Kind switch
         {
             SonnetMqEventKinds.TelemetryData => SonnetMqProcessingMetrics.TelemetryPull,
@@ -185,8 +187,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 subscription.Topic,
                 _options.ConsumerGroup,
                 // 重投期间只取冲突消息，不重复解码整批尚未处理的后缀。
-                progress.ConflictOffset.HasValue && progress.NextOffset == progress.ConflictOffset
-                    ? 1 : Math.Max(1, _options.PullBatchSize),
+                retryingConflict ? 1 : Math.Min(limit, progress.PullLimit),
                 cancellationToken);
         }
         if (progress.NextOffset is long expected && IsOrderedData(subscription))
@@ -208,6 +209,12 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         if (messages.Count == 0)
             return false;
 
+        if (_options.TelemetryBatchMaxBytes > 0 && !retryingConflict
+            && subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery)
+        {
+            messages = LimitTelemetryBatch(messages, progress, limit);
+        }
+
         progress.DeliveryActive = true;
         progress.ActiveMessages = messages;
         progress.DispatchOffset = messages[0].Offset;
@@ -219,6 +226,33 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             await DispatchMessagesIndividuallyAsync(subscription, messages, progress, cancellationToken);
 
         return true;
+    }
+
+    /// <summary>只解码连续前缀。后缀保留在队列，避免在失败恢复时把未处理消息一并转发。</summary>
+    private IReadOnlyList<SndbMqMessage> LimitTelemetryBatch(
+        IReadOnlyList<SndbMqMessage> messages, SubscriptionProgress progress, int maxCount)
+    {
+        long bytes = messages[0].Payload.Length;
+        int count = 1;
+        for (; count < messages.Count; count++)
+        {
+            var next = bytes + messages[count].Payload.Length;
+            if (next > _options.TelemetryBatchMaxBytes)
+                break;
+            bytes = next;
+        }
+
+        // 只在超限时收缩下次拉取量。积压转为小消息后逐步恢复，避免反复拉取大段未确认后缀。
+        if (count < messages.Count || bytes > _options.TelemetryBatchMaxBytes)
+        {
+            // 超大单条之后已看见小消息时，下一次允许试取两条，解码仍受预算约束。
+            bool smallSuffix = count == 1 && messages.Count > 1
+                && messages[1].Payload.Length <= _options.TelemetryBatchMaxBytes / 2;
+            progress.PullLimit = smallSuffix ? 2 : count;
+        }
+        else if (count == progress.PullLimit && bytes <= _options.TelemetryBatchMaxBytes / 2)
+            progress.PullLimit = (int)Math.Min(maxCount, 2L * count);
+        return count == messages.Count ? messages : messages.Take(count).ToArray();
     }
 
     private async Task DispatchMessagesIndividuallyAsync(
@@ -286,7 +320,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             try
             {
                 for (; decoded < payloads.Length; decoded++)
-                    payloads[decoded] = ReadTelemetryData(messages[decoded]);
+                    payloads[decoded] = ReadTelemetryData(subscription, messages[decoded]);
             }
             catch (Exception ex) when (ex is JsonException or InvalidDataException)
             {
@@ -498,6 +532,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
 
     private sealed class SubscriptionProgress
     {
+        public int PullLimit { get; set; } = int.MaxValue;
         public long? PendingAck { get; set; }
         public long? NextOffset { get; set; }
         public long DispatchOffset { get; set; }
@@ -551,22 +586,22 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         return data.MsgBody is not null ? data : throw new InvalidDataException("SonnetMQ data payload has no message body.");
     }
 
-    private static PlayloadData ReadTelemetryData(SndbMqMessage message)
+    /// <summary>主主题只信任当前位点。恢复主题必须能还原原始身份，避免用恢复位点写出第二份数据。</summary>
+    private static PlayloadData ReadTelemetryData(SonnetMqSubscription subscription, SndbMqMessage message)
     {
         var data = ReadData(message);
-        var sourceTopic = message.Topic;
         var sourceOffset = message.Offset;
-        var isRecovery = false;
-        if (message.Headers.TryGetValue("x-original-topic", out var originalTopic)
-            && message.Headers.TryGetValue("x-original-offset", out var originalOffsetText)
-            && long.TryParse(originalOffsetText, out var originalOffset))
+        bool isRecovery = subscription.Kind == SonnetMqEventKinds.TelemetryRecovery;
+        if (isRecovery && (!message.Headers.TryGetValue("x-original-topic", out var originalTopic)
+            || !string.Equals(originalTopic, SonnetMqEventBusTopics.TelemetryData, StringComparison.Ordinal)
+            || !message.Headers.TryGetValue("x-original-offset", out var originalOffsetText)
+            || !long.TryParse(originalOffsetText, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out sourceOffset)))
         {
-            sourceTopic = originalTopic!;
-            sourceOffset = originalOffset;
-            isRecovery = true;
+            throw new InvalidDataException("SonnetMQ telemetry recovery requires the original telemetry topic and offset.");
         }
 
-        data.IngestionKey = BuildTelemetryIngestionKey(sourceTopic, sourceOffset);
+        data.IngestionKey = BuildTelemetryIngestionKey(SonnetMqEventBusTopics.TelemetryData, sourceOffset);
         data.IsRecoveryReplay = isRecovery || (message.Headers.TryGetValue("x-delivery-attempt", out var attempt)
             && int.TryParse(attempt, out var deliveryAttempt)
             && deliveryAttempt > 0);
@@ -577,9 +612,6 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         => subscription.Kind is SonnetMqEventKinds.TelemetryData
             or SonnetMqEventKinds.TelemetryRecovery
             or SonnetMqEventKinds.AttributeData;
-
-    private static string BuildTelemetryIngestionKey(SndbMqMessage message)
-        => BuildTelemetryIngestionKey(message.Topic, message.Offset);
 
     private static string BuildTelemetryIngestionKey(string topic, long offset)
         => TelemetryIngestionKeyPrefix

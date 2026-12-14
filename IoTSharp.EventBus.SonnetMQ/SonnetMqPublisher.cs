@@ -75,14 +75,14 @@ public sealed class SonnetMqPublisher : IPublisher
     public Task PublishConnect(Guid devid, ConnectStatus devicestatus)
         => PublishAsync(SonnetMqEventBusTopics.Connect, new DeviceConnectStatus(devid, devicestatus), devid);
 
+    /// <summary>活动通知确认成功后才开始合并同状态的后续观测。</summary>
     public async Task PublishActive(Guid devid, ActivityStatus activity)
     {
-        var status = await _activeCoalescer.RecordAsync(devid, activity);
-        if (status is not null)
-        {
-            await PublishAsync(SonnetMqEventBusTopics.Active, status, devid);
-        }
+        await _activeCoalescer.PublishAsync(devid, activity, PublishActivityAsync).ConfigureAwait(false);
     }
+
+    private Task PublishActivityAsync(DeviceActivityStatus status)
+        => PublishAsync(SonnetMqEventBusTopics.Active, status, status.DeviceId);
 
     public Task PublishDeviceAlarm(CreateAlarmDto alarmDto)
         => PublishAsync(SonnetMqEventBusTopics.Alarm, alarmDto, DashboardTrendCounters.AlarmDeviceId(alarmDto));

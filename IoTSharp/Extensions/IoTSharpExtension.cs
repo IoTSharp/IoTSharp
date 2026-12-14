@@ -30,6 +30,7 @@ using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using IoTSharp.Extensions.X509;
 using IoTSharp.Storage;
 using ShardingCore;
@@ -352,9 +353,7 @@ namespace IoTSharp
                         var subdev = from cd in gw.Children where cd.Name == devname select cd;
                         if (!subdev.Any())
                         {
-                            devicedatato = new Device() { Id = Guid.NewGuid(), Name = devname, DeviceType = DeviceType.Device, Tenant = gw.Tenant, Customer = gw.Customer, Owner = gw, Timeout = 300 };
-                            gw.Children.Add(devicedatato);
-                            _dbContext.AfterCreateDevice(devicedatato);
+                            devicedatato = PrepareGatewayChild(_dbContext, gw, devname);
                             changed = true;
                             _logger.LogInformation($"网关 {gw.Id}-{gw.Name}在线.添加了子设备{devicedatato.Name}");
                         }
@@ -376,6 +375,65 @@ namespace IoTSharp
                 }
             }
             return devicedatato;
+        }
+
+        /// <summary>按完整上报包一次加载当前网关的绑定，按原名称返回设备 ID，仅为不存在的名称创建子设备。</summary>
+        /// <remarks>会话副本可能不含租户及客户标识，必须以数据库中的网关和归属关系为准。</remarks>
+        internal static async Task<IReadOnlyDictionary<string, Guid>> ResolveGatewayReportTargetsAsync(
+            this Device session, IReadOnlyCollection<string> names, IServiceScopeFactory scopeFactory)
+        {
+            if (session.Deleted || session.Id == Guid.Empty)
+                throw new InvalidOperationException("上报设备不可用。");
+            if (session.DeviceType != DeviceType.Gateway || names.All(name => name == "me"))
+                return names.ToDictionary(name => name, _ => session.Id, StringComparer.Ordinal);
+
+            using var scope = scopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var gateway = await context.Gateway.AsTracking()
+                .Include(g => g.Tenant).Include(g => g.Customer).Include(g => g.Children)
+                .FirstOrDefaultAsync(g => g.Id == session.Id && !g.Deleted);
+            if (gateway?.Tenant is not { Deleted: false } || gateway.Customer is not { Deleted: false }
+                || (session.TenantId.HasValue && session.TenantId != gateway.TenantId)
+                || (session.CustomerId.HasValue && session.CustomerId != gateway.CustomerId))
+                throw new InvalidOperationException("网关或所属租户、客户不可用。");
+
+            var requested = names.ToHashSet(StringComparer.Ordinal);
+            var targets = new Dictionary<string, Guid>(names.Count, StringComparer.Ordinal);
+            if (requested.Remove("me"))
+                targets.Add("me", gateway.Id);
+            foreach (var child in gateway.Children)
+            {
+                if (!requested.Contains(child.Name))
+                    continue;
+                if (child.Deleted || child.TenantId != gateway.TenantId || child.CustomerId != gateway.CustomerId
+                    || !targets.TryAdd(child.Name, child.Id))
+                    throw new InvalidOperationException("网关子设备归属异常或名称不唯一。");
+            }
+
+            var changed = false;
+            foreach (var name in names)
+            {
+                if (targets.ContainsKey(name))
+                    continue;
+                targets.Add(name, PrepareGatewayChild(context, gateway, name).Id);
+                changed = true;
+            }
+            if (changed)
+                await context.SaveChangesAsync();
+            return targets;
+        }
+
+        /// <summary>为已核对归属的网关准备新设备、凭据和默认属性，由调用方统一提交。</summary>
+        private static Device PrepareGatewayChild(ApplicationDbContext context, Gateway gateway, string name)
+        {
+            var child = new Device
+            {
+                Id = Guid.NewGuid(), Name = name, DeviceType = DeviceType.Device,
+                Tenant = gateway.Tenant, Customer = gateway.Customer, Owner = gateway, Timeout = 300
+            };
+            gateway.Children.Add(child);
+            context.AfterCreateDevice(child);
+            return child;
         }
 
         internal static void UseTelemetryStorage(this IApplicationBuilder app)

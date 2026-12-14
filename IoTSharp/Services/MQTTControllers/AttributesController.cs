@@ -96,7 +96,7 @@ namespace IoTSharp.Services.MQTTControllers
                 await _queue.PublishAttributeData(new PlayloadData
                 {
                     DeviceId = device.Id,
-                    MsgBody = decode(),
+                    MsgBody = decode() ?? throw new FormatException("设备属性上报为空。"),
                     DataSide = DataSide.ClientSide,
                     DataCatalog = DataCatalog.AttributeData
                 });

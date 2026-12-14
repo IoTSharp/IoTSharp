@@ -330,7 +330,10 @@ namespace IoTSharp
                     case EventBusFramework.SonnetMQ:
                         opt.UseSonnetMQ();
                         services.Configure<SonnetMqEventBusOptions>(options =>
-                            options.ProcessingDiagnosticsSeconds = Configuration.GetValue<int>("SonnetMQ:ProcessingDiagnosticsSeconds"));
+                        {
+                            options.ProcessingDiagnosticsSeconds = Configuration.GetValue<int>("SonnetMQ:ProcessingDiagnosticsSeconds");
+                            options.TelemetryBatchMaxBytes = Configuration.GetValue<int>("SonnetMQ:TelemetryBatchMaxBytes");
+                        });
                         break;
                     case EventBusFramework.CAP:
                     default:

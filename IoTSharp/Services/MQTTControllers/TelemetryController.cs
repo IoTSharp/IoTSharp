@@ -80,7 +80,7 @@ namespace IoTSharp.Services.MQTTControllers
                 await _queue.PublishTelemetryData(new PlayloadData
                 {
                     DeviceId = device.Id,
-                    MsgBody = decode(),
+                    MsgBody = decode() ?? throw new FormatException("设备遥测上报为空。"),
                     DataSide = DataSide.ClientSide,
                     DataCatalog = DataCatalog.TelemetryData
                 });

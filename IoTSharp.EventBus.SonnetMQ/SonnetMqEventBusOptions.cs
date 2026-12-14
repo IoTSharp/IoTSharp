@@ -8,6 +8,9 @@ public sealed class SonnetMqEventBusOptions
 
     public int PullBatchSize { get; set; } = 256;
 
+    /// <summary>遥测单次解码的载荷字节预算。零沿用条数限制，超大单条独立处理。</summary>
+    public int TelemetryBatchMaxBytes { get; set; }
+
     public int IdleDelayMilliseconds { get; set; } = 100;
 
     public int ActiveCoalesceDefaultSeconds { get; set; } = 300;

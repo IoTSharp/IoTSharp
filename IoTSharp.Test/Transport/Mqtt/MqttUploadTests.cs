@@ -8,6 +8,7 @@ using IoTSharp.Contracts;
 using IoTSharp.Data;
 using IoTSharp.EventBus;
 using IoTSharp.Test.Devices;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using MQTTnet.AspNetCore.Routing.Testing;
 using Xunit;
@@ -17,6 +18,96 @@ namespace IoTSharp.Test.Transport.Mqtt;
 /// <summary>在实际 MQTT 路由中验证设备和网关上报的入队确认。</summary>
 public sealed class MqttUploadTests
 {
+    /// <summary>后缀无效时整包拒绝，网关不能提前报告活动或将正常前缀发布给消费者。</summary>
+    [Theory]
+    [InlineData("gateway/telemetry", """{"a":[{"values":{"k":1}}],"b":[{"ts":-1,"values":{"k":2}}]}""")]
+    [InlineData("gateway/attributes", """{"a":[{"values":{"k":1}},{"ts":3155378976000000000,"values":{"k":2}}]}""")]
+    [InlineData("gateway/attributes", """{"a":[{"values":{"k":1}},{"values":null}]}""")]
+    [InlineData("gateway/telemetry", """{"a":[{"values":{"k":1}}],"b":null}""")]
+    [InlineData("gateway/telemetry", """{"a":[{"values":{"k":1}},null]}""")]
+    [InlineData("gateway/telemetry", """{"a":[{"values":{"k":1}}]," ":[{"values":{"k":2}}]}""")]
+    [InlineData("gateway/attributes", """{"a":[{"values":{"k":1}},{"values":{}}]}""")]
+    [InlineData("devices/me/telemetry", "null")]
+    [InlineData("devices/me/telemetry", "  ")]
+    public async Task Upload_InvalidPayload_RejectsBeforePublishing(string topic, string payload)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var queue = new ControlledPublisher();
+        queue.Confirmation.SetResult();
+        using var host = MqttRoutingTestHost.Create(services =>
+        {
+            ControlledPublisher.AddDeviceDatabase(services);
+            services.AddSingleton<IPublisher>(queue);
+            services.AddIoTSharpMqttServer(new MqttBrokerSetting());
+        });
+        var result = await host.InvokeControllerAsync(MqttTestMessages.Create(topic, payload),
+            sessionItems: new Dictionary<string, object> { [nameof(Device)] = new Device { Name = "meter-A" } },
+            cancellationToken: timeout.Token);
+
+        Assert.True(result.IsMatched);
+        Assert.False(result.InterceptingPublishContext.ProcessPublish);
+        Assert.Empty(queue.Reports);
+        if (topic.StartsWith("gateway/", StringComparison.Ordinal))
+            Assert.Empty(queue.Activities);
+    }
+
+    /// <summary>只复用当前网关名下、区分大小写的已绑定设备，新增子设备沿用原凭据和默认属性流程。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GatewayTargets_OnlyUseOwnedChildrenAndRejectWrongTenant(bool invalidTenant)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var services = new ServiceCollection();
+        ControlledPublisher.AddDeviceDatabase(services);
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var tenant = new Tenant { Name = "tenant-A" };
+        var customer = new Customer { Name = "customer-A", Tenant = tenant };
+        var child = new Device
+        {
+            Name = "Meter", Tenant = invalidTenant ? new Tenant { Name = "tenant-B" } : tenant, Customer = customer
+        };
+        var gateway = new Gateway
+        {
+            Name = "gateway", DeviceType = DeviceType.Gateway, Tenant = tenant, Customer = customer, Children = [child]
+        };
+        var other = new Gateway
+        {
+            Name = "other", DeviceType = DeviceType.Gateway, Tenant = tenant, Customer = customer,
+            Children = [new Device { Name = "meter", Tenant = tenant, Customer = customer }]
+        };
+        context.Gateway.AddRange(gateway, other);
+        await context.SaveChangesAsync(timeout.Token);
+        context.ChangeTracker.Clear();
+        var session = new Device { Id = gateway.Id, DeviceType = DeviceType.Gateway };
+        var factory = provider.GetRequiredService<IServiceScopeFactory>();
+        var names = new[] { "meter", "me", "Meter" };
+        if (invalidTenant)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                session.ResolveGatewayReportTargetsAsync(names, factory).WaitAsync(timeout.Token));
+            Assert.Equal(4, await context.Device.CountAsync(timeout.Token));
+            return;
+        }
+
+        var ids = await session.ResolveGatewayReportTargetsAsync(names, factory).WaitAsync(timeout.Token);
+        Assert.Equal(gateway.Id, ids["me"]);
+        Assert.Equal(child.Id, ids["Meter"]);
+        Assert.NotEqual(other.Children[0].Id, ids["meter"]);
+        var created = await context.Device.Include(d => d.Owner)
+            .SingleAsync(d => d.Id == ids["meter"], timeout.Token);
+        Assert.Equal(gateway.Id, created.Owner.Id);
+        Assert.Equal(tenant.Id, created.TenantId);
+        Assert.Equal(customer.Id, created.CustomerId);
+        Assert.True(await context.DeviceIdentities.AnyAsync(i => i.DeviceId == created.Id, timeout.Token));
+        Assert.True(await context.AttributeLatest.AnyAsync(x => x.DeviceId == created.Id && x.KeyName == "CreateDateTime", timeout.Token));
+        var repeated = await session.ResolveGatewayReportTargetsAsync(names, factory).WaitAsync(timeout.Token);
+        Assert.Equal(created.Id, repeated["meter"]);
+        Assert.Equal(5, await context.Device.CountAsync(timeout.Token));
+    }
+
     /// <summary>发布尚未结束时阻止路由返回，失败时禁止转发原始报文及继续发布网关后缀。</summary>
     [Theory]
     [InlineData("devices/me/telemetry", DataCatalog.TelemetryData, true)]
