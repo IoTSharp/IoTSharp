@@ -25,6 +25,7 @@ public sealed class IoTSharpTestProfile
     public bool PersistQuartzJobs { get; init; }
     public int MqttBrokerPort { get; init; } = 1883;
     public MqttBrokerSetting? MqttTls { get; init; }
+    public string? CertificateStateDirectory { get; init; }
     public int CoapPort { get; init; } = 5683;
 
     public string? MainConnectionString { get; init; }
@@ -89,7 +90,13 @@ public sealed class IoTSharpTestProfile
             settings["MqttBroker:CAPrivateKeyFile"] = tls.CAPrivateKeyFile;
             settings["MqttBroker:CertificateFile"] = tls.CertificateFile;
             settings["MqttBroker:PrivateKeyFile"] = tls.PrivateKeyFile;
+            settings["MqttBroker:EnableSm2Certificates"] = tls.EnableSm2Certificates.ToString();
+            settings["MqttBroker:Sm2CACertificateFile"] = tls.Sm2CACertificateFile;
+            settings["MqttBroker:Sm2CAPrivateKeyFile"] = tls.Sm2CAPrivateKeyFile;
         }
+
+        if (CertificateStateDirectory is { } certificateDirectory)
+            settings["Certificate:StateDirectory"] = certificateDirectory;
 
         // 根据当前测试条件选择对应的验证路径。
         if (!string.IsNullOrWhiteSpace(CachingUseRedisHosts))

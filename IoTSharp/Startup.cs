@@ -79,7 +79,7 @@ namespace IoTSharp
             services.Configure<AppSettings>(setting =>
             {
                 Configuration.Bind(setting);
-                certificateSettings.Apply(setting.MqttBroker);
+                setting.MqttBroker = settings.MqttBroker;
             });
             var healthChecksUI = services.AddHealthChecksUI(setup =>
             {

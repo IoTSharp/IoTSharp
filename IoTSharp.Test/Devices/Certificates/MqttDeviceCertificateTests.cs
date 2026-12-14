@@ -6,7 +6,6 @@ using IoTSharp.Data;
 using IoTSharp.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using MQTTnet;
 using MQTTnet.Diagnostics.Logger;
 using System;
@@ -26,26 +25,27 @@ namespace IoTSharp.Test.Devices.Certificates;
 /// <summary>通过真实 MQTT TLS 端口验证设备证书登录及吊销。</summary>
 public sealed class MqttDeviceCertificateTests
 {
-    [Fact(Timeout = 45000)]
-    public async Task IssuedRsaCertificate_AuthenticatesAndRecordsUse_ThenRevocationRejectsReconnect()
+    [Fact(Timeout = 75000)]
+    public async Task EnableTlsByDomain_PersistsAcrossRestart_AndEnforcesCertificateRevocation()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(65));
         var token = timeout.Token;
         await using var app = new AppFixture();
         var directory = app.CreateDataDirectory();
         var ca = new MqttBrokerSetting
         {
-            EnableTls = true,
+            EnableTls = false,
             EnableSm2Certificates = false,
             BindAddress = IPAddress.Loopback.ToString(),
             DomainName = "mqtts://127.0.0.1",
             CACertificateFile = Path.Combine(directory, "ca.crt"),
             CAPrivateKeyFile = Path.Combine(directory, "ca.key"),
             CertificateFile = Path.Combine(directory, "broker.crt"),
-            PrivateKeyFile = Path.Combine(directory, "broker.key")
+            PrivateKeyFile = Path.Combine(directory, "broker.key"),
+            Sm2CACertificateFile = Path.Combine(directory, "sm2.crt"),
+            Sm2CAPrivateKeyFile = Path.Combine(directory, "sm2.key")
         };
-        var initialized = CertificatesController.InitializeRootCertificates(ca, ca.BindAddress, NullLogger.Instance);
-        Assert.Equal((int)ApiCode.Success, initialized.Code);
+        var certificateDirectory = Path.Combine(directory, "internal-tls");
 
         using (var reservation = new TcpListener(IPAddress.Loopback, 0))
         {
@@ -63,6 +63,7 @@ public sealed class MqttDeviceCertificateTests
             BlobStorageConnectionString = $"disk://path={Path.Combine(directory, "BlobStorage")}",
             MqttBrokerPort = 0,
             MqttTls = ca,
+            CertificateStateDirectory = certificateDirectory,
             CoapPort = 0
         }, services =>
         {
@@ -77,7 +78,27 @@ public sealed class MqttDeviceCertificateTests
             services.AddSingleton<IMqttNetLogger>(logger);
         });
 
+        const string overviewPath = "/api/Certificates/Overview";
+        using (var setup = app.CreateClient())
+        {
+            await app.LoginAsync(setup);
+            var before = await setup.GetFromJsonAsync<ApiResult<CertificateOverviewDto>>(overviewPath, token);
+            Assert.True(before?.Data?.Root.CanEnable);
+            using var enabledResponse = await setup.PostAsJsonAsync("/api/Certificates/EnableTls", new { domain = "LOCALHOST." }, token);
+            var enabled = await enabledResponse.Content.ReadFromJsonAsync<ApiResult<CertificateTlsSettingsDto>>(token);
+            Assert.Equal((int)ApiCode.Success, enabled?.Code);
+            Assert.Equal("mqtts://localhost", enabled?.Data?.Domain);
+            var pending = await setup.GetFromJsonAsync<ApiResult<CertificateOverviewDto>>(overviewPath, token);
+            Assert.True(pending?.Data?.Root.RestartRequired);
+            Assert.False(pending?.Data?.Root.Enabled);
+        }
+
+        await app.RestartApplicationForTestAsync();
         using var http = app.CreateClient();
+        await app.LoginAsync(http);
+        var active = await http.GetFromJsonAsync<ApiResult<CertificateOverviewDto>>(overviewPath, token);
+        Assert.True(active?.Data?.Root.Enabled);
+        Assert.False(active?.Data?.Root.RestartRequired);
         var deviceResult = await app.CreateDeviceAsync(http, "MQTT certificate integration fixture");
         Assert.Equal((int)ApiCode.Success, deviceResult.Code);
         var device = Assert.IsType<Device>(deviceResult.Data);
@@ -93,12 +114,12 @@ public sealed class MqttDeviceCertificateTests
         Assert.True(DeviceCertificateStore.TryRead(identity.IdentityValue, out var material));
         using var pem = X509Certificate2.CreateFromPem(material.PublicKey, material.PrivateKey);
         using var cert = X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), null);
-        using var trust = X509Certificate2.CreateFromPem(await File.ReadAllTextAsync(ca.CACertificateFile, token));
+        using var trust = X509Certificate2.CreateFromPem(await File.ReadAllTextAsync(Path.Combine(certificateDirectory, "ca.crt"), token));
         Assert.Equal(fingerprint, cert.Thumbprint);
 
         var options = new MqttClientOptionsBuilder()
             .WithClientId($"cert-e2e-{device.Id:N}")
-            .WithTcpServer(ca.BindAddress, ca.TlsPort)
+            .WithTcpServer("localhost", ca.TlsPort)
             .WithTlsOptions(tls => tls.UseTls()
                 .WithSslProtocols(SslProtocols.Tls12)
                 .WithTrustChain(new X509Certificate2Collection(trust))

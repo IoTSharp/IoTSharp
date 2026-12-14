@@ -21,13 +21,11 @@
 				:closable="false"
 				show-icon
 			/>
-			<el-alert v-if="canManage && overview?.root.canEnable" title="内部 TLS 尚未启用。输入平台域名后，系统会生成内部 CA 和 MQTT Broker 证书，并在服务重启后启用加密监听。" type="warning" show-icon :closable="false" class="tls-enable-alert">
-				<template #default>
-					<div class="tls-enable-form">
-						<el-input v-model="tlsDomain" maxlength="253" placeholder="例如 mqtts.iotsharp.online" aria-label="内部 TLS 平台域名" />
-						<el-button type="warning" :loading="tlsEnabling" :disabled="!tlsDomain.trim()" @click="enableTls">按域名启用内部 TLS</el-button>
-					</div>
-				</template>
+			<el-alert v-if="canManage && overview?.root.canEnable" title="按域名启用 MQTT 内部 TLS" type="warning" show-icon :closable="false" class="tls-enable-alert">
+				<form class="tls-enable-form" @submit.prevent="enableTls">
+					<el-input v-model="tlsDomain" maxlength="253" placeholder="例如 iotsharp.online" aria-label="MQTT 服务域名" :disabled="busy" />
+					<el-button type="warning" native-type="submit" :loading="tlsEnabling" :disabled="busy || !tlsDomain.trim()">启用内部 TLS</el-button>
+				</form>
 			</el-alert>
 			<el-skeleton v-else-if="!overview" :rows="5" animated />
 			<section v-if="overview" class="certificate-grid" aria-label="证书管理概览">
@@ -208,7 +206,7 @@ const targetLoading = ref(false);
 const targetLoadFailed = ref(false);
 const targetId = ref('');
 const issueProfile = ref('');
-const tlsDomain = ref('');
+const tlsDomain = ref(window.location.hostname);
 const tlsEnabling = ref(false);
 const targets = ref<CertificateTarget[]>([]);
 let targetRequestId = 0;
@@ -232,6 +230,7 @@ const rootExpired = computed(() => {
 });
 const rootStatus = computed(() => {
 	const root = overview.value?.root;
+	if (root?.restartRequired) return '配置已保存，待重启';
 	if (!root?.enabled) return '内部 TLS 未启用';
 	if (!root.initialized) return '等待初始化';
 	return rootExpired.value ? '已过期' : '已初始化';
@@ -311,18 +310,21 @@ async function initializeRoot() {
 }
 
 async function enableTls() {
-	if (!canManage.value || !tlsDomain.value.trim() || tlsEnabling.value) return;
-	await ElMessageBox.confirm('系统会按该域名生成内部 CA 和 MQTT Broker 证书，服务重启后开始使用内部 TLS。是否继续？', '启用内部 TLS', {
-		type: 'warning', confirmButtonText: '启用', cancelButtonText: '取消',
+	const domain = tlsDomain.value.trim();
+	if (!overview.value?.root.canEnable || !domain || busy.value) return;
+	await mutate(async () => {
+		await ElMessageBox.confirm(`将为 ${domain} 配置 MQTT Broker 证书。内部 TLS 在 IoTSharp 服务重启后生效。`, '启用内部 TLS', {
+			type: 'warning', confirmButtonText: '启用', cancelButtonText: '取消',
+		});
+		tlsEnabling.value = true;
+		try {
+			const response = await enableCertificateTls(domain);
+			ElMessage.success(response.msg);
+			await load();
+		} finally {
+			tlsEnabling.value = false;
+		}
 	});
-	tlsEnabling.value = true;
-	try {
-		const response = await enableCertificateTls(tlsDomain.value.trim());
-		ElMessage.success(response.msg || '内部 TLS 已启用，请重启服务');
-		await load();
-	} finally {
-		tlsEnabling.value = false;
-	}
 }
 
 function openIssueDialog() {

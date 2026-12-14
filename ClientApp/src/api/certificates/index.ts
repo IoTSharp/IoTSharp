@@ -12,6 +12,7 @@ export interface CertificateRootSummary {
 	initialized: boolean;
 	canInitialize: boolean;
 	canEnable: boolean;
+	restartRequired: boolean;
 	domain?: string;
 	subject?: string;
 	issuer?: string;
@@ -86,7 +87,7 @@ export function initializeCertificateRoot() {
 }
 
 export function enableCertificateTls(domain: string) {
-	return request<unknown, { data: { enabled: boolean; domain: string; restartRequired: boolean } }>({
+	return request<unknown, { msg: string; data: { enabled: boolean; domain: string; restartRequired: boolean } }>({
 		url: '/api/Certificates/EnableTls',
 		method: 'post',
 		data: { domain },

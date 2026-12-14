@@ -24,7 +24,10 @@ public sealed class SystemCertificateSettings(IConfiguration configuration)
         }
 
         broker.EnableTls = saved.EnableTls;
-        ApplyPersistentPaths(broker);
+        if (!saved.UseConfiguredPaths)
+        {
+            ApplyPersistentPaths(broker);
+        }
         if (!string.IsNullOrWhiteSpace(saved.DomainName))
         {
             broker.DomainName = saved.DomainName;
@@ -43,15 +46,18 @@ public sealed class SystemCertificateSettings(IConfiguration configuration)
     }
 
     /// <summary>持久化域名和内部 TLS 开关。</summary>
-    public void Save(bool enableTls, string domainName)
+    public void Save(string domainName, bool useConfiguredPaths)
     {
         lock (_gate)
         {
-            Directory.CreateDirectory(_directory);
+            if (OperatingSystem.IsWindows())
+                Directory.CreateDirectory(_directory);
+            else
+                Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var temporary = Path.Combine(_directory, $"mqtt-tls-{Guid.NewGuid():N}.tmp");
             try
             {
-                File.WriteAllText(temporary, JsonSerializer.Serialize(new CertificateSettingsState(enableTls, domainName)));
+                File.WriteAllText(temporary, JsonSerializer.Serialize(new CertificateSettingsState(true, domainName, useConfiguredPaths)));
                 File.Move(temporary, SettingsPath, overwrite: true);
             }
             finally
@@ -64,7 +70,7 @@ public sealed class SystemCertificateSettings(IConfiguration configuration)
         }
     }
 
-    private CertificateSettingsState Read()
+    internal CertificateSettingsState Read()
     {
         lock (_gate)
         {
@@ -84,5 +90,5 @@ public sealed class SystemCertificateSettings(IConfiguration configuration)
         }
     }
 
-    private sealed record CertificateSettingsState(bool EnableTls, string DomainName);
+    internal sealed record CertificateSettingsState(bool EnableTls, string DomainName, bool UseConfiguredPaths = false);
 }

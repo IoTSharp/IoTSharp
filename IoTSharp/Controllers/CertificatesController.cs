@@ -192,60 +192,96 @@ namespace IoTSharp.Controllers
         [Authorize(Roles = nameof(UserRole.SystemAdmin))]
         public ApiResult<CertificateTlsSettingsDto> EnableTls([FromBody] CertificateTlsEnableRequest request)
         {
-            if (!TryNormalizeDomain(request?.Domain, Request.Host.Host, out var domain))
+            if (!TryNormalizeDomain(request.Domain, out var domain))
             {
-                return new ApiResult<CertificateTlsSettingsDto>(ApiCode.InValidData, "请输入有效的平台域名", null);
+                return new ApiResult<CertificateTlsSettingsDto>(ApiCode.InValidData, "请输入有效的 MQTT 服务域名，例如 iotsharp.online", null);
             }
 
             var broker = _settings.MqttBroker;
-            var oldEnabled = broker.EnableTls;
-            var oldDomain = broker.DomainName;
-            _certificateSettings.ApplyPersistentPaths(broker);
-            broker.EnableTls = true;
-            broker.DomainName = domain;
-            var initialized = InitializeRootCertificates(broker, Request.Host.Host, _logger);
-            if (initialized.Code != (int)ApiCode.Success && initialized.Code != (int)ApiCode.AlreadyExists)
+            lock (RootInitializationGate)
             {
-                broker.EnableTls = oldEnabled;
-                broker.DomainName = oldDomain;
-                return new ApiResult<CertificateTlsSettingsDto>((ApiCode)initialized.Code, initialized.Msg, null);
-            }
-
-            try
-            {
-                _certificateSettings.Save(true, domain);
-                return new ApiResult<CertificateTlsSettingsDto>(ApiCode.Success, "内部 TLS 已启用，请重启服务使 MQTT TLS 监听器生效", new CertificateTlsSettingsDto
+                var saved = _certificateSettings.Read();
+                if (saved is { EnableTls: true } && saved.DomainName != domain)
                 {
-                    Enabled = true,
-                    Domain = domain,
-                    RestartRequired = true
-                });
-            }
-            catch (Exception ex)
-            {
-                broker.EnableTls = oldEnabled;
-                broker.DomainName = oldDomain;
-                _logger.LogError(ex, "保存内部 TLS 配置失败");
-                return new ApiResult<CertificateTlsSettingsDto>(ApiCode.Exception, "内部 TLS 配置保存失败，请检查服务状态", null);
+                    return new ApiResult<CertificateTlsSettingsDto>(ApiCode.AlreadyExists, "已保存其他域名。请先按现有证书轮换流程更新 Broker 证书。", null);
+                }
+
+                if (broker.TlsPort is < 1 or > 65535 || broker.TlsPort == broker.Port)
+                {
+                    return new ApiResult<CertificateTlsSettingsDto>(ApiCode.InValidData, "请为 MQTT TLS 配置独立的有效端口", null);
+                }
+
+                var useConfiguredPaths = saved?.UseConfiguredPaths ?? (!IsMissing(RsaCertificatePaths(broker))
+                    || broker.EnableSm2Certificates && !IsMissing(Sm2CertificatePaths(broker)));
+                var pending = new MqttBrokerSetting
+                {
+                    EnableTls = true,
+                    DomainName = domain,
+                    EnableSm2Certificates = broker.EnableSm2Certificates,
+                    CACertificateFile = broker.CACertificateFile,
+                    CAPrivateKeyFile = broker.CAPrivateKeyFile,
+                    CertificateFile = broker.CertificateFile,
+                    PrivateKeyFile = broker.PrivateKeyFile,
+                    Sm2CACertificateFile = broker.Sm2CACertificateFile,
+                    Sm2CAPrivateKeyFile = broker.Sm2CAPrivateKeyFile
+                };
+                if (!useConfiguredPaths)
+                {
+                    _certificateSettings.ApplyPersistentPaths(pending);
+                }
+
+                try
+                {
+                    var host = new Uri(domain).IdnHost;
+                    if (!IsMissing(RsaCertificatePaths(pending)) && !HasValidRsaCertificates(pending, host))
+                    {
+                        return new ApiResult<CertificateTlsSettingsDto>(ApiCode.InValidData, "现有 Broker 证书无效或不覆盖该域名", null);
+                    }
+                    var initialized = InitializeRootCertificates(pending, host, _logger);
+                    if (initialized.Code != (int)ApiCode.Success && (initialized.Code != (int)ApiCode.AlreadyExists
+                        || pending.EnableSm2Certificates && !HasValidSm2Authority(pending)))
+                    {
+                        return new ApiResult<CertificateTlsSettingsDto>((ApiCode)initialized.Code, initialized.Msg, null);
+                    }
+
+                    _certificateSettings.Save(domain, useConfiguredPaths);
+                    var restartRequired = !broker.EnableTls || broker.DomainName != domain
+                        || initialized.Code == (int)ApiCode.Success;
+                    return new ApiResult<CertificateTlsSettingsDto>(ApiCode.Success,
+                        restartRequired ? "内部 TLS 配置已保存，重启 IoTSharp 服务后生效" : "内部 TLS 已配置", new CertificateTlsSettingsDto
+                        {
+                            Enabled = true,
+                            Domain = domain,
+                            RestartRequired = restartRequired
+                        });
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "保存内部 TLS 配置失败");
+                    return new ApiResult<CertificateTlsSettingsDto>(ApiCode.Exception, "内部 TLS 配置保存失败，请检查证书和服务状态", null);
+                }
             }
         }
 
-        private static bool TryNormalizeDomain(string value, string fallbackHost, out string normalized)
+        internal static bool TryNormalizeDomain(string? value, out string normalized)
         {
             normalized = null;
-            var candidate = string.IsNullOrWhiteSpace(value) ? fallbackHost : value.Trim();
-            if (!candidate.Contains("://", StringComparison.Ordinal))
-            {
-                candidate = $"mqtts://{candidate}";
-            }
-            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri)
-                || uri.HostNameType == UriHostNameType.Unknown
-                || string.IsNullOrWhiteSpace(uri.Host))
+            var candidate = value?.Trim().TrimEnd('.');
+            if (string.IsNullOrEmpty(candidate)
+                || Uri.CheckHostName(candidate) != UriHostNameType.Dns
+                || !Uri.TryCreate($"mqtts://{candidate}", UriKind.Absolute, out var uri))
             {
                 return false;
             }
 
-            normalized = $"mqtts://{uri.Host}";
+            var host = uri.IdnHost.ToLowerInvariant();
+            if (host.Length > 253 || host.Split('.').Any(label => label.Length is < 1 or > 63
+                || label[0] == '-' || label[^1] == '-' || label.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')))
+            {
+                return false;
+            }
+
+            normalized = $"mqtts://{host}";
             return true;
         }
 
@@ -446,6 +482,9 @@ namespace IoTSharp.Controllers
         private CertificateRootSummaryDto BuildRootSummary()
         {
             var broker = _settings.MqttBroker;
+            var saved = _certificateSettings.Read();
+            var restartRequired = saved is { EnableTls: true }
+                && (!broker.EnableTls || !string.Equals(broker.DomainName, saved.DomainName, StringComparison.OrdinalIgnoreCase));
             var rsaPaths = RsaCertificatePaths(broker);
             var sm2Paths = Sm2CertificatePaths(broker);
             using var certificate = LoadPublicCertificate(broker.CACertificateFile);
@@ -463,8 +502,9 @@ namespace IoTSharp.Controllers
                 Enabled = broker.EnableTls,
                 Initialized = rsaFilesValid && (!broker.EnableSm2Certificates || sm2Ready),
                 CanInitialize = User.IsInRole(nameof(UserRole.SystemAdmin)) && canInitialize,
-                CanEnable = User.IsInRole(nameof(UserRole.SystemAdmin)) && !broker.EnableTls,
-                Domain = broker.DomainName,
+                CanEnable = User.IsInRole(nameof(UserRole.SystemAdmin)) && !broker.EnableTls && !restartRequired,
+                RestartRequired = restartRequired,
+                Domain = saved?.DomainName ?? broker.DomainName,
                 Subject = certificate?.Subject,
                 Issuer = certificate?.Issuer,
                 Thumbprint = certificate?.Thumbprint,
@@ -568,11 +608,12 @@ namespace IoTSharp.Controllers
             }
         }
 
-        private static bool HasValidRsaCertificates(MqttBrokerSetting broker)
+        private static bool HasValidRsaCertificates(MqttBrokerSetting broker, string? host = null)
         {
             using var authority = X509Certificate2.CreateFromPemFile(broker.CACertificateFile, broker.CAPrivateKeyFile);
             using var server = X509Certificate2.CreateFromPemFile(broker.CertificateFile, broker.PrivateKeyFile);
             return authority.HasPrivateKey && server.HasPrivateKey
+                && (host == null || server.MatchesHostname(host, allowWildcards: false, allowCommonName: false))
                 && authority.Extensions.OfType<X509BasicConstraintsExtension>().Any(extension => extension.CertificateAuthority);
         }
 
@@ -674,7 +715,7 @@ namespace IoTSharp.Controllers
 
     public sealed class CertificateTlsEnableRequest
     {
-        [MaxLength(256)] public string? Domain { get; set; }
+        [Required, MaxLength(253)] public string Domain { get; set; }
     }
 
     public sealed class CertificateTlsSettingsDto
@@ -718,6 +759,7 @@ namespace IoTSharp.Controllers
         public bool Initialized { get; set; }
         public bool CanInitialize { get; set; }
         public bool CanEnable { get; set; }
+        public bool RestartRequired { get; set; }
         public string Domain { get; set; }
         public string Subject { get; set; }
         public string Issuer { get; set; }
