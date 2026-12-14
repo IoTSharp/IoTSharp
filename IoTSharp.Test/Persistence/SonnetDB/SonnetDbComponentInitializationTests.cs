@@ -764,7 +764,79 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
         return listener;
     }
 
-    private ServiceProvider CreateConsumer(RecordingTelemetryStorage storage, int budget)
+    /// <summary>设备 B 先结束时也不能越过仍在执行的 A。任一设备失败后等待在途规则，不确认或重放整批。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SonnetMQ_ParallelRules_ConfirmOnlyAfterAllDevicesFinish(bool fail)
+    {
+        const string topic = "iotsharp.services.datastream.telemetrydata";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var token = timeout.Token;
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var releaseA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deviceB = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var seen = new ConcurrentQueue<(Guid Device, EventType Kind)>();
+        var storage = new RecordingTelemetryStorage();
+        await using var provider = CreateConsumer(storage, 0, options =>
+        {
+            options.TelemetryRuleConcurrency = 2;
+            options.RunRules = async (id, _, kind) =>
+            {
+                seen.Enqueue((id, kind));
+                if (id == a && kind == EventType.Telemetry)
+                    await releaseA.Task.WaitAsync(token);
+                if (id == b && kind == EventType.TelemetryArray)
+                {
+                    deviceB.TrySetResult();
+                    if (fail)
+                        throw SonnetDbWriteRecovery.AfterTelemetryStorageWrites(new IOException("rule write unknown"));
+                }
+            };
+        });
+        var client = provider.GetRequiredService<SndbMqClient>();
+        // 失败场景只保留两条在途消息，避免把回调内的信号误当成调度器已经观察到失败。
+        // 失败后停止派发后缀由 TelemetryRuleDispatcherTests 的同步故障用例验证。
+        foreach (var id in fail ? new[] { a, b } : new[] { a, b, a })
+            await client.PublishAsync(topic, Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(
+                new PlayloadData { DeviceId = id, MsgBody = new() { ["value"] = 42 } })), cancellationToken: token);
+
+        var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>());
+        await worker.StartAsync(token);
+        try
+        {
+            await deviceB.Task.WaitAsync(token);
+            Assert.Equal(1, storage.BatchWrites);
+            Assert.Single(seen.Where(e => e.Device == a));
+            Assert.Equal(0, (await client.GetStatsAsync(topic, token)).ConsumerOffsets.GetValueOrDefault("iotsharp"));
+            releaseA.TrySetResult();
+            for (int attempt = 0; attempt < 80; attempt++)
+            {
+                var offset = (await client.GetStatsAsync(topic, token)).ConsumerOffsets.GetValueOrDefault("iotsharp");
+                if (fail ? seen.Count >= 4 : offset == 3)
+                    break;
+                await Task.Delay(50, token);
+            }
+            if (fail)
+                await Task.Delay(300, token);
+            Assert.Equal(fail ? 0 : 3, (await client.GetStatsAsync(topic, token)).ConsumerOffsets.GetValueOrDefault("iotsharp"));
+            Assert.Equal(1, storage.BatchWrites);
+            Assert.Equal(0, (await client.GetStatsAsync(topic + ".recovery", token)).NextOffset);
+            Assert.Equal(0, (await client.GetStatsAsync(topic + ".dlq", token)).NextOffset);
+            var pair = new[] { EventType.Telemetry, EventType.TelemetryArray };
+            Assert.Equal(fail ? pair : pair.Concat(pair), seen.Where(e => e.Device == a).Select(e => e.Kind));
+            Assert.Equal(pair, seen.Where(e => e.Device == b).Select(e => e.Kind));
+        }
+        finally
+        {
+            releaseA.TrySetResult();
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await worker.StopAsync(shutdown.Token);
+        }
+    }
+
+    private ServiceProvider CreateConsumer(RecordingTelemetryStorage storage, int budget, Action<EventBusOption>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -777,6 +849,7 @@ public sealed class SonnetDbComponentInitializationTests : IDisposable
             {
                 EventBus = EventBusFramework.SonnetMQ, EventBusMQ = EventBusMQ.SonnetMQ, ConsumerThreadCount = 1
             };
+            configure?.Invoke(options);
             options.EventBusMQ = $"Data Source={Path.Combine(_root, "events")}";
             options.HealthChecks = health;
             options.UseSonnetMQ();

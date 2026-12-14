@@ -20,7 +20,8 @@ namespace IoTSharp.TaskActions
             _queue = queue;
         }
 
-        public override Task<TaskActionOutput> ExecuteAsync(TaskActionInput param)
+        /// <summary>消息已获发布确认后才允许后续规则继续执行。</summary>
+        public override async Task<TaskActionOutput> ExecuteAsync(TaskActionInput param)
         {
             var result = new TaskActionOutput() { DynamicOutput = new { code = ApiCode.Success, msg = "OK" } };
             try
@@ -28,14 +29,18 @@ namespace IoTSharp.TaskActions
                 var msg = new PlayloadData() { MsgBody = JsonNodeParser.ParseNode(param.Input)?.ToDictionary(), DataCatalog = DataCatalog.AttributeData, DataSide = DataSide.ClientSide, DeviceId = param.DeviceId };
                 if (msg.DeviceId != Guid.Empty && msg.MsgBody?.Count > 0)
                 {
-                    _queue.PublishAttributeData(msg);
+                    await _queue.PublishAttributeData(msg);
+                    result.ExecutionStatus = true;
                 }
+                else
+                    throw new InvalidOperationException("设备或上报数据为空。");
             }
             catch (Exception ex)
             {
-                result.DynamicOutput = new { code = ApiCode.Exception, msg = ex.Message };
+                result.ExecutionInfo = $"发布未确认 ({ex.GetType().Name})";
+                result.DynamicOutput = new { code = ApiCode.Exception, msg = result.ExecutionInfo };
             }
-            return Task.FromResult(result);
+            return result;
         }
     }
 }

@@ -10,8 +10,10 @@ internal static class SonnetDbWriteRecovery
     internal const string TelemetryStoragePartial = "sql_write_recovery_required_telemetry_storage";
     internal const string TelemetryRulesRejected = "sql_write_recovery_required_telemetry_rules";
     private static readonly AsyncLocal<bool> Enabled = new();
+    private static readonly AsyncLocal<CancellationToken> StopDispatch = new();
 
-    internal static Scope Enable() => new(Enabled.Value);
+    internal static Scope Enable(CancellationToken cancellationToken = default) => new(Enabled.Value, cancellationToken);
+    internal static CancellationToken DispatchToken => StopDispatch.Value;
 
     internal static bool IsEnabled => Enabled.Value;
 
@@ -89,12 +91,20 @@ internal static class SonnetDbWriteRecovery
     {
         private readonly bool _previous;
 
-        internal Scope(bool previous)
+        private readonly CancellationToken _previousToken;
+
+        internal Scope(bool previous, CancellationToken cancellationToken)
         {
             _previous = previous;
+            _previousToken = StopDispatch.Value;
+            StopDispatch.Value = cancellationToken;
             Enabled.Value = true;
         }
 
-        public void Dispose() => Enabled.Value = _previous;
+        public void Dispose()
+        {
+            StopDispatch.Value = _previousToken;
+            Enabled.Value = _previous;
+        }
     }
 }

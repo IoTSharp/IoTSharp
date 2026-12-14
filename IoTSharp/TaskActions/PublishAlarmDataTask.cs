@@ -20,19 +20,22 @@ namespace IoTSharp.TaskActions
             _queue = queue;
         }
 
-        public override Task<TaskActionOutput> ExecuteAsync(TaskActionInput param)
+        /// <summary>等待告警发布完成，发布失败时向执行引擎返回失败状态。</summary>
+        public override async Task<TaskActionOutput> ExecuteAsync(TaskActionInput param)
         {
             var result = new TaskActionOutput() { DynamicOutput = param.DynamicInput, ExecutionStatus = true, ExecutionInfo = "" };
             try
             {
                 var dto = JsonObjectSerializer.Deserialize<CreateAlarmDto>(param.Input);
-                _queue.PublishDeviceAlarm(dto);
+                await _queue.PublishDeviceAlarm(dto ?? throw new InvalidOperationException("告警数据为空。"));
             }
             catch (Exception ex)
             {
-                result.DynamicOutput = new { DynamicOutput = param.DynamicInput, ExecutionStatus = false, ExecutionInfo = ex.Message };
+                result.ExecutionStatus = false;
+                result.ExecutionInfo = $"告警发布未确认 ({ex.GetType().Name})";
+                result.DynamicOutput = new { DynamicOutput = param.DynamicInput, ExecutionStatus = false, result.ExecutionInfo };
             }
-            return Task.FromResult(result);
+            return result;
         }
     }
 }

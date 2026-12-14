@@ -51,7 +51,11 @@ internal sealed class ControlledPublisher : IPublisher
     public Task PublishCreateDevice(Guid devid) => throw new NotSupportedException();
     public Task PublishDeleteDevice(Guid devid) => throw new NotSupportedException();
     public Task PublishConnect(Guid devid, ConnectStatus devicestatus) => throw new NotSupportedException();
-    public Task PublishDeviceAlarm(CreateAlarmDto alarmDto) => throw new NotSupportedException();
+    public Task PublishDeviceAlarm(CreateAlarmDto alarmDto)
+    {
+        Started.TrySetResult();
+        return Confirmation.Task;
+    }
 
     private sealed class TestModelBuilderOptions : IDataBaseModelBuilderOptions
     {

@@ -244,19 +244,32 @@ namespace IoTSharp.EventBus
             }
 
             using var rules = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryRules);
-            foreach (var msg in messages)
+            var concurrency = SonnetDbWriteRecovery.IsEnabled && _eventBusOption.EventBus == EventBusFramework.SonnetMQ
+                ? _eventBusOption.TelemetryRuleConcurrency : 1;
+            try
             {
-                var result = msg.ToDictionary()
-                    .Select(kp =>
-                    {
-                        var telemetry = new TelemetryData { DateTime = msg.ts, DeviceId = msg.DeviceId, KeyName = kp.Key, DataSide = msg.DataSide };
-                        telemetry.FillKVToMe(kp);
-                        return telemetry;
-                    });
-                var array = result.Select(t => new TelemetryDataDto() { DateTime = t.DateTime, DataType = t.Type, KeyName = t.KeyName, Value = t.ToObject() }).ToList();
-                ExpandoObject exps = array.ToDynamic();
-                await RunTelemetryRulesAfterStorageAsync(msg.DeviceId, exps, array);
+                await TelemetryRuleDispatcher.RunAsync(messages, concurrency, RunStoredTelemetryRulesAsync,
+                    SonnetDbWriteRecovery.DispatchToken);
             }
+            catch (Exception ex) when (concurrency > 1 && !SonnetDbWriteRecovery.DispatchToken.IsCancellationRequested)
+            {
+                // 其他设备可能已经产生外部副作用。不能将规则中的存储异常当作原始批次存储失败重放。
+                throw SonnetDbWriteRecovery.AfterTelemetryRulesRejected(ex);
+            }
+        }
+
+        /// <summary>同一消息的对象和数组两类规则按原顺序执行。</summary>
+        private Task RunStoredTelemetryRulesAsync(PlayloadData msg)
+        {
+            var values = msg.ToDictionary();
+            var rows = new List<TelemetryDataDto>(values.Count);
+            foreach (var pair in values)
+            {
+                var point = new TelemetryData { DateTime = msg.ts, DeviceId = msg.DeviceId, KeyName = pair.Key, DataSide = msg.DataSide };
+                point.FillKVToMe(pair);
+                rows.Add(new TelemetryDataDto { DateTime = point.DateTime, DataType = point.Type, KeyName = point.KeyName, Value = point.ToObject() });
+            }
+            return RunTelemetryRulesAfterStorageAsync(msg.DeviceId, rows.ToDynamic(), rows);
         }
 
         /// <summary>执行已完成存储的遥测规则。规则阶段的写入门禁不能触发整条消息重写。</summary>

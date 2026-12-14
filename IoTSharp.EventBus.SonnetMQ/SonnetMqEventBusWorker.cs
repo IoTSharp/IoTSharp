@@ -344,7 +344,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var recovery = SonnetDbWriteRecovery.Enable();
+                using var recovery = SonnetDbWriteRecovery.Enable(cancellationToken);
                 using var scope = _scopeFactory.CreateScope();
                 var subscriber = scope.ServiceProvider.GetRequiredService<ISubscriber>();
                 await subscriber.StoreTelemetryDataBatch(new ArraySegment<PlayloadData>(payloads, 0, decoded));

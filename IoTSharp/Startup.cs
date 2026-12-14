@@ -328,6 +328,8 @@ namespace IoTSharp
                 switch (settings.EventBus)
                 {
                     case EventBusFramework.SonnetMQ:
+                        opt.TelemetryRuleConcurrency = Math.Clamp(
+                            Configuration.GetValue<int>("SonnetMQ:TelemetryRuleConcurrency", 1), 1, 16);
                         opt.UseSonnetMQ();
                         services.Configure<SonnetMqEventBusOptions>(options =>
                         {

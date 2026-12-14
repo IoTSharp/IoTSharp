@@ -33,7 +33,6 @@ namespace IoTSharp.FlowRuleEngine
         private readonly ILogger<FlowRuleProcessor> _logger;
         private readonly AppSettings _setting;
         private readonly IEasyCachingProvider _caching;
-        private readonly IServiceProvider _sp;
         private readonly TaskExecutorHelper _helper;
         private readonly int _maximumiteration = 1000;
 
@@ -45,7 +44,6 @@ namespace IoTSharp.FlowRuleEngine
             _logger = logger;
             _setting = options.Value;
             _caching = factory.GetCachingProvider(_hc_Caching);
-            _sp = _scopeFactor.CreateScope().ServiceProvider;
             _helper = helper;
         }
 
@@ -377,13 +375,13 @@ namespace IoTSharp.FlowRuleEngine
 
                                         if (!string.IsNullOrEmpty(flow.NodeProcessClass))
                                         {
-                                            TaskAction executor = _helper.CreateInstanceByTypeName(flow.NodeProcessClass);
+                                            var executor = _helper.FindActionType(flow.NodeProcessClass);
                                             if (executor != null)
                                             {
                                                 try
                                                 {
                                                     //执行器入口 Input上一个节点向当前节点的传参，DeviceId设备编号，ExecutorConfig当前节点在设计时的配置内容
-                                                    var result = await executor.ExecuteAsync(new TaskActionInput()
+                                                    var result = await _helper.ExecuteScopedAsync(executor, new TaskActionInput()
                                                     {
                                                         Input = taskoperation.Data,
                                                         DeviceId = deviceId,
@@ -423,8 +421,9 @@ namespace IoTSharp.FlowRuleEngine
 
                                     case "python":
                                         {
-                                            using (var pse = _sp.GetRequiredService<PythonScriptEngine>())
+                                            await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                             {
+                                                var pse = actionScope.ServiceProvider.GetRequiredService<PythonScriptEngine>();
                                                 try
                                                 {
                                                     string result = pse.Do(scriptsrc, taskoperation.Data);
@@ -443,8 +442,9 @@ namespace IoTSharp.FlowRuleEngine
 
                                     case "sql":
                                         {
-                                            using (var pse = _sp.GetRequiredService<SQLEngine>())
+                                            await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                             {
+                                                var pse = actionScope.ServiceProvider.GetRequiredService<SQLEngine>();
                                                 try
                                                 {
                                                     string result = pse.Do(scriptsrc, taskoperation.Data);
@@ -465,8 +465,9 @@ namespace IoTSharp.FlowRuleEngine
                                     case "lua":
                                         {
 
-                                            using (var lua = _sp.GetRequiredService<LuaScriptEngine>())
+                                            await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                             {
+                                                var lua = actionScope.ServiceProvider.GetRequiredService<LuaScriptEngine>();
                                                 try
                                                 {
                                                     string result = lua.Do(scriptsrc, taskoperation.Data);
@@ -487,8 +488,9 @@ namespace IoTSharp.FlowRuleEngine
                                     case "javascript":
                                         {
 
-                                            using (var js = _sp.GetRequiredService<JavaScriptEngine>())
+                                            await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                             {
+                                                var js = actionScope.ServiceProvider.GetRequiredService<JavaScriptEngine>();
                                                 try
                                                 {
                                                     string result = js.Do(scriptsrc, taskoperation.Data);
@@ -509,8 +511,9 @@ namespace IoTSharp.FlowRuleEngine
 
                                     case "csharp":
                                         {
-                                            using (var js = _sp.GetRequiredService<CSharpScriptEngine>())
+                                            await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                             {
+                                                var js = actionScope.ServiceProvider.GetRequiredService<CSharpScriptEngine>();
 
                                                 try
                                                 {
@@ -760,12 +763,12 @@ namespace IoTSharp.FlowRuleEngine
 
                             if (!string.IsNullOrEmpty(flow.NodeProcessClass))
                             {
-                                TaskAction executor = _helper.CreateInstanceByTypeName(flow.NodeProcessClass);
+                                var executor = _helper.FindActionType(flow.NodeProcessClass);
                                 if (executor != null)
                                 {
                                     try
                                     {
-                                        var result = await executor.ExecuteAsync(new TaskActionInput()
+                                        var result = await _helper.ExecuteScopedAsync(executor, new TaskActionInput()
                                         {
                                             Input = data,
                                             ExecutorConfig = flow.NodeProcessParams,
@@ -787,8 +790,9 @@ namespace IoTSharp.FlowRuleEngine
 
                         case "python":
                             {
-                                using (var pse = _sp.GetRequiredService<PythonScriptEngine>())
+                                await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                 {
+                                    var pse = actionScope.ServiceProvider.GetRequiredService<PythonScriptEngine>();
                                     string result = pse.Do(scriptsrc, data);
                                     obj = JsonObjectSerializer.DeserializeUntyped(result);
                                 }
@@ -797,8 +801,9 @@ namespace IoTSharp.FlowRuleEngine
 
                         case "sql":
                             {
-                                using (var pse = _sp.GetRequiredService<SQLEngine>())
+                                await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                 {
+                                    var pse = actionScope.ServiceProvider.GetRequiredService<SQLEngine>();
                                     string result = pse.Do(scriptsrc, data);
                                     obj = JsonObjectSerializer.DeserializeUntyped(result);
                                 }
@@ -808,8 +813,9 @@ namespace IoTSharp.FlowRuleEngine
 
                         case "lua":
                             {
-                                using (var lua = _sp.GetRequiredService<LuaScriptEngine>())
+                                await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                 {
+                                    var lua = actionScope.ServiceProvider.GetRequiredService<LuaScriptEngine>();
                                     string result = lua.Do(scriptsrc, data);
                                     obj = JsonObjectSerializer.DeserializeUntyped(result);
                                 }
@@ -818,8 +824,9 @@ namespace IoTSharp.FlowRuleEngine
 
                         case "javascript":
                             {
-                                using (var js = _sp.GetRequiredService<JavaScriptEngine>())
+                                await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                 {
+                                    var js = actionScope.ServiceProvider.GetRequiredService<JavaScriptEngine>();
                                     string result = js.Do(scriptsrc, data);
                                     obj = JsonObjectSerializer.DeserializeUntyped(result);
                                 }
@@ -828,8 +835,9 @@ namespace IoTSharp.FlowRuleEngine
 
                         case "csharp":
                             {
-                                using (var js = _sp.GetRequiredService<CSharpScriptEngine>())
+                                await using (var actionScope = _scopeFactor.CreateAsyncScope())
                                 {
+                                    var js = actionScope.ServiceProvider.GetRequiredService<CSharpScriptEngine>();
                                     string result = js.Do(scriptsrc, data);
                                     obj = JsonObjectSerializer.DeserializeUntyped(result);
                                 }

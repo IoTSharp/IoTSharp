@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SonnetDbSourceRoot Condition="'$(SonnetDbSourceRoot)' == ''">D:\source\SonnetDB</SonnetDbSourceRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <Compile Include="..\IoTSharp.Data.TimeSeries\SonnetDbPointReceiptBatch.cs" Link="SonnetDbPointReceiptBatch.cs" />
+    <ProjectReference Include="$(SonnetDbSourceRoot)\src\SonnetDB\SonnetDB.csproj"
+                      Condition="'$(SonnetDbSourceRoot)' == 'D:\source\SonnetDB'" />
+  </ItemGroup>
+
+  <Target Name="CheckSonnetDbSourceRoot" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(SonnetDbSourceRoot)' != 'D:\source\SonnetDB' or !Exists('$(SonnetDbSourceRoot)\src\SonnetDB\SonnetDB.csproj')"
+           Text="该联调项目仅使用 D:\source\SonnetDB 中的服务端。" />
+  </Target>
+</Project>

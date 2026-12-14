@@ -23,6 +23,9 @@ namespace IoTSharp.EventBus
 
         public RunRulesEventHander RunRules = (_, _, _) => Task.CompletedTask;
 
+        /// <summary>SonnetMQ 在遥测存储确认后允许同时执行规则的设备数。默认串行，最大 16。</summary>
+        public int TelemetryRuleConcurrency { get; set; } = 1;
+
         /// <summary>检查当前遥测批次能否省略内置规则查找。</summary>
         public Func<IReadOnlyCollection<PlayloadData>, Task<bool>>? HasNoTelemetryRulesAsync { get; set; }
 #pragma warning restore CS8618 // 在退出构造函数时，不可为 null 的字段必须包含非 null 值。请考虑声明为可以为 null。
