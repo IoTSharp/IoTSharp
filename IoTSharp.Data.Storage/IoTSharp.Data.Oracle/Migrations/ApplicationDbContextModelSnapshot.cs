@@ -932,6 +932,53 @@ namespace IoTSharp.Data.Oracle.Migrations
                     b.ToTable("InboxMessages");
                 });
 
+            modelBuilder.Entity("IoTSharp.Data.IntegrationApplication", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("RAW(16)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TIMESTAMP(7)");
+
+                    b.Property<Guid>("CredentialVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("RAW(16)");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("RAW(16)");
+
+                    b.Property<DateTime?>("DisabledAtUtc")
+                        .HasColumnType("TIMESTAMP(7)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("NVARCHAR2(100)");
+
+                    b.Property<DateTime?>("RotatedAtUtc")
+                        .HasColumnType("TIMESTAMP(7)");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("NVARCHAR2(64)");
+
+                    b.Property<string>("SecretHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("NVARCHAR2(64)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("RAW(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CustomerId", "CreatedAtUtc")
+                        .HasDatabaseName("IX_IntegrationApps_Owner");
+
+                    b.ToTable("IntegrationApplications");
+                });
+
             modelBuilder.Entity("IoTSharp.Data.PersonalProfile", b =>
                 {
                     b.Property<string>("UserId")

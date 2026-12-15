@@ -18,6 +18,7 @@ using Microsoft.Extensions.Logging.EventLog;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using IoTSharp.Services;
+using IoTSharp.Services.Integrations;
 
 namespace IoTSharp
 {
@@ -27,6 +28,23 @@ namespace IoTSharp
         public static async Task<int> Main(string[] args)
         {
             InitializeProcessPaths();
+            if (args.Length > 0 && args[0] == "--bootstrap-laneboss")
+            {
+                // 只构建依赖容器，不启动 Web、MQTT 或消息消费者，不在引导时自动迁移。
+                using var deadline = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(60));
+                try
+                {
+                    using var host = CreateHostBuilder(Array.Empty<string>())
+                        .ConfigureLogging(logging => logging.ClearProviders()).Build();
+                    using var scope = host.Services.CreateScope();
+                    return await LaneBossBootstrap.RunAsync(scope.ServiceProvider, args, deadline.Token);
+                }
+                catch (Exception)
+                {
+                    Console.Error.WriteLine("LaneBoss 本地初始化未完成，请核对配置、应用记录与密文文件。");
+                    return 1;
+                }
+            }
             if (args.Length == 1 && args[0] == "--online-demo-reset")
             {
                 using var maintenanceHost = CreateHostBuilder(Array.Empty<string>()).Build();

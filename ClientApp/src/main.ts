@@ -17,14 +17,13 @@ import timezone from 'dayjs/plugin/timezone';
 import { initializeUiTheme } from '/@/theme/themes';
 import { NextLoading } from '/@/utils/loading';
 import { Session } from '/@/utils/storage';
+import { integrationSettingsPath, secureIntegrationOrigin } from '/@/utils/integrationSettings';
 
 initializeUiTheme();
 const app = createApp(App);
 
 directive(app);
 app.use(ElementPlus, { locale: zhCn });
-app.use(pinia).use(router).use(i18n);
-setupRouteFeatureGuards(app, router);
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -45,4 +44,12 @@ const bootstrap = async () => {
 	}
 };
 
-void bootstrap();
+// 直接打开不安全的管理页时，在路由初始化请求个人信息之前即停止，避免附带登录令牌。
+if (location.hash.split(/[?#]/)[1]?.replace(/\/+$/, '').toLowerCase() === integrationSettingsPath && !secureIntegrationOrigin()) {
+	document.getElementById('app')!.textContent = i18n.global.t('message.integrations.https');
+	NextLoading.done();
+} else {
+	app.use(pinia).use(router).use(i18n);
+	setupRouteFeatureGuards(app, router);
+	void bootstrap();
+}

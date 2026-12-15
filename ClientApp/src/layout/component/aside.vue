@@ -9,6 +9,10 @@
 					<Vertical :menuList="menuList" :expanded="drawer" @navigate="$emit('navigate')" />
 				</el-scrollbar>
 				<nav v-if="themeConfig.layout === 'defaults'" class="layout-aside__account" :class="{ 'layout-aside__account--compact': !drawer && themeConfig.isCollapse }" :aria-label="$t('message.personalCenter.navigation')">
+					<RouterLink v-if="settingsRole" :to="integrationSettingsPath" :title="$t('message.integrations.' + settingsRole)" :aria-label="$t('message.integrations.' + settingsRole)" @click="$emit('navigate')">
+						<el-icon><Setting /></el-icon>
+						<span>{{ $t('message.integrations.' + settingsRole) }}</span>
+					</RouterLink>
 					<RouterLink to="/profile" :title="$t('message.personalCenter.profile')" :aria-label="$t('message.personalCenter.profile')" @click="$emit('navigate')">
 						<el-icon><User /></el-icon>
 						<span>{{ $t('message.personalCenter.profile') }}</span>
@@ -25,7 +29,8 @@
 
 <script lang="ts">
 import { toRefs, reactive, computed, watch, getCurrentInstance, onBeforeMount, onUnmounted, defineComponent } from 'vue';
-import { Message, User } from '@element-plus/icons-vue';
+import { Message, Setting, User } from '@element-plus/icons-vue';
+import { integrationSettingsPath, integrationSettingsRole } from '/@/utils/integrationSettings';
 import { storeToRefs } from 'pinia';
 import pinia from '/@/stores/index';
 import { useRoutesList } from '/@/stores/routesList';
@@ -36,7 +41,7 @@ import Vertical from '/@/layout/navMenu/vertical.vue';
 
 export default defineComponent({
 	name: 'layoutAside',
-	components: { Logo, Vertical, Message, User },
+	components: { Logo, Vertical, Message, Setting, User },
 	props: { drawer: Boolean },
 	emits: ['navigate'],
 	setup(props) {
@@ -166,6 +171,8 @@ export default defineComponent({
 		});
 
 		return {
+			settingsRole: computed(integrationSettingsRole),
+			integrationSettingsPath,
 			setCollapseStyle,
 			setShowLogo,
 			themeConfig,

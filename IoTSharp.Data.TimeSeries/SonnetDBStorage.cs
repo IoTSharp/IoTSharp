@@ -14,7 +14,7 @@ using DataType = IoTSharp.Contracts.DataType;
 
 namespace IoTSharp.Storage
 {
-    public class SonnetDBStorage : IStorage
+    public partial class SonnetDBStorage : IStorage
     {
         private const string DefaultMeasurement = nameof(TelemetryData);
         private const int DefaultSchemaCacheLimit = 4096;

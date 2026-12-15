@@ -1,5 +1,9 @@
 <template>
 	<nav class="account-nav" :aria-label="t('message.personalCenter.navigation')">
+		<RouterLink v-if="settingsRole" :to="integrationSettingsPath" class="account-nav__link account-nav__link--profile">
+			<el-icon aria-hidden="true"><Setting /></el-icon>
+			{{ t('message.integrations.' + settingsRole) }}
+		</RouterLink>
 		<RouterLink to="/profile" class="account-nav__link account-nav__link--profile">
 			<el-icon aria-hidden="true"><User /></el-icon>
 			{{ t('message.personalCenter.profile') }}
@@ -12,15 +16,19 @@
 </template>
 
 <script setup lang="ts">
-import { Message, User } from '@element-plus/icons-vue';
+import { Message, Setting, User } from '@element-plus/icons-vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { integrationSettingsPath, integrationSettingsRole } from '/@/utils/integrationSettings';
 
 const { t } = useI18n();
+const settingsRole = computed(integrationSettingsRole);
 </script>
 
 <style scoped lang="scss">
 .account-nav {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 8px;
 	margin-bottom: 8px;
 	border-bottom: 1px solid var(--iotsharp-border, #dfe7e4);

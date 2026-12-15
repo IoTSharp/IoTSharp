@@ -1,4 +1,5 @@
 import { RouteRecordRaw } from 'vue-router';
+import { integrationSettingsPath, integrationSettingsRole } from '/@/utils/integrationSettings';
 
 declare module 'vue-router' {
 	interface RouteMeta {
@@ -43,6 +44,17 @@ export const dynamicRoutes: Array<RouteRecordRaw> = [
 ];
 
 export const personalCenterRoutes: Array<RouteRecordRaw> = [
+	{
+		path: integrationSettingsPath,
+		name: 'integration-applications',
+		component: () => import('/@/views/profile/integrations.vue'),
+		beforeEnter: () => integrationSettingsRole() ? true : '/401',
+		meta: {
+			title: 'message.integrations.apps',
+			isHide: true,
+			isKeepAlive: false,
+		},
+	},
 	{
 		path: '/profile',
 		name: 'profile',

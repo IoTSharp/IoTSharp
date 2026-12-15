@@ -1002,6 +1002,53 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                     b.ToTable("InboxMessages");
                 });
 
+            modelBuilder.Entity("IoTSharp.Data.IntegrationApplication", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("STRING");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("DATETIME2");
+
+                    b.Property<Guid>("CredentialVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("STRING");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("STRING");
+
+                    b.Property<DateTime?>("DisabledAtUtc")
+                        .HasColumnType("DATETIME2");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("STRING");
+
+                    b.Property<DateTime?>("RotatedAtUtc")
+                        .HasColumnType("DATETIME2");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("SecretHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("STRING");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("STRING");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CustomerId", "CreatedAtUtc")
+                        .HasDatabaseName("IX_IntegrationApps_Owner");
+
+                    b.ToTable("IntegrationApplications");
+                });
+
             modelBuilder.Entity("IoTSharp.Data.PersonalProfile", b =>
                 {
                     b.Property<string>("UserId")

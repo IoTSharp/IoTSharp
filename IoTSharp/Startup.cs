@@ -17,6 +17,7 @@ using IoTSharp.Interpreter;
 using IoTSharp.McpTools;
 using IoTSharp.Services;
 using IoTSharp.Services.Coap;
+using IoTSharp.Services.Integrations;
 using IoTSharp.TaskActions;
 using IoTSharp.Storage;
 using Jdenticon.AspNetCore;
@@ -194,6 +195,7 @@ namespace IoTSharp
                 }; ;
             });
 
+            services.AddIntegrationApplications();
             var allowedCorsOrigins = settings.AllowedCorsOrigins
                 .Where(origin => !string.IsNullOrWhiteSpace(origin))
                 .Select(origin => origin.Trim().TrimEnd('/'))
@@ -459,8 +461,14 @@ namespace IoTSharp
 
             if ((env.IsDevelopment() || !env.IsEnvironment("Production")) && !env.IsEnvironment("Test"))
             {
-                app.UseRin();
-                app.UseRinMvcSupport();
+                // 开发诊断不捕获 OAuth 请求头和包含一次性密钥的管理响应。
+                app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/oauth2")
+                    && !ctx.Request.Path.StartsWithSegments("/api/IntegrationApplications")
+                    && !ctx.Request.Path.StartsWithSegments("/api/v1/integrations"), branch =>
+                {
+                    branch.UseRin();
+                    branch.UseRinMvcSupport();
+                });
                 app.UseDeveloperExceptionPage();
                 app.UseRinDiagnosticsHandler();
             }
@@ -476,6 +484,7 @@ namespace IoTSharp
 
             app.UseRouting();
             app.UseCors();
+            app.UseRateLimiter();
             app.UseAuthentication();
             app.UseAuthorization();
             app.UseDefaultFiles();

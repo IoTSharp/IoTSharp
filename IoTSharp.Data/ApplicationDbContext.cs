@@ -52,6 +52,15 @@ namespace IoTSharp.Data
             personalProfile.Property(profile => profile.DisplayName).HasMaxLength(80);
             personalProfile.Property(profile => profile.Introduction).HasMaxLength(300);
 
+            var integration = modelBuilder.Entity<IntegrationApplication>();
+            integration.Property(app => app.Id).ValueGeneratedNever();
+            integration.Property(app => app.Name).HasMaxLength(100).IsRequired();
+            integration.Property(app => app.Scope).HasMaxLength(64).IsRequired();
+            integration.Property(app => app.SecretHash).HasMaxLength(64).IsRequired();
+            integration.Property(app => app.CredentialVersion).IsConcurrencyToken();
+            integration.HasIndex(app => new { app.TenantId, app.CustomerId, app.CreatedAtUtc })
+                .HasDatabaseName("IX_IntegrationApps_Owner");
+
             var inboxMessage = modelBuilder.Entity<InboxMessage>();
             inboxMessage.Property(message => message.Id).ValueGeneratedNever();
             inboxMessage.Property(message => message.UserId).HasMaxLength(128).IsRequired();
@@ -121,6 +130,7 @@ namespace IoTSharp.Data
         public DbSet<ReleaseTask> ReleaseTasks { get; set; }
         public DbSet<ReleaseReceipt> ReleaseReceipts { get; set; }
         public DbSet<PersonalProfile> PersonalProfiles { get; set; }
+        public DbSet<IntegrationApplication> IntegrationApplications { get; set; }
         public DbSet<InboxMessage> InboxMessages { get; set; }
         public DbSet<CollectionConfigurationVersion> CollectionConfigurationVersions { get; set; }
         public DbSet<EdgeCollectionAssignment> EdgeCollectionAssignments { get; set; }

@@ -260,7 +260,8 @@ namespace IoTSharp.Contracts
         ReleasePackage,
         ReleasePlan,
         ReleaseTask,
-        ReleaseReceipt
+        ReleaseReceipt,
+        IntegrationApplication
 
     }
     [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))]

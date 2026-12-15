@@ -71,8 +71,6 @@ service.interceptors.response.use(
 			}
 			if (error.response.data) ElMessage.error(error.response.statusText);
 			else ElMessage.error(error.response.status);
-
-			console.log(error)
 		}
 		return Promise.reject(error);
 	}
