@@ -678,11 +678,7 @@ namespace IoTSharp.Storage
             foreach (var message in messages)
             {
                 token.ThrowIfCancellationRequested();
-                if (message.DeviceId == Guid.Empty || message.ts == default || string.IsNullOrEmpty(message.IngestionKey)
-                    || message.MsgBody.ContainsKey(IngestionKeyField) || message.MsgBody.Count is 0 or > 512)
-                    return false;
-                var values = ToTelemetryData(message);
-                if (values.Count != message.MsgBody.Count || values.Any(v => IsReservedColumnName(v.KeyName)))
+                if (!TryGetVerificationFields(message, out var values))
                     return false;
                 var timestamp = ToUnixMilliseconds(message.ts);
                 using var command = connection.CreateCommand();
@@ -711,8 +707,19 @@ namespace IoTSharp.Storage
             return true;
         }
 
+        /// <summary>启动对账与独立只读审计共用相同的原始字段、设备身份和合法性检查。</summary>
+        internal static bool TryGetVerificationFields(PlayloadData message, out List<TelemetryData> values)
+        {
+            values = [];
+            if (message.DeviceId == Guid.Empty || message.ts == default || string.IsNullOrEmpty(message.IngestionKey)
+                || message.MsgBody.ContainsKey(IngestionKeyField) || message.MsgBody.Count is 0 or > 512)
+                return false;
+            values = ToTelemetryData(message);
+            return values.Count == message.MsgBody.Count && !values.Any(v => IsReservedColumnName(v.KeyName));
+        }
+
         /// <summary>按写入时的字段类型精确对账。整数写入浮点列须能无损往返，避免用已经舍入的值确认原消息。</summary>
-        private static bool MatchesStoredField(TelemetryData field, object raw, object stored)
+        internal static bool MatchesStoredField(TelemetryData field, object raw, object stored)
         {
             // 队列 JSON 数字在 FillKVToMe 中统一转为 Double，须先复核原始整数的精度。
             if (raw is JsonElement { ValueKind: JsonValueKind.Number } number && number.TryGetInt64(out var integer)

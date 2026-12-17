@@ -27,6 +27,10 @@ namespace IoTSharp
 
         public static async Task<int> Main(string[] args)
         {
+            // 包括误写的 --audit-telemetry=...，审计参数无效时也不能回落到启动消费者。
+            if (args.Any(arg => arg.StartsWith("--audit-telemetry", StringComparison.OrdinalIgnoreCase)))
+                return await TelemetryAudit.RunAsync(args, Console.Out, Environment.GetEnvironmentVariable, default);
+
             InitializeProcessPaths();
             if (args.Length > 0 && args[0] == "--bootstrap-laneboss")
             {

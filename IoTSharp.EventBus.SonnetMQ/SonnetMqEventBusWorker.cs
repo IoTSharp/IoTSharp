@@ -701,7 +701,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
     }
 
     /// <summary>主主题只信任当前位点。恢复主题必须能还原原始身份，避免用恢复位点写出第二份数据。</summary>
-    private static PlayloadData ReadTelemetryData(SonnetMqSubscription subscription, SndbMqMessage message)
+    internal static PlayloadData ReadTelemetryData(SonnetMqSubscription subscription, SndbMqMessage message)
     {
         var data = ReadData(message);
         var sourceOffset = message.Offset;

@@ -1,0 +1,161 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using IoTSharp.Services;
+using Xunit;
+
+namespace IoTSharp.Test.Persistence.SonnetDB;
+
+public sealed class SonnetDbTelemetryAuditTests
+{
+    private const string Topic = "iotsharp.services.datastream.telemetrydata";
+    private const string Secret = "private-test-credential";
+
+    private static string? Settings(string key) => key switch
+    {
+        "IOTSHARP_AUDIT_ENDPOINT" => "https://audit.invalid",
+        "IOTSHARP_AUDIT_GROUP" => "group",
+        "IOTSHARP_AUDIT_TOKEN" => Secret,
+        "IOTSHARP_AUDIT_MQ_DATABASE" => "queue",
+        "IOTSHARP_AUDIT_TS_DATABASE" => "points",
+        "IOTSHARP_AUDIT_CONTROL_DATABASE" => "platform",
+        _ => null
+    };
+
+    /// <summary>覆盖只读成功、游标变化、缺点、截断、凭据泄露和绑定，所有请求均由内存端点接收。</summary>
+    [Theory]
+    [InlineData("ok", 0, 2, "complete", "NONE")]
+    [InlineData("gap", 1, 0, "browse", "UNKNOWN")]
+    [InlineData("cursor", 1, 0, "stats", "UNKNOWN")]
+    [InlineData("moved", 1, 2, "recheck", "NONE")]
+    [InlineData("binding", 1, 2, "complete", "PRESENT")]
+    [InlineData("truncated", 1, 1, "points", "NONE")]
+    [InlineData("wrong", 1, 1, "complete", "NONE")]
+    [InlineData("redirect", 1, 0, "stats", "UNKNOWN")]
+    public async Task ChecksExactWindowWithoutConsuming(string mode, int exit, int matched, string stage, string bindings)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var output = new StringWriter();
+        using var endpoint = new MockEndpoint(mode);
+        int result = await TelemetryAudit.RunAsync(["--audit-telemetry", "41", "2"], output, Settings, limit.Token, endpoint);
+        Assert.Equal(exit, result);
+        var text = output.ToString();
+        Assert.DoesNotContain(Secret, text);
+        Assert.DoesNotContain(endpoint.Device.ToString(), text);
+        Assert.DoesNotContain("temperature", text);
+        using var receipt = JsonDocument.Parse(text);
+        var root = receipt.RootElement;
+        Assert.Equal(matched, root.GetProperty("matchedPrefix").GetInt32());
+        Assert.Equal(stage, root.GetProperty("stage").GetString());
+        Assert.Equal(bindings, root.GetProperty("currentBindings").GetString());
+        Assert.Equal("UNKNOWN", root.GetProperty("historicalRuleEffects").GetString());
+        Assert.True(endpoint.ReadOnly);
+        if (mode == "ok")
+            Assert.Equal(6, endpoint.Calls);
+    }
+
+    /// <summary>获取积压量只需要 MQ 读权限，缺少消费组或指向已裁剪消息时不能给出追平结论。</summary>
+    [Theory]
+    [InlineData("ok", 0)]
+    [InlineData("trimmed", 1)]
+    [InlineData("no-group", 1)]
+    public async Task StatsOnly_ChecksRetentionAndDoesNotBrowse(string mode, int expected)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var output = new StringWriter();
+        using var endpoint = new MockEndpoint(mode);
+        int result = await TelemetryAudit.RunAsync(["--audit-telemetry", "stats"], output,
+            key => key is "IOTSHARP_AUDIT_TS_DATABASE" or "IOTSHARP_AUDIT_CONTROL_DATABASE" ? null : Settings(key),
+            limit.Token, endpoint);
+        Assert.Equal(expected, result);
+        Assert.Equal(1, endpoint.Calls);
+        using var receipt = JsonDocument.Parse(output.ToString());
+        if (result == 0)
+            Assert.Equal(7, receipt.RootElement.GetProperty("backlog").GetInt64());
+        else
+            Assert.False(receipt.RootElement.TryGetProperty("backlog", out _));
+    }
+
+    /// <summary>无效参数与嵌入式路径在发送请求之前失败。</summary>
+    [Theory]
+    [InlineData("0", 2)]
+    [InlineData("1001", 2)]
+    [InlineData("1", 1)]
+    public async Task RejectsInvalidConfiguration(string count, int expected)
+    {
+        using var output = new StringWriter();
+        using var endpoint = new MockEndpoint("ok");
+        int result = await TelemetryAudit.RunAsync(["--audit-telemetry", "41", count], output,
+            key => key == "IOTSHARP_AUDIT_ENDPOINT" ? "file:///tmp/example" : Settings(key), default, endpoint);
+        Assert.Equal(expected, result);
+        Assert.Equal(0, endpoint.Calls);
+    }
+
+    private sealed class MockEndpoint(string mode) : HttpMessageHandler
+    {
+        public readonly Guid Device = Guid.NewGuid();
+        public int Calls;
+        public bool ReadOnly = true;
+        private int _points;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            var path = request.RequestUri!.AbsolutePath;
+            var mq = $"/v1/db/queue/mq/{Topic}/";
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            ReadOnly &= request.Method == HttpMethod.Post && request.Headers.Authorization?.Parameter == Secret;
+            if (mode == "redirect")
+                return new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
+            if (path == mq + "stats")
+            {
+                int group = mode == "cursor" || (mode == "moved" && Calls > 1) ? 42 : 41;
+                var consumerOffsets = new Dictionary<string, int>();
+                if (mode != "no-group") consumerOffsets["group"] = group;
+                return Response(JsonSerializer.Serialize(new { topic = Topic, nextOffset = 48, messageCount = mode == "trimmed" ? 6 : 7, consumerOffsets }));
+            }
+            if (path == mq + "browse")
+            {
+                ReadOnly &= body.RootElement.GetProperty("fromOffset").GetInt64() == 41 && body.RootElement.GetProperty("maxCount").GetInt32() == 2;
+                var messages = new[] { 41, mode == "gap" ? 43 : 42 }.Select(offset => new
+                {
+                    topic = Topic, offset, timestampUtc = DateTimeOffset.UnixEpoch, headers = new { },
+                    payload = JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        ts = DateTime.UnixEpoch.AddSeconds(1), DeviceId = Device, MsgBody = new { temperature = 23.5 }
+                    })
+                });
+                return Response(JsonSerializer.Serialize(new { messages }));
+            }
+
+            var sql = body.RootElement.GetProperty("sql").GetString()!;
+            ReadOnly &= sql.StartsWith("SELECT ", StringComparison.Ordinal) && !sql.Contains(';');
+            string End(int count) => JsonSerializer.Serialize(new { type = "end", rowCount = count, recordsAffected = -1 });
+            if (path == "/v1/db/platform/sql")
+            {
+                ReadOnly &= sql.Contains(Device.ToString()) && sql.Contains("MountType") && sql.Contains("AS \"DeviceId\"");
+                return Response("{\"type\":\"meta\",\"columns\":[\"DeviceId\"]}\n" +
+                    (mode == "binding" ? $"[\"{Device}\"]\n" + End(1) : End(0)));
+            }
+            ReadOnly &= path == "/v1/db/points/sql";
+            string key = $"sonnetmq:telemetry:{Topic}:{41 + _points++}";
+            ReadOnly &= sql.Contains(key) && sql.Contains($"TelemetryData_{Device:N}");
+            string row = JsonSerializer.Serialize(new object[] { 1000, key, mode == "wrong" && _points == 2 ? 24.5 : 23.5 });
+            return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\",\"temperature\"]}\n"
+                + row + "\n" + (mode == "truncated" && _points == 2 ? "" : End(1)));
+        }
+
+        private static HttpResponseMessage Response(string data) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(data, Encoding.UTF8, "application/json")
+        };
+    }
+}
