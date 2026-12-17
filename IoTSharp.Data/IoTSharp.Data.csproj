@@ -23,6 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="IoTSharp" />
     <InternalsVisibleTo Include="IoTSharp.Data.TimeSeries" />
     <InternalsVisibleTo Include="IoTSharp.EventBus" />
     <InternalsVisibleTo Include="IoTSharp.EventBus.SonnetMQ" />

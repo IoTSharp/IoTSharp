@@ -20,12 +20,14 @@ using IoTSharp.Data.SonnetDB;
 using IoTSharp.EventBus;
 using IoTSharp.EventBus.SonnetMQ;
 using IoTSharp.Extensions;
+using IoTSharp.FlowRuleEngine;
 using IoTSharp.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SonnetDB.Data;
@@ -404,7 +406,13 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
 
             // 根据当前测试条件选择对应的验证路径。
             if (!expectRecovery)
+            {
+                var report = await provider.GetRequiredService<HealthCheckService>()
+                    .CheckHealthAsync(check => check.Tags.Contains("ready"), timeout.Token);
+                Assert.Equal(HealthStatus.Unhealthy, report.Status);
+                Assert.Contains("telemetry-data", report.Entries["SonnetMQ subscriptions"].Description);
                 return;
+            }
 
             storage.AllowWrites();
             // 遍历测试数据或重试窗口，覆盖该范围内的场景。
@@ -677,6 +685,176 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             await broker.StopAsync(shutdown.Token);
         }
         Assert.Equal(3, counts.GetValueOrDefault("completed"));
+    }
+
+    /// <summary>已有浮点列接收整数后，仅无损且相同的值可以通过对账。</summary>
+    [Fact]
+    public async Task AuditedRestart_MatchesOnlyLosslessIntegersInDoubleColumns()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var settings = new AppSettings
+        {
+            ConnectionStrings = new() { ["TelemetryStorage"] = $"Data Source={Path.Combine(_root, "numeric-restart")}" }
+        };
+        var storage = new SonnetDBStorage(NullLogger<SonnetDBStorage>.Instance, Options.Create(settings));
+        var message = new PlayloadData
+        {
+            DeviceId = Guid.NewGuid(), ts = DateTime.UtcNow, DataCatalog = DataCatalog.TelemetryData,
+            IngestionKey = "seed", MsgBody = new() { ["temperature"] = 21.5 }
+        };
+        Assert.True((await storage.StoreTelemetryAsync(message)).result);
+        message.ts = message.ts.AddSeconds(1);
+        message.IngestionKey = "integer";
+        message.MsgBody["temperature"] = 22L;
+        Assert.True((await storage.StoreTelemetryAsync(message)).result);
+        Assert.True(await storage.VerifyStoredBatchAsync([message], timeout.Token));
+        message.MsgBody["temperature"] = 23L;
+        Assert.False(await storage.VerifyStoredBatchAsync([message], timeout.Token));
+        message.ts = message.ts.AddSeconds(1);
+        message.IngestionKey = "rounded";
+        message.MsgBody["temperature"] = 9_007_199_254_740_993L;
+        Assert.True((await storage.StoreTelemetryAsync(message)).result);
+        Assert.False(await storage.VerifyStoredBatchAsync([message], timeout.Token));
+    }
+
+    /// <summary>重启首批缺少重投头。只核对指定窗口，不能重写、跳过未落盘消息或执行不确定的规则。</summary>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("missing")]
+    [InlineData("rules")]
+    [InlineData("offset")]
+    [InlineData("timestamp")]
+    [InlineData("payload")]
+    [InlineData("malformed")]
+    [InlineData("byteBudget")]
+    [InlineData("singleOverBudget")]
+    [InlineData("roundedInteger")]
+    [InlineData("exactInteger")]
+    public async Task SonnetMQ_AuditedRestart_VerifiesEntireWindowBeforeAck(string scenario)
+    {
+        const string topic = "iotsharp.services.datastream.telemetrydata";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        var device = Guid.NewGuid();
+        var start = new DateTime(2026, 12, 9, 1, 0, 0, DateTimeKind.Utc);
+        var settings = new AppSettings
+        {
+            ConnectionStrings = new() { ["TelemetryStorage"] = $"Data Source={Path.Combine(_root, "restart")}" }
+        };
+        var storage = new SonnetDBStorage(NullLogger<SonnetDBStorage>.Instance, Options.Create(settings));
+        var windowSize = scenario == "singleOverBudget" ? 1 : 2;
+        var checks = 0;
+        var effects = 0;
+        await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0, opt =>
+        {
+            opt.HasNoTelemetryRulesAsync = messages =>
+            {
+                checks++;
+                return Task.FromResult(scenario != "rules" && messages.Count == windowSize);
+            };
+            opt.RunRules = (_, _, _) => { effects++; return Task.CompletedTask; };
+        }, services =>
+        {
+            services.AddSingleton<IStorage>(storage);
+            services.Configure<SonnetMqEventBusOptions>(o =>
+            {
+                o.TelemetryReconcileStartOffset = scenario == "offset" ? 1 : 0;
+                o.TelemetryReconcileCount = windowSize;
+                if (scenario is "byteBudget" or "singleOverBudget")
+                    o.TelemetryBatchMaxBytes = 1;
+            });
+        });
+        var client = provider.GetRequiredService<SndbMqClient>();
+        for (var i = 0; i < 3; i++)
+        {
+            var message = new PlayloadData
+            {
+                DeviceId = device, ts = start.AddSeconds(i), DataCatalog = DataCatalog.TelemetryData,
+                MsgBody = new() { ["temperature"] = 21.5 + i, ["version"] = "test" }
+            };
+            if (i == 1 && scenario is "exactInteger" or "roundedInteger")
+                message.MsgBody["temperature"] = scenario == "exactInteger" ? 22L : 9_007_199_254_740_993L;
+            var bytes = scenario == "malformed" && i == 1 ? "{"u8.ToArray() : Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(message));
+            await client.PublishAsync(topic, bytes, cancellationToken: token);
+            if (i == 2 || i == 1 && scenario == "missing")
+                continue;
+            message.IngestionKey = $"sonnetmq:telemetry:{topic}:{i}";
+            if (i == 1 && scenario == "timestamp")
+                message.ts = message.ts.AddMilliseconds(1);
+            if (i == 1 && scenario == "payload")
+                message.MsgBody["version"] = "wrong";
+            Assert.True((await storage.StoreTelemetryAsync(message)).result);
+        }
+        using var observations = ObserveDeliveries(out var counts);
+        var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>());
+        await worker.StartAsync(token);
+        try
+        {
+            var health = provider.GetRequiredService<HealthCheckService>();
+            var success = scenario is "complete" or "exactInteger";
+            for (int i = 0; i < 100; i++)
+            {
+                var status = await health.CheckHealthAsync(c => c.Tags.Contains("ready"), token);
+                if (status.Status == HealthStatus.Unhealthy || counts.GetValueOrDefault("completed") > 0)
+                    break;
+                await Task.Delay(50, token);
+            }
+            var final = await health.CheckHealthAsync(c => c.Tags.Contains("ready"), token);
+            Assert.Equal(success ? HealthStatus.Healthy : HealthStatus.Unhealthy, final.Status);
+            Assert.Equal(success ? 3 : 0, (await client.GetStatsAsync(topic, token)).ConsumerOffsets.GetValueOrDefault("iotsharp"));
+            Assert.Equal(success ? 2 : 0, counts.GetValueOrDefault("reconciled"));
+            Assert.Equal(success ? 1 : 0, counts.GetValueOrDefault("completed"));
+            Assert.Equal(success ? 2 : 0, effects);
+            Assert.Equal(success ? 2 : scenario == "rules" ? 1 : 0, checks);
+            Assert.Equal(0, (await client.GetStatsAsync(topic + ".dlq", token)).NextOffset);
+            var rows = await storage.LoadTelemetryAsync(device, "temperature", start, start.AddSeconds(4), TimeSpan.Zero, Aggregate.None);
+            Assert.Equal(success ? 3 : scenario == "missing" ? 1 : 2, rows.Count);
+        }
+        finally
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            await worker.StopAsync(stop.Token);
+        }
+    }
+
+    /// <summary>复现先完成写入及首条规则、再在下一条的第二类规则查询遭遇过载的顺序。</summary>
+    [Fact]
+    public async Task SonnetMQ_LookupOverload_ContinuesAtExactReadAndConfirmsOnce()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        const string topic = "iotsharp.services.datastream.telemetrydata";
+        var token = timeout.Token;
+        var devices = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToArray();
+        var effects = new ConcurrentQueue<(Guid, EventType)>();
+        var storage = new RecordingTelemetryStorage();
+        var attempts = 0;
+        await using var provider = CreateConsumer(storage, 0, opt =>
+        {
+            opt.RunRules = async (id, _, kind) =>
+            {
+                if (id == devices[1] && kind == EventType.TelemetryArray)
+                {
+                    await FlowRuleProcessor.ReadRuleLookupAsync(() => ++attempts <= 4
+                        ? throw new SndbServerException("sql_overloaded", "admission", HttpStatusCode.OK)
+                        : Task.FromResult(true), SonnetDbWriteRecovery.DispatchToken);
+                }
+                effects.Enqueue((id, kind));
+            };
+        }, services => services.Configure<SonnetMqEventBusOptions>(o => o.TelemetryPullBatchSize = 2));
+        var client = provider.GetRequiredService<SndbMqClient>();
+        foreach (var id in devices)
+            await client.PublishAsync(topic, Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(
+                new PlayloadData { DeviceId = id, MsgBody = new() { ["value"] = 1 } })), cancellationToken: token);
+        await ConsumeAsync(provider, topic, devices.Length, token);
+        Assert.Equal(5, attempts);
+        Assert.Equal(new[] { 2, 2, 1 }, storage.Batches.Select(b => b.Length));
+        Assert.Equal(devices, storage.Batches.SelectMany(b => b).Select(row => row.DeviceId));
+        Assert.Equal(devices.SelectMany(id => new[] { (id, EventType.Telemetry), (id, EventType.TelemetryArray) }), effects);
+        Assert.Equal(0, (await client.GetStatsAsync(topic + ".dlq", token)).NextOffset);
+        Assert.Equal(0, (await client.GetStatsAsync(topic + ".recovery", token)).NextOffset);
+        var status = await provider.GetRequiredService<HealthCheckService>()
+            .CheckHealthAsync(check => check.Tags.Contains("ready"), token);
+        Assert.Equal(HealthStatus.Healthy, status.Status);
     }
 
     /// <summary>按载荷切分的各批必须覆盖原连续消息，超大消息单独执行。主队列忽略伪造的恢复身份。</summary>

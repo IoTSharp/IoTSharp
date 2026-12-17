@@ -12,6 +12,10 @@ public sealed class SonnetMqActiveEventCoalescer
     private const int MaxDeviceStates = 32_768;
     private const int MaxPendingPerDevice = 256;
     private const int DeviceWaitMilliseconds = 30_000;
+    private const int TimeoutBatchSize = 128;
+    private const int TimeoutBatchDelayMilliseconds = 5;
+    private readonly SemaphoreSlim _timeoutQueries = new(2, 2);
+    private TimeoutBatch? _pendingTimeouts;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<SonnetMqActiveEventCoalescer> _logger;
     private readonly SonnetMqEventBusOptions _options;
@@ -119,35 +123,73 @@ public sealed class SonnetMqActiveEventCoalescer
         if (state.ExpiresAtUtc > now)
             return state.Window;
 
-        var window = TimeSpan.FromSeconds(Math.Max(1, _options.ActiveCoalesceDefaultSeconds));
+        cancellationToken.ThrowIfCancellationRequested();
+        Task<Dictionary<Guid, int>> query;
+        lock (_lifetimeLock)
+        {
+            var batch = _pendingTimeouts ??= new TimeoutBatch();
+            batch.Requests[deviceId] = cancellationToken;
+            if (batch.Requests.Count >= TimeoutBatchSize)
+                _pendingTimeouts = null;
+            query = batch.Query ??= ReadTimeoutsAsync(batch);
+        }
+
+        // 单台设备取消只结束自己的等待，不能取消同一批其他设备的查询。
+        var timeouts = await query.WaitAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var seconds = timeouts.TryGetValue(deviceId, out var configured) && configured > 0
+            ? configured : Math.Max(1, _options.ActiveCoalesceDefaultSeconds);
+        state.Window = TimeSpan.FromSeconds(seconds);
+        state.ExpiresAtUtc = DateTime.UtcNow.AddSeconds(Math.Max(1, _options.ActiveTimeoutCacheSeconds));
+        return state.Window;
+    }
+
+    /// <summary>短暂收集集中上线的设备，封批后每批独占一个作用域。失败时整批使用默认窗口，不逐台重试。</summary>
+    private async Task<Dictionary<Guid, int>> ReadTimeoutsAsync(TimeoutBatch batch)
+    {
+        await Task.Delay(TimeoutBatchDelayMilliseconds).ConfigureAwait(false);
+        lock (_lifetimeLock)
+        {
+            if (ReferenceEquals(_pendingTimeouts, batch))
+                _pendingTimeouts = null;
+        }
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var acquired = false;
         try
         {
+            await _timeoutQueries.WaitAsync(deadline.Token).ConfigureAwait(false);
+            acquired = true;
+            var ids = batch.Requests.Where(pair => !pair.Value.IsCancellationRequested)
+                .Select(pair => pair.Key).ToArray();
+            if (ids.Length == 0)
+                return [];
             using var scope = _scopeFactory.CreateScope();
-            using var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var timeoutSeconds = await dbContext.Device
+            var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var rows = await dbContext.Device
                 .AsNoTracking()
-                .Where(device => device.Id == deviceId && !device.Deleted)
-                .Select(device => (int?)device.Timeout)
-                .FirstOrDefaultAsync(cancellationToken)
+                .Where(device => ids.Contains(device.Id) && !device.Deleted)
+                .Select(device => new { device.Id, device.Timeout })
+                .ToListAsync(deadline.Token)
                 .ConfigureAwait(false);
-
-            if (timeoutSeconds is > 0)
-            {
-                window = TimeSpan.FromSeconds(timeoutSeconds.Value);
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
+            return rows.ToDictionary(row => row.Id, row => row.Timeout);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to load device active coalesce timeout. DeviceId={DeviceId}", deviceId);
+            _logger.LogWarning(ex, "批量读取设备活动超时配置失败，使用默认窗口。设备数 {DeviceCount}", batch.Requests.Count);
+            return [];
         }
+        finally
+        {
+            if (acquired)
+                _timeoutQueries.Release();
+        }
+    }
 
-        state.Window = window;
-        state.ExpiresAtUtc = now.AddSeconds(Math.Max(1, _options.ActiveTimeoutCacheSeconds));
-        return window;
+    private sealed class TimeoutBatch
+    {
+        public readonly Dictionary<Guid, CancellationToken> Requests = new();
+        public Task<Dictionary<Guid, int>>? Query;
     }
 
     private sealed class ActivePublishState(Guid deviceId)

@@ -357,6 +357,9 @@ namespace IoTSharp
                         {
                             options.ProcessingDiagnosticsSeconds = Configuration.GetValue<int>("SonnetMQ:ProcessingDiagnosticsSeconds");
                             options.TelemetryBatchMaxBytes = Configuration.GetValue<int>("SonnetMQ:TelemetryBatchMaxBytes");
+                            options.TelemetryPullBatchSize = Math.Clamp(Configuration.GetValue<int>("SonnetMQ:TelemetryPullBatchSize"), 0, 1000);
+                            options.TelemetryReconcileStartOffset = Configuration.GetValue<long?>("SonnetMQ:TelemetryReconcileStartOffset");
+                            options.TelemetryReconcileCount = Configuration.GetValue<int>("SonnetMQ:TelemetryReconcileCount");
                         });
                         break;
                     case EventBusFramework.CAP:

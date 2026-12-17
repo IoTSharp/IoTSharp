@@ -3,13 +3,17 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using IoTSharp.Contracts;
+using IoTSharp.Data;
 using IoTSharp.EventBus;
 using IoTSharp.EventBus.SonnetMQ;
 using IoTSharp.Test.Devices;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using SonnetDB.Data.Mq;
 using Xunit;
 
@@ -18,6 +22,99 @@ namespace IoTSharp.Test.Persistence.SonnetDB;
 /// <summary>验证设备活动发布确认与合并窗口之间的边界。</summary>
 public sealed class SonnetMqActiveEventCoalescerTests
 {
+    /// <summary>模拟集中上线。每个独立作用域只查一次，成功和故障回退均复用窗口，不对失败批次逐设备重试。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ColdStart_BatchesReadsAndCachesFallback(bool failRead)
+    {
+        using var services = CreateServices();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        var scopes = new CountingScopes(services.GetRequiredService<IServiceScopeFactory>(), () =>
+        {
+            if (failRead)
+                throw new TimeoutException();
+        });
+        var coalescer = CreateCoalescer(scopes);
+        var ids = Enumerable.Range(0, 257).Select(_ => Guid.NewGuid()).ToArray();
+        var first = await Task.WhenAll(ids.Select(id => coalescer.RecordAsync(id, ActivityStatus.Activity, token).AsTask()))
+            .WaitAsync(token);
+        Assert.Equal(ids, first.Select(item => item!.DeviceId));
+        var reads = scopes.Count;
+        // 128 台封批，允许慢速测试机调度时提前结束部分批次。
+        Assert.InRange(reads, 3, 32);
+        var duplicate = await Task.WhenAll(ids.Select(id => coalescer.RecordAsync(id, ActivityStatus.Activity, token).AsTask()))
+            .WaitAsync(token);
+        Assert.All(duplicate, item => Assert.Null(item));
+        Assert.Equal(reads, scopes.Count);
+    }
+
+    /// <summary>同批各设备独立应用超时，删除、未配置和缺失设备使用默认值。</summary>
+    [Fact]
+    public async Task Batch_UsesOnlyEachLiveDevicesOwnWindow()
+    {
+        using var services = CreateServices();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        var db = services.GetRequiredService<ApplicationDbContext>();
+        var shortWindow = new Device { Name = "short", Timeout = 1 };
+        var longWindow = new Device { Name = "long", Timeout = 60 };
+        var deleted = new Device { Name = "deleted", Timeout = 1, Deleted = true };
+        var unset = new Device { Name = "unset", Timeout = 0 };
+        db.Device.AddRange(shortWindow, longWindow, deleted, unset);
+        await db.SaveChangesAsync(token);
+        var coalescer = services.GetRequiredService<SonnetMqActiveEventCoalescer>();
+        var ids = new[] { shortWindow.Id, longWindow.Id, deleted.Id, unset.Id, Guid.NewGuid() };
+        await Task.WhenAll(ids.Select(id => coalescer.RecordAsync(id, ActivityStatus.Activity, token).AsTask()))
+            .WaitAsync(token);
+        await Task.Delay(TimeSpan.FromMilliseconds(1100), token);
+        var repeated = await Task.WhenAll(ids.Select(id => coalescer.RecordAsync(id, ActivityStatus.Activity, token).AsTask()))
+            .WaitAsync(token);
+        Assert.Equal(shortWindow.Id, repeated[0]!.DeviceId);
+        Assert.All(repeated.Skip(1), item => Assert.Null(item));
+    }
+
+    /// <summary>发起整批读取的设备取消后，其余设备继续发布，取消者后续真实观测仍可发布。</summary>
+    [Fact]
+    public async Task CancelledLookup_DoesNotPublishOrCancelOtherDevices()
+    {
+        using var services = CreateServices();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var scopes = new CountingScopes(services.GetRequiredService<IServiceScopeFactory>(), cancelled.Cancel);
+        var coalescer = CreateCoalescer(scopes);
+        var firstId = Guid.NewGuid();
+        var otherId = Guid.NewGuid();
+        var sent = 0;
+        var first = coalescer.PublishAsync(firstId, ActivityStatus.Activity, _ =>
+        {
+            Interlocked.Increment(ref sent);
+            return Task.CompletedTask;
+        }, cancelled.Token).AsTask();
+        var other = coalescer.RecordAsync(otherId, ActivityStatus.Activity, timeout.Token).AsTask();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(timeout.Token));
+        Assert.Equal(otherId, (await other.WaitAsync(timeout.Token))!.DeviceId);
+        Assert.Equal(0, sent);
+        Assert.NotNull(await coalescer.RecordAsync(firstId, ActivityStatus.Activity, timeout.Token));
+    }
+
+    private static SonnetMqActiveEventCoalescer CreateCoalescer(IServiceScopeFactory scopes)
+        => new(scopes, Options.Create(new SonnetMqEventBusOptions()), NullLogger<SonnetMqActiveEventCoalescer>.Instance);
+
+    private sealed class CountingScopes(IServiceScopeFactory inner, Action beforeRead) : IServiceScopeFactory
+    {
+        private int _count;
+        public int Count => Volatile.Read(ref _count);
+
+        public IServiceScope CreateScope()
+        {
+            Interlocked.Increment(ref _count);
+            beforeRead();
+            return inner.CreateScope();
+        }
+    }
+
     /// <summary>同设备并发上报等待首发结果，失败后由下一次观测立即补发，成功后才合并。</summary>
     [Theory]
     [InlineData(true)]

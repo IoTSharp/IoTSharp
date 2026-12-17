@@ -293,6 +293,96 @@ public sealed class SonnetDBStorageTests : IDisposable
         }
     }
 
+    /// <summary>经真实 5.2 客户端核对交错设备合并前后的请求、每个摄取键及设备内顺序。模拟服务只验证 SQL 契约。</summary>
+    [Theory]
+    [InlineData(2, 2, false)]
+    [InlineData(16, 40, false)]
+    [InlineData(16, 40, true)]
+    [InlineData(128, 5, false)]
+    [InlineData(320, 2, false)]
+    [InlineData(640, 1, false)]
+    public async Task RemoteDeviceGrouping_ValidatesReceiptAndOrder(int devices, int rounds, bool incomplete)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(65));
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var server = builder.Build();
+        var requests = new ConcurrentQueue<string[]>();
+        server.MapGet("/v1/db", () => Results.Json(new { databases = new[] { "telemetry" } }));
+        server.MapPost("/v1/db/telemetry/sql", () => Results.Text("""
+            {"type":"meta","columns":["column_name","column_type","data_type"]}
+            ["temperature","field","FLOAT"]
+            ["__iotsharp_ingestion_key","field","STRING"]
+            {"type":"end","rowCount":2,"recordsAffected":-1}
+            """, "application/x-ndjson"));
+        server.MapPost("/v1/db/telemetry/sql/batch", async (HttpContext context) =>
+        {
+            var body = await context.Request.ReadFromJsonAsync<JsonElement>(context.RequestAborted);
+            var statements = body.GetProperty("statements").EnumerateArray()
+                .Select(item => item.GetProperty("sql").GetString()!).ToArray();
+            requests.Enqueue(statements);
+            var responses = statements.Select((sql, index) =>
+            {
+                var rows = sql.Split("probe_").Length - 1;
+                if (incomplete && index == 1 && rows > 1)
+                    rows--;
+                return JsonSerializer.Serialize(new { type = "end", rowCount = 0, recordsAffected = rows });
+            });
+            context.Response.Headers["X-SonnetDB-Sql-Result-Count"] = statements.Length.ToString();
+            return Results.Text(string.Join("\n", responses), "application/x-ndjson");
+        });
+        await server.StartAsync(limit.Token);
+        try
+        {
+            var ids = Enumerable.Range(0, devices).Select(_ => Guid.NewGuid()).ToArray();
+            var batch = Enumerable.Range(0, devices * rounds).Select(index =>
+            {
+                var message = CreatePayload(ids[index % devices], index + 0.5);
+                message.ts = DateTime.UnixEpoch.AddSeconds(index);
+                message.IngestionKey = $"probe_{index:D4}_";
+                return message;
+            }).ToArray();
+            using var recovery = SonnetDbWriteRecovery.Enable(limit.Token);
+            foreach (bool grouped in new[] { false, true })
+            {
+                limit.Token.ThrowIfCancellationRequested();
+                requests.Clear();
+                var storage = CreateStorage("TelemetryData",
+                    $"sonnetdb+{server.Urls.Single()}/telemetry;Protocol=Rest;Timeout=8;RemoteWriteBatchSize=128;RemoteGroupByDevice={grouped}");
+                var write = storage.StoreTelemetryBatchAsync(batch);
+                if (grouped && incomplete)
+                {
+                    var error = await Assert.ThrowsAsync<SndbServerException>(() => write);
+                    Assert.Equal(SonnetDbWriteRecovery.Partial, error.Error);
+                }
+                else
+                {
+                    var report = await write.WaitAsync(limit.Token);
+                    Assert.True(report.IsComplete);
+                    Assert.Equal(batch.Length, report.WrittenRows);
+                    Assert.Equal(grouped ? devices : batch.Length, report.BatchCount);
+                }
+                Assert.Equal(((grouped ? devices : batch.Length) + 127) / 128, requests.Count);
+                Assert.All(requests, request => Assert.InRange(request.Length, 1, 128));
+                var statements = requests.SelectMany(s => s).ToArray();
+                Assert.Equal(grouped ? devices : batch.Length, statements.Length);
+                foreach (var id in ids)
+                {
+                    var sql = string.Join(" ", statements.Where(s => s.Contains(id.ToString("N"), StringComparison.Ordinal)));
+                    var keys = System.Text.RegularExpressions.Regex.Matches(sql, @"probe_\d{4}_",
+                        System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)).Select(m => m.Value);
+                    Assert.Equal(batch.Where(m => m.DeviceId == id).Select(m => m.IngestionKey), keys);
+                }
+                _output.WriteLine($"BENCH rows={batch.Length} devices={devices} grouped={grouped} requests={requests.Count} statements={statements.Length}");
+            }
+        }
+        finally
+        {
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            await server.StopAsync(shutdown.Token);
+        }
+    }
+
     /// <summary>列类型变化时复核当前定义。重放命中写入毫秒内的摄取键后不再进行全表核验。</summary>
     [Fact]
     public async Task StoreTelemetryBatch_ChangedSchemaAndReplay_RechecksTypeAndBoundsKeyLookup()

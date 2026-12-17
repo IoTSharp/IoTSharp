@@ -21,6 +21,7 @@ namespace IoTSharp.Storage
         private const int SchemaLockStripeCount = 64;
         private const int MaxRemoteWriteBatchSize = 128;
         private const int MaxRowsPerInsert = 256;
+        private const int GroupingWindowBytes = 1024 * 1024;
         internal const string IngestionKeyField = "__iotsharp_ingestion_key";
 
         private static readonly HashSet<string> StorageOptionNames = new(StringComparer.OrdinalIgnoreCase)
@@ -32,7 +33,8 @@ namespace IoTSharp.Storage
             "SchemaCacheLimit",
             "SchemaCacheSize",
             "MaxSchemaCacheSize",
-            "RemoteWriteBatchSize"
+            "RemoteWriteBatchSize",
+            "RemoteGroupByDevice"
         };
 
         private readonly string _connectionString;
@@ -42,6 +44,7 @@ namespace IoTSharp.Storage
         private readonly bool _autoCreate;
         private readonly int _schemaCacheLimit;
         private readonly int _remoteWriteBatchSize;
+        private readonly bool _remoteGroupByDevice;
         private readonly ILogger _logger;
         private readonly ConcurrentDictionary<string, CachedMeasurementSchema> _schemas = new(StringComparer.Ordinal);
         private readonly object[] _schemaLocks = CreateSchemaLocks();
@@ -63,6 +66,7 @@ namespace IoTSharp.Storage
             _autoCreate = storageOptions.AutoCreate;
             _schemaCacheLimit = storageOptions.SchemaCacheLimit;
             _remoteWriteBatchSize = storageOptions.RemoteWriteBatchSize;
+            _remoteGroupByDevice = storageOptions.RemoteGroupByDevice;
 
             SndbResourceInitializer.EnsureDatabase(_connectionString, "时序数据库");
         }
@@ -207,6 +211,12 @@ namespace IoTSharp.Storage
                 using var connection = OpenConnection();
                 var statementLimit = connection.ProviderMode == SndbProviderMode.Remote ? _remoteWriteBatchSize : 1;
                 var pending = new List<BatchWriteGroup>(statementLimit);
+                // 只在同一待提交窗口里合并同设备最后一组。必须能按摄取键对账，恢复主题保留原有批处理。
+                var byDevice = _remoteGroupByDevice && _autoCreate && SonnetDbWriteRecovery.IsEnabled && statementLimit > 1
+                    && messages is IReadOnlyList<PlayloadData> { Count: > 0 and <= 1000 } ordered
+                    && ordered.All(static m => !m.IsRecoveryReplay && !string.IsNullOrWhiteSpace(m.IngestionKey))
+                    ? new Dictionary<Guid, BatchWriteGroup>(statementLimit) : null;
+                long pendingBytes = 0;
                 foreach (var message in messages)
                 {
                     totalMessages++;
@@ -267,15 +277,21 @@ namespace IoTSharp.Storage
                     }
 
                     writable.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Field.Name, right.Field.Name));
-                    var group = pending.Count == 0 ? null : pending[^1];
+                    long rowBytes = byDevice == null ? 0 : EstimateStatementBytes(measurement, writable);
+                    if (pendingBytes + rowBytes > GroupingWindowBytes)
+                        await FlushPendingAsync().ConfigureAwait(false);
+                    var group = byDevice != null ? byDevice.GetValueOrDefault(message.DeviceId)
+                        : pending.Count == 0 ? null : pending[^1];
                     if (schemaChanged || group == null || !group.CanAppend(measurement, writable))
                     {
-                        if (schemaChanged || pending.Count == statementLimit)
+                        if (schemaChanged || (byDevice == null && pending.Count == statementLimit))
                         {
                             await FlushPendingAsync().ConfigureAwait(false);
                         }
                         group = new BatchWriteGroup(measurement, writable);
                         pending.Add(group);
+                        if (byDevice != null)
+                            byDevice[message.DeviceId] = group;
                         totalGroups++;
                     }
 
@@ -285,6 +301,7 @@ namespace IoTSharp.Storage
                         values[index] = writable[index].Value;
                     }
                     group.Rows.Add(new BatchWriteRow(message.ts, values));
+                    pendingBytes += rowBytes;
 
                     if (schemaChanged)
                     {
@@ -309,8 +326,22 @@ namespace IoTSharp.Storage
                     if (pending.Count == 0)
                         return;
 
-                    await InsertTelemetryGroupsAsync(connection, pending, progress).ConfigureAwait(false);
+                    // 分组观察范围可覆盖整批 1000 行，单个远程请求仍服从语句上限。
+                    // 任一请求结果未知，后续请求不再发出，整批按摄取键对账。
+                    if (pending.Count <= statementLimit)
+                        await InsertTelemetryGroupsAsync(connection, pending, progress).ConfigureAwait(false);
+                    else
+                    {
+                        for (int first = 0; first < pending.Count; first += statementLimit)
+                        {
+                            SonnetDbWriteRecovery.DispatchToken.ThrowIfCancellationRequested();
+                            var slice = pending.GetRange(first, Math.Min(statementLimit, pending.Count - first));
+                            await InsertTelemetryGroupsAsync(connection, slice, progress).ConfigureAwait(false);
+                        }
+                    }
                     pending.Clear();
+                    byDevice?.Clear();
+                    pendingBytes = 0;
                 }
             }
             catch (TelemetryFieldConflictException)
@@ -634,6 +665,66 @@ namespace IoTSharp.Storage
             return result;
         }
 
+        /// <summary>只读核对已审核的未确认窗口。按设备、原始毫秒、摄取键和全部字段检查，不建表、不改写、不全表回查。</summary>
+        internal async Task<bool> VerifyStoredBatchAsync(IReadOnlyList<PlayloadData> messages, CancellationToken cancellationToken)
+        {
+            if (!_autoCreate || messages.Count is 0 or > 1000)
+                return false;
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(60));
+            var token = deadline.Token;
+            await using var connection = new SndbConnection(_connectionString);
+            await connection.OpenAsync(token).ConfigureAwait(false);
+            foreach (var message in messages)
+            {
+                token.ThrowIfCancellationRequested();
+                if (message.DeviceId == Guid.Empty || message.ts == default || string.IsNullOrEmpty(message.IngestionKey)
+                    || message.MsgBody.ContainsKey(IngestionKeyField) || message.MsgBody.Count is 0 or > 512)
+                    return false;
+                var values = ToTelemetryData(message);
+                if (values.Count != message.MsgBody.Count || values.Any(v => IsReservedColumnName(v.KeyName)))
+                    return false;
+                var timestamp = ToUnixMilliseconds(message.ts);
+                using var command = connection.CreateCommand();
+                var projection = string.Join(", ", values.Select(v => QuoteIdentifier(v.KeyName)));
+                command.CommandText = $"SELECT time, {QuoteIdentifier(IngestionKeyField)}, {projection} FROM {QuoteIdentifier(GetMeasurement(message.DeviceId))} "
+                    + $"WHERE time >= @begin AND time < @end AND {QuoteIdentifier(IngestionKeyField)} = @key LIMIT 2";
+                command.Parameters.AddWithValue("@begin", timestamp);
+                command.Parameters.AddWithValue("@end", timestamp + 1);
+                command.Parameters.AddWithValue("@key", message.IngestionKey);
+                await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+                if (!await reader.ReadAsync(token).ConfigureAwait(false) || reader.FieldCount != values.Count + 2
+                    || reader.GetName(0) != "time" || reader.GetName(1) != IngestionKeyField
+                    || ToUnixMilliseconds(ReadTime(reader.GetValue(0))) != timestamp
+                    || !string.Equals(reader.GetString(1), message.IngestionKey, StringComparison.Ordinal))
+                    return false;
+                for (int i = 0; i < values.Count; i++)
+                {
+                    var field = values[i];
+                    if (reader.GetName(i + 2) != field.KeyName || reader.IsDBNull(i + 2)
+                        || !MatchesStoredField(field, message.MsgBody[field.KeyName], reader.GetValue(i + 2)))
+                        return false;
+                }
+                if (await reader.ReadAsync(token).ConfigureAwait(false))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>按写入时的字段类型精确对账。整数写入浮点列须能无损往返，避免用已经舍入的值确认原消息。</summary>
+        private static bool MatchesStoredField(TelemetryData field, object raw, object stored)
+        {
+            // 队列 JSON 数字在 FillKVToMe 中统一转为 Double，须先复核原始整数的精度。
+            if (raw is JsonElement { ValueKind: JsonValueKind.Number } number && number.TryGetInt64(out var integer)
+                && (Int128)(double)integer != integer)
+                return false;
+
+            if (stored is double actual && field.Type == DataType.Long && field.Value_Long is long value)
+                return (Int128)(double)value == value && actual == (double)value;
+
+            return TryGetFieldValue(field, ToFieldDataType(field.Type), out var expected) && Equals(stored, expected);
+        }
+
         /// <summary>优先在写入毫秒内核对摄取键。旧消息重放可能重新生成时间戳，未命中时仍按原键核验。</summary>
         private static bool HasPersistedIngestionKey(
             SndbConnection connection,
@@ -675,8 +766,8 @@ namespace IoTSharp.Storage
             out bool schemaChanged,
             out FieldConflict? conflict)
         {
-            var writable = new List<FieldWrite>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var writable = new List<FieldWrite>(telemetries.Count);
+            var seen = new HashSet<string>(telemetries.Count, StringComparer.Ordinal);
             skipped = 0;
             schemaChanged = false;
             conflict = null;
@@ -1131,30 +1222,46 @@ namespace IoTSharp.Storage
             }
         }
 
+        /// <summary>按单行语句保守估算合并窗口，计入列名和字符串转义。单条超大消息仍独立交给原通道。</summary>
+        private static long EstimateStatementBytes(string measurement, List<FieldWrite> fields)
+        {
+            long bytes = 96L + 6L * measurement.Length;
+            foreach (var field in fields)
+            {
+                bytes += 64L + 6L * field.Field.Name.Length;
+                if (field.Value is string text)
+                    bytes += 6L * text.Length;
+            }
+            return bytes;
+        }
+
+        /// <summary>在同一个缓冲区内生成参数化 INSERT，参数仍由驱动按原类型绑定。</summary>
         private static string BuildTelemetryInsert(SndbCommand command, BatchWriteGroup group, int statementIndex)
         {
-            var columns = new List<string> { "time" };
-            columns.AddRange(group.Fields.Select(static x => QuoteIdentifier(x.Name)));
-
-            var valuesSql = new List<string>(group.Rows.Count);
+            var sql = new StringBuilder("INSERT INTO ").Append(QuoteIdentifier(group.Measurement)).Append(" (time");
+            foreach (var field in group.Fields)
+                sql.Append(", ").Append(QuoteIdentifier(field.Name));
+            sql.Append(") VALUES ");
             for (var rowIndex = 0; rowIndex < group.Rows.Count; rowIndex++)
             {
                 var row = group.Rows[rowIndex];
                 var timeParameter = $"@time{statementIndex}_{rowIndex}";
-                var rowValues = new List<string> { timeParameter };
+                if (rowIndex > 0)
+                    sql.Append(", ");
+                sql.Append('(').Append(timeParameter);
                 command.Parameters.AddWithValue(timeParameter, ToUnixMilliseconds(row.Timestamp));
 
                 for (var fieldIndex = 0; fieldIndex < group.Fields.Count; fieldIndex++)
                 {
                     var parameterName = $"@value{statementIndex}_{rowIndex}_{fieldIndex}";
-                    rowValues.Add(parameterName);
+                    sql.Append(", ").Append(parameterName);
                     command.Parameters.AddWithValue(parameterName, row.Values[fieldIndex]);
                 }
 
-                valuesSql.Add($"({string.Join(", ", rowValues)})");
+                sql.Append(')');
             }
 
-            return $"INSERT INTO {QuoteIdentifier(group.Measurement)} ({string.Join(", ", columns)}) VALUES {string.Join(", ", valuesSql)}";
+            return sql.ToString();
         }
 
         private List<ColumnInfo> BuildFieldsFromTelemetry(string measurement, IReadOnlyList<TelemetryData> telemetries)
@@ -1210,7 +1317,7 @@ namespace IoTSharp.Storage
         /// <summary>转换单条或批量写入的有效测点，保留队列中 JSON 对象和数组的原文。</summary>
         internal static List<TelemetryData> ToTelemetryData(PlayloadData msg)
         {
-            var telemetries = new List<TelemetryData>();
+            var telemetries = new List<TelemetryData>(msg.MsgBody.Count);
             foreach (var item in msg.MsgBody)
             {
                 if (item.Value == null)
@@ -1435,7 +1542,8 @@ namespace IoTSharp.Storage
                 ?? GetIntOption(raw, "SchemaCacheSize")
                 ?? GetIntOption(raw, "MaxSchemaCacheSize")
                 ?? DefaultSchemaCacheLimit,
-                Math.Clamp(GetIntOption(raw, "RemoteWriteBatchSize") ?? 1, 1, MaxRemoteWriteBatchSize));
+                Math.Clamp(GetIntOption(raw, "RemoteWriteBatchSize") ?? 1, 1, MaxRemoteWriteBatchSize),
+                GetBoolOption(raw, "RemoteGroupByDevice", false));
         }
 
         private void EnsureEmbeddedOperation(string operation)
@@ -1546,7 +1654,8 @@ namespace IoTSharp.Storage
             string MeasurementPrefix,
             bool AutoCreate,
             int SchemaCacheLimit,
-            int RemoteWriteBatchSize);
+            int RemoteWriteBatchSize,
+            bool RemoteGroupByDevice);
 
         private sealed class BatchWriteGroup
         {

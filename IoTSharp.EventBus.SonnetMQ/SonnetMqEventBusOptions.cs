@@ -2,6 +2,17 @@ namespace IoTSharp.EventBus.SonnetMQ;
 
 public sealed class SonnetMqEventBusOptions
 {
+    internal SonnetMqSubscriptionHealth Health { get; set; } = new();
+
+    /// <summary>主遥测每次拉取的最大条数。零沿用全局设置，远程服务端最多返回 1000 条。</summary>
+    public int TelemetryPullBatchSize { get; set; }
+
+    /// <summary>仅供已审核的主遥测未确认区间使用，起点包含在内。默认不启用。</summary>
+    public long? TelemetryReconcileStartOffset { get; set; }
+
+    /// <summary>需逐条核实已落盘且无规则的消息数。最多 1000 条。</summary>
+    public int TelemetryReconcileCount { get; set; }
+
     public string ConnectionString { get; set; } = string.Empty;
 
     public string ConsumerGroup { get; set; } = "iotsharp";

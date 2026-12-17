@@ -14,8 +14,11 @@ public static class DependencyInjection
         var connectionString = ResolveConnectionString(opt.EventBusMQ);
         SndbResourceInitializer.EnsureDatabase(connectionString, "事件总线数据库");
 
+        var health = new SonnetMqSubscriptionHealth();
+        opt.HealthChecks?.AddCheck("SonnetMQ subscriptions", health, tags: ["ready"]);
         services.Configure<SonnetMqEventBusOptions>(options =>
         {
+            options.Health = health;
             options.ConnectionString = connectionString;
             options.PullBatchSize = Math.Max(1, settings.ConsumerThreadCount) * 64;
         });

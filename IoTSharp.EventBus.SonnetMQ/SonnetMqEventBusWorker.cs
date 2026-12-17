@@ -29,6 +29,10 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         _client = client;
         _scopeFactory = scopeFactory;
         _options = options.Value;
+        if (_options.TelemetryReconcileStartOffset is long start
+            ? start < 0 || _options.TelemetryReconcileCount is < 1 or > 1000 || start > long.MaxValue - _options.TelemetryReconcileCount
+            : _options.TelemetryReconcileCount != 0)
+            throw new InvalidOperationException("主遥测对账需要非负起点和 1 至 1000 条已核对的消息。");
         _logger = logger;
     }
 
@@ -36,10 +40,24 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
     {
         var diagnostics = SonnetMqProcessingLog.RunAsync(_logger, _options.ProcessingDiagnosticsSeconds, stoppingToken);
         var workers = SonnetMqEventBusTopics.Subscriptions
-            .Select(subscription => RunSubscriptionWorkerAsync(subscription, stoppingToken))
+            .Select(subscription => ObserveSubscriptionAsync(subscription, stoppingToken))
             .ToArray();
 
         await Task.WhenAll(workers.Append(diagnostics));
+    }
+
+    /// <summary>单个订阅退出时立即标记就绪状态，避免其余长驻任务掩盖停止。禁止自动重放未确认消息。</summary>
+    private async Task ObserveSubscriptionAsync(SonnetMqSubscription subscription, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await RunSubscriptionWorkerAsync(subscription, stoppingToken);
+        }
+        finally
+        {
+            if (!stoppingToken.IsCancellationRequested)
+                _options.Health.Halt(subscription.Kind);
+        }
     }
 
     private async Task RunSubscriptionWorkerAsync(SonnetMqSubscription subscription, CancellationToken stoppingToken)
@@ -176,7 +194,22 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         SonnetMqSubscription subscription, SubscriptionProgress progress, CancellationToken cancellationToken)
     {
         IReadOnlyList<SndbMqMessage> messages;
-        int limit = Math.Max(1, _options.PullBatchSize);
+        int limit = subscription.Kind == SonnetMqEventKinds.TelemetryData && _options.TelemetryPullBatchSize > 0
+            ? Math.Min(_options.TelemetryPullBatchSize, 1000)
+            : Math.Max(1, _options.PullBatchSize);
+        bool verifyStored = false;
+        if (subscription.Kind == SonnetMqEventKinds.TelemetryData && !progress.ReconciliationConfirmed
+            && _options.TelemetryReconcileStartOffset is long start && progress.NextOffset is long next)
+        {
+            if (next != start)
+            {
+                progress.Halted = true;
+                _logger.LogCritical("主遥测实际位点 {Next} 与已审核对账起点 {Start} 不符，停止订阅。", next, start);
+                return true;
+            }
+            verifyStored = true;
+            limit = _options.TelemetryReconcileCount;
+        }
         bool retryingConflict = progress.ConflictOffset.HasValue && progress.NextOffset == progress.ConflictOffset;
         using (SonnetMqProcessingMetrics.Measure(subscription.Kind switch
         {
@@ -208,6 +241,14 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             }
         }
 
+        // 对账必须整批通过预算检查，不能使用普通消费允许单条超限的例外。
+        if (verifyStored && (messages.Count != _options.TelemetryReconcileCount
+            || _options.TelemetryBatchMaxBytes > 0 && messages.Sum(static message => (long)message.Payload.Length) > _options.TelemetryBatchMaxBytes))
+        {
+            progress.Halted = true;
+            _logger.LogCritical("主遥测对账区间未能完整拉取或超过字节预算，保留位点 {Offset}。", progress.DispatchOffset);
+            return true;
+        }
         if (messages.Count == 0)
             return false;
 
@@ -220,19 +261,20 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         if (age?.Enabled == true)
             age.Record(Math.Max(0, (DateTimeOffset.UtcNow - messages[0].TimestampUtc).TotalMilliseconds));
 
-        if (_options.TelemetryBatchMaxBytes > 0 && !retryingConflict
+        if (_options.TelemetryBatchMaxBytes > 0 && !retryingConflict && !verifyStored
             && subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery)
         {
             messages = LimitTelemetryBatch(messages, progress, limit);
         }
 
-        progress.DeliveryActive = true;
+        // 对账模式下连解码异常也不能触发常规拒绝或转发。
+        progress.DeliveryActive = !verifyStored;
         progress.ActiveMessages = messages;
         progress.DispatchOffset = messages[0].Offset;
         if (progress.DispatchOffset != progress.ConflictOffset)
             progress.ConflictOffset = null;
         if (subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery)
-            await DispatchTelemetryBatchAsync(subscription, messages, progress, cancellationToken);
+            await DispatchTelemetryBatchAsync(subscription, messages, progress, verifyStored, cancellationToken);
         else
             await DispatchMessagesIndividuallyAsync(subscription, messages, progress, cancellationToken);
 
@@ -296,7 +338,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             try
             {
                 using var timing = SonnetMqProcessingMetrics.Measure(isData ? SonnetMqProcessingMetrics.AttributeDispatch : null);
-                using var recovery = SonnetDbWriteRecovery.Enable();
+                using var recovery = SonnetDbWriteRecovery.Enable(cancellationToken);
                 if (attribute is not null)
                     await subscriber.StoreAttributeData(attribute);
                 else
@@ -320,6 +362,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         SonnetMqSubscription subscription,
         IReadOnlyList<SndbMqMessage> messages,
         SubscriptionProgress progress,
+        bool verifyStored,
         CancellationToken cancellationToken)
     {
         using var dispatch = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryBatchDispatch);
@@ -337,6 +380,36 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             {
                 decodeError = ex;
             }
+        }
+
+        if (verifyStored)
+        {
+            // 此区间只许读取，不向存储或规则投递。不能把核验异常送往 NACK 或恢复队列。
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var services = scope.ServiceProvider;
+                var pipeline = services.GetRequiredService<EventBusOption>();
+                using var recovery = SonnetDbWriteRecovery.Enable(cancellationToken);
+                if (decoded != _options.TelemetryReconcileCount || services.GetRequiredService<ISubscriber>() is not SonnetMqSubscriber
+                    || services.GetService<SonnetDbReceiptWriter>() != null
+                    || services.GetRequiredService<IStorage>() is not SonnetDBStorage storage
+                    || pipeline.HasNoTelemetryRulesAsync is not { } noRules
+                    || !await storage.VerifyStoredBatchAsync(payloads, cancellationToken)
+                    || !await noRules(payloads))
+                    throw new InvalidOperationException("主遥测原始消息、摄取键或无规则条件无法确认。");
+
+                progress.Reconciled = true;
+                progress.Complete(messages[^1].Offset);
+                _logger.LogInformation("主遥测已逐项核对存储和无规则条件，等待队列确认。起点 {Start}，条数 {Count}。",
+                    messages[0].Offset, decoded);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                progress.Halted = true;
+                _logger.LogCritical(ex, "主遥测对账失败，保留原位点 {Offset}。", progress.DispatchOffset);
+            }
+            return;
         }
 
         if (decoded != 0)
@@ -528,7 +601,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             progress.DispatchOffset,
             result.DeliveryAttempt,
             result.DeadLettered);
-        await Task.Delay(250, cancellationToken);
+        // 队列已经持久化死信并返回下一位点，后续正常设备无需等待本条消息的重试间隔。
+        if (!result.DeadLettered)
+            await Task.Delay(exception is TelemetryFieldConflictException ? 25 : 250, cancellationToken);
     }
 
     /// <summary>确认已完成的位点并记录遥测或属性的确认耗时。</summary>
@@ -560,6 +635,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         public bool Halted { get; set; }
         public bool LastMessageInvalid { get; set; }
         public bool ParkedForRecovery { get; set; }
+        public bool Reconciled { get; set; }
+        public bool ReconciliationConfirmed { get; private set; }
 
         /// <summary>ACK 读回成功后仅计一次。末条转入错误队列时，前面完成的消息单独计数。</summary>
         public void RecordAcknowledged(string kind, long offset)
@@ -572,8 +649,10 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                     SonnetMqProcessingMetrics.RecordDelivery(kind, "invalid", 1);
                     confirmed--;
                 }
-                SonnetMqProcessingMetrics.RecordDelivery(kind, ParkedForRecovery ? "parked" : "completed", confirmed);
+                SonnetMqProcessingMetrics.RecordDelivery(kind, Reconciled ? "reconciled" : ParkedForRecovery ? "parked" : "completed", confirmed);
             }
+            ReconciliationConfirmed |= Reconciled;
+            Reconciled = false;
             LastMessageInvalid = false;
             ParkedForRecovery = false;
         }

@@ -18,6 +18,10 @@ internal static class SonnetMqProcessingMetrics
     internal static readonly Histogram<double> TelemetryQueueAge = Create("telemetry.queue_age");
     internal static readonly Histogram<double> AttributeQueueAge = Create("attribute.queue_age");
     private static readonly Counter<long> Deliveries = Meter.CreateCounter<long>("delivery.messages", "{message}");
+    private static readonly Counter<long> RuleLookupRetries = Meter.CreateCounter<long>("rules.lookup.retries", "{retry}");
+
+    /// <summary>只读规则查询重试不计入队列重投和正常完成量。</summary>
+    internal static void RecordRuleLookupRetry() => RuleLookupRetries.Add(1);
 
     /// <summary>仅使用固定订阅类型和处理结果，避免设备或位点成为高基数标签。</summary>
     internal static void RecordDelivery(string kind, string outcome, long count)

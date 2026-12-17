@@ -47,6 +47,7 @@ namespace IoTSharp.FlowRuleEngine
             _helper = helper;
         }
 
+        /// <summary>按设备和事件查找规则。有序消费只重试规则启动前的只读查询。</summary>
         public async Task RunRules(Guid devid, object obj, EventType mountType)
         {
             bool ordered = SonnetDbWriteRecovery.IsEnabled && mountType is EventType.Telemetry or EventType.TelemetryArray or EventType.Attribute;
@@ -64,12 +65,20 @@ namespace IoTSharp.FlowRuleEngine
                 CacheValue<Guid[]> rules;
                 if (_caching is SonnetDbEasyCachingProvider)
                 {
-                    rules = await _caching.GetAsync<Guid[]>(cacheKey);
-                    // SonnetDB 读取空值时仍判为未命中，只缓存查到的规则。
-                    if (!rules.HasValue && (await LoadRuleIdsAsync()) is { } ruleIds)
+                    rules = ordered
+                        ? await ReadRuleLookupAsync(() => _caching.GetAsync<Guid[]>(cacheKey), SonnetDbWriteRecovery.DispatchToken)
+                        : await _caching.GetAsync<Guid[]>(cacheKey);
+                    // 未找到绑定时不写负缓存，允许下一批读取新增规则。
+                    if (!rules.HasValue)
                     {
-                        await _caching.SetAsync(cacheKey, ruleIds, expiration);
-                        rules = new CacheValue<Guid[]>(ruleIds, true);
+                        var ruleIds = ordered
+                            ? await ReadRuleLookupAsync(LoadRuleIdsAsync, SonnetDbWriteRecovery.DispatchToken)
+                            : await LoadRuleIdsAsync();
+                        if (ruleIds != null)
+                        {
+                            await _caching.SetAsync(cacheKey, ruleIds, expiration);
+                            rules = new CacheValue<Guid[]>(ruleIds, true);
+                        }
                     }
                 }
                 else
@@ -118,50 +127,110 @@ namespace IoTSharp.FlowRuleEngine
         }
 
         /// <summary>
-        /// 在一秒内核对本批的规则缓存和规则绑定表。缓存有命中、存在绑定或检查失败时逐条执行原路径。
+        /// 在原调用栈内退避，只重复当前只读查询。先前设备及当前设备已完成的规则不会重放。
+        /// 30 秒后不再发起新读取，已经发出的请求仍由提供程序控制超时。
         /// </summary>
+        internal static async Task<T> ReadRuleLookupAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken)
+        {
+            var started = Stopwatch.GetTimestamp();
+            var limit = TimeSpan.FromSeconds(30);
+            const int maxAttempts = 12;
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    return await read();
+                }
+                catch (Exception ex) when (attempt + 1 < maxAttempts && (SonnetDbWriteRecovery.IsTransientDatabaseError(ex)
+                    || SonnetDbWriteRecovery.WasRejected(ex)))
+                {
+                    var delay = TimeSpan.FromMilliseconds(Math.Min(4000, 50 << attempt));
+                    if (Stopwatch.GetElapsedTime(started) + delay >= limit)
+                        throw;
+                    SonnetMqProcessingMetrics.RecordRuleLookupRetry();
+                    await Task.Delay(delay, cancellationToken);
+                    if (Stopwatch.GetElapsedTime(started) >= limit)
+                        throw;
+                }
+            }
+            throw new InvalidOperationException("规则读取未返回结果。");
+        }
+
+        /// <summary>分块核对本批设备的规则缓存和绑定。准入拒绝时先退避复查，避免立即放大为逐条查询。</summary>
         /// <param name="messages">已经写入的当前遥测批次。</param>
         /// <returns>双方均确认无规则时返回 true，结果仅供当前批次使用。</returns>
         public async Task<bool> HasNoTelemetryRulesAsync(IReadOnlyCollection<PlayloadData> messages)
         {
+            var stop = SonnetDbWriteRecovery.DispatchToken;
+            try
+            {
+                return await ReadRuleLookupAsync(() => CheckBatchAsync(messages, stop), stop);
+            }
+            catch (Exception ex) when (!stop.IsCancellationRequested)
+            {
+                _logger.LogDebug(ex, "遥测批次规则检查未完成，恢复逐条查询。");
+                return false;
+            }
+        }
+
+        /// <summary>单轮预查共享一秒期限，只有每个键和每个设备均核对完成时才允许跳过规则。</summary>
+        private async Task<bool> CheckBatchAsync(IReadOnlyCollection<PlayloadData> messages, CancellationToken stop)
+        {
             if (_caching is not SonnetDbEasyCachingProvider { Database: SndbKvClient cache }
-                || messages.Count is 0 or > 1024)
+                || messages.Count is 0 or > 16384)
             {
                 return false;
             }
 
             var started = Stopwatch.GetTimestamp();
             var timeLimit = TimeSpan.FromSeconds(1);
-            using var deadline = new CancellationTokenSource(timeLimit);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            deadline.CancelAfter(timeLimit);
             try
             {
-                var keys = messages.Select(message => message.DeviceId).Distinct()
-                    .SelectMany(deviceId => new[]
+                deadline.Token.ThrowIfCancellationRequested();
+                var devices = messages.Select(message => message.DeviceId).Distinct().ToArray();
+                if (devices.Length == 0 || devices.Contains(Guid.Empty))
+                    return false;
+
+                // 单次读取最多 1024 个键。所有分块共用一个检查时限，不跨批保留无绑定结论。
+                const int devicesPerRead = 512;
+                foreach (var group in System.Linq.Enumerable.Chunk(devices, devicesPerRead))
+                {
+                    deadline.Token.ThrowIfCancellationRequested();
+                    var keys = new string[group.Length * 2];
+                    for (int i = 0; i < group.Length; i++)
                     {
-                        $"ruleid_{deviceId}_{nameof(EventType.Telemetry)}",
-                        $"ruleid_{deviceId}_{nameof(EventType.TelemetryArray)}"
-                    })
-                    .ToArray();
-                if (keys.Length > 1024)
-                {
-                    return false;
+                        keys[2 * i] = $"ruleid_{group[i]}_{nameof(EventType.Telemetry)}";
+                        keys[2 * i + 1] = $"ruleid_{group[i]}_{nameof(EventType.TelemetryArray)}";
+                    }
+                    var cachedRules = await cache.GetManyAsync(
+                        _setting.CachingUseSonnetDBKeyspace, _setting.CachingUseSonnetDBNamespace, keys, deadline.Token);
+                    if (cachedRules.Count != keys.Length ||
+                        keys.Any(key => !cachedRules.TryGetValue(key, out var entry) || entry != null))
+                        return false;
                 }
 
-                var cachedRules = await cache.GetManyAsync(
-                    _setting.CachingUseSonnetDBKeyspace, _setting.CachingUseSonnetDBNamespace, keys, deadline.Token);
-                if (cachedRules.Count != keys.Length || cachedRules.Values.Any(entry => entry != null))
-                {
-                    return false;
-                }
-
+                deadline.Token.ThrowIfCancellationRequested();
                 using var scope = _scopeFactor.CreateScope();
                 var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                return !await context.DeviceRules.AnyAsync(deadline.Token)
-                    && Stopwatch.GetElapsedTime(started) < timeLimit;
+                // 空绑定表只需一次查询。存在其他设备的绑定时，按本批设备进一步确认。
+                if (await context.DeviceRules.AnyAsync(deadline.Token))
+                {
+                    foreach (var group in System.Linq.Enumerable.Chunk(devices, devicesPerRead))
+                    {
+                        deadline.Token.ThrowIfCancellationRequested();
+                        if (await context.DeviceRules.AnyAsync(rule => group.Contains(rule.Device.Id)
+                            && (rule.FlowRule.MountType == EventType.Telemetry || rule.FlowRule.MountType == EventType.TelemetryArray),
+                            deadline.Token))
+                            return false;
+                    }
+                }
+                return !deadline.IsCancellationRequested && Stopwatch.GetElapsedTime(started) < timeLimit;
             }
-            catch (Exception ex)
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested && !stop.IsCancellationRequested)
             {
-                _logger.LogDebug(ex, "遥测批次规则检查未完成，恢复逐条查询。");
                 return false;
             }
         }
