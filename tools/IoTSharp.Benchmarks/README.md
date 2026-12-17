@@ -1,6 +1,10 @@
 # IoTSharp.Benchmarks
 
-本项目覆盖 `#09A CoAP 性能与压测` 的可复现入口。
+本项目包含 CoAP 压测和 SonnetDB 摄取联调。
+
+## SonnetDB 摄取联调
+
+`--sonnetdb-ingestion` 由独立合同测试启动。测试使用一次性回环服务端、随机库和分离的写入及只读凭据，验证 43 键属性保存、迟到补报、消息确认和遥测核验。请按[联调记录](../../docs/design/telemetry-catchup-20261218.md)先构建客户端并运行两键样本。测试会在实例中创建数据库，只能使用一次性测试实例。
 
 ## BenchmarkDotNet
 

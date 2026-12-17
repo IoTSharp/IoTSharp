@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 只有明确请求跨运行时联调时才启动单独构建的 .NET 10 消费端。 -->
+    <Compile Remove="SonnetDbIngestionContractTests.cs" Condition="'$(RunIngestionContracts)' != 'true'" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

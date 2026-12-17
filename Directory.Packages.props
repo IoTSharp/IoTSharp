@@ -161,4 +161,11 @@
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
   </ItemGroup>
+  <!-- 仅用于摄取链路的 5.3 客户端对照。保留现有 Quartz 3 调度器及其持久化适配器。 -->
+  <ItemGroup Condition="'$(UseSonnetDb53Client)' == 'true'">
+    <PackageVersion Update="SonnetDB;SonnetDB.Caching.EasyCaching;SonnetDB.EntityFrameworkCore;SonnetDB.Testcontainers" Version="5.3.0" />
+    <PackageVersion Update="Microsoft.EntityFrameworkCore;Microsoft.EntityFrameworkCore.Abstractions;Microsoft.EntityFrameworkCore.Analyzers;Microsoft.EntityFrameworkCore.Design;Microsoft.EntityFrameworkCore.InMemory;Microsoft.EntityFrameworkCore.Proxies;Microsoft.EntityFrameworkCore.Relational;Microsoft.EntityFrameworkCore.Sqlite;Microsoft.EntityFrameworkCore.SqlServer;Microsoft.EntityFrameworkCore.Tools" Version="10.0.16" />
+    <PackageVersion Update="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <PackageVersion Update="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+  </ItemGroup>
 </Project>

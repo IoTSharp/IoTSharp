@@ -13,6 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\IoTSharp.SonnetDb.Contracts\FaultProxy.cs" Link="Load\FaultProxy.cs" />
     <ProjectReference Include="..\..\IoTSharp\IoTSharp.csproj" />
     <PackageReference Include="IoTSharp.CoAP.NET" />
   </ItemGroup>

@@ -1,0 +1,108 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
+using SonnetDB.Configuration;
+using SonnetDB.Protocol;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace IoTSharp.SonnetDB.ContractTests;
+
+/// <summary>用 .NET 11 真实服务端验证 .NET 10 应用发布包的网络请求和队列语义。</summary>
+public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
+{
+    /// <summary>同一服务端仅切换事务能力声明，避免用不同主机的运行时间推断收益。</summary>
+    [Theory]
+    [InlineData("smoke")]
+    [InlineData("single")]
+    [InlineData("batch")]
+    public async Task RemoteAttributesAndAudit(string mode)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(145));
+        var root = Directory.CreateTempSubdirectory("iotsharp-ingest-contract-");
+        var secret = Guid.NewGuid().ToString("N");
+        var readOnly = Guid.NewGuid().ToString("N");
+        try
+        {
+            await using var app = global::SonnetDB.Program.BuildApp([
+                "--contentRoot", root.FullName, "--hostBuilder:reloadConfigOnChange=false",
+                "--Kestrel:Endpoints:Http:Url=http://127.0.0.1:0",
+                "--SonnetDBServer:DataRoot", Path.Combine(root.FullName, "db"),
+                $"--SonnetDBServer:Tokens:{secret}={ServerRoles.Admin}",
+                $"--SonnetDBServer:Tokens:{readOnly}={ServerRoles.ReadOnly}",
+                "--Logging:LogLevel:Default=Warning"
+            ]);
+            if (mode == "single")
+                app.Use(async (context, next) =>
+                {
+                    context.Response.OnStarting(() =>
+                    {
+                        context.Response.Headers.Remove(SqlTransactionDmlBatchProtocol.CapabilityHeader);
+                        return Task.CompletedTask;
+                    });
+                    await next(context);
+                });
+            await app.StartAsync(deadline.Token);
+            try
+            {
+                var urls = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();
+                var address = new Uri(Assert.Single(urls!.Addresses));
+                Assert.True(address.IsLoopback);
+                await RunClientAsync(address.Port, secret, readOnly, mode, deadline.Token);
+            }
+            finally
+            {
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await app.StopAsync(stop.Token);
+            }
+        }
+        finally
+        {
+            root.Refresh();
+            if (root.Exists && root.LinkTarget is null && root.Name.StartsWith("iotsharp-ingest-contract-", StringComparison.Ordinal)
+                && root.Parent?.FullName == Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())))
+                root.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>固定使用同一工作区、同一配置的独立客户端。凭据仅在子进程环境传递。</summary>
+    private async Task RunClientAsync(int port, string secret, string readOnly, string mode, CancellationToken token)
+    {
+        var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
+        var executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "tools",
+            "IoTSharp.Benchmarks", "bin", configuration, "net10.0", OperatingSystem.IsWindows() ? "IoTSharp.Benchmarks.exe" : "IoTSharp.Benchmarks"));
+        Assert.True(File.Exists(executable), "请先使用同一配置构建 tools/IoTSharp.Benchmarks。");
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true,
+            ArgumentList = { "--sonnetdb-ingestion", port.ToString(System.Globalization.CultureInfo.InvariantCulture), mode }
+        };
+        start.Environment["IOTSHARP_INGEST_TEST_TOKEN"] = secret;
+        start.Environment["IOTSHARP_INGEST_TEST_READER"] = readOnly;
+        using var child = Process.Start(start) ?? throw new InvalidOperationException();
+        var created = child.StartTime;
+        log.WriteLine($"pid={child.Id} parent={Environment.ProcessId} start={created:O} {executable} --sonnetdb-ingestion {port} {mode}");
+        try
+        {
+            var stdout = child.StandardOutput.ReadToEndAsync(token);
+            var stderr = child.StandardError.ReadToEndAsync(token);
+            await child.WaitForExitAsync(token);
+            var report = (await stdout + await stderr).Replace(secret, "[redacted]", StringComparison.OrdinalIgnoreCase)
+                .Replace(readOnly, "[redacted]", StringComparison.OrdinalIgnoreCase);
+            log.WriteLine(report[..Math.Min(report.Length, 2400)]);
+            Assert.Equal(0, child.ExitCode);
+        }
+        finally
+        {
+            // 持有原始启动句柄，不按名称重新定位或终止其他任务的客户端。
+            if (!child.HasExited && child.StartTime == created && ReferenceEquals(child.StartInfo, start))
+            {
+                child.Kill(entireProcessTree: true);
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await child.WaitForExitAsync(stop.Token);
+            }
+        }
+    }
+}

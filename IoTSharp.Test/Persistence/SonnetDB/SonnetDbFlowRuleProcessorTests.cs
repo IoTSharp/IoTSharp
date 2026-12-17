@@ -76,6 +76,8 @@ public sealed class SonnetDbFlowRuleProcessorTests
             db.DeviceRules.AddRange(Bind(new Device { Name = "outside" }, EventType.Telemetry),
                 Bind(last, EventType.Attribute));
             await db.SaveChangesAsync(stop.Token);
+            // 空绑定预热不会编译带导航属性的查询。用另一台设备预热非空表分支，再测完整跨块预查。
+            _ = await processor.HasNoTelemetryRulesAsync([first]);
             Assert.True(await processor.HasNoTelemetryRulesAsync(batch), "无关设备与属性绑定");
 
             db.DeviceRules.Add(Bind(last, EventType.TelemetryArray));
