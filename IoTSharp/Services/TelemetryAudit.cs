@@ -29,7 +29,8 @@ internal static class TelemetryAudit
         CancellationToken cancellationToken, HttpMessageHandler? transport = null)
     {
         var statsOnly = args is ["--audit-telemetry", "stats"];
-        var checkSuffix = args is ["--audit-telemetry", _, _, "--check-suffix"];
+        var physical = args is ["--audit-telemetry", _, _, "--physical"];
+        var checkSuffix = physical || args is ["--audit-telemetry", _, _, "--check-suffix"];
         long start = 0;
         int count = 0;
         if (!statsOnly && ((!checkSuffix && args.Length != 3) || args[0] != "--audit-telemetry"
@@ -37,7 +38,7 @@ internal static class TelemetryAudit
             || !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out count)
             || count is < 1 or > 1000 || start > long.MaxValue - count))
         {
-            output.WriteLine("usage: --audit-telemetry stats | --audit-telemetry <start> <count 1..1000> [--check-suffix]");
+            output.WriteLine("usage: --audit-telemetry stats | --audit-telemetry <start> <count 1..1000> [--check-suffix|--physical]");
             return 2;
         }
 
@@ -45,7 +46,11 @@ internal static class TelemetryAudit
         deadline.CancelAfter(TimeSpan.FromSeconds(90));
         var token = deadline.Token;
         int matched = 0;
+        int physicalGroups = 0, physicalMessages = 0;
         int suffixChecked = 0, suffixPresent = 0;
+        int suffixValuesMatched = 0, suffixSameMillisecond = 0, suffixEmpty = 0;
+        var missing = new System.Collections.Generic.List<int>();
+        var different = new System.Collections.Generic.List<int>();
         long? firstStoredInSuffix = null;
         long? nextOffset = null, consumerOffset = null;
         string bindings = "UNKNOWN", stage = "configuration";
@@ -104,7 +109,8 @@ internal static class TelemetryAudit
                 return 0;
             }
             stage = "configuration";
-            var timeseries = $"v1/db/{Name(Required("TS_DATABASE"))}/sql";
+            var tsDatabase = Name(Required("TS_DATABASE"));
+            var timeseries = $"v1/db/{tsDatabase}/sql";
             var control = $"v1/db/{Name(Required("CONTROL_DATABASE"))}/sql";
             var prefix = Name(environment("IOTSHARP_AUDIT_MEASUREMENT_PREFIX") ?? "TelemetryData");
             stage = "browse";
@@ -136,11 +142,26 @@ internal static class TelemetryAudit
                 ["DeviceId"], token);
             bindings = rules.Length == 0 ? "NONE" : "PRESENT";
 
+            var collisions = physical ? SonnetDBStorage.SameMillisecondGroups(data) : null;
+            if (collisions != null)
+            {
+                stage = "physical";
+                foreach (var groupAtTime in collisions.Values)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!await SonnetDBStorage.VerifyPhysicalGroupAsync(client, tsDatabase,
+                        $"{prefix}_{groupAtTime[0].DeviceId:N}", groupAtTime, token))
+                        throw new InvalidDataException();
+                    physicalGroups++;
+                    physicalMessages += groupAtTime.Length;
+                }
+            }
             stage = "points";
             foreach (var point in data)
             {
                 token.ThrowIfCancellationRequested();
-                if (!await MatchesAsync(client, timeseries, prefix, point, token))
+                if (collisions?.ContainsKey((point.DeviceId, SonnetDBStorage.ToUnixMilliseconds(point.ts))) != true
+                    && !await MatchesAsync(client, timeseries, prefix, point, token))
                     break;
                 matched++;
             }
@@ -148,6 +169,9 @@ internal static class TelemetryAudit
             {
                 // 包括首个不匹配点。即使该点因字段值不同未通过核验，也不能视作尚未写入。
                 stage = "suffix";
+                var lastAtTime = data.Select((point, index) => (point.DeviceId, Millisecond: SonnetDBStorage.ToUnixMilliseconds(point.ts), index))
+                    .GroupBy(item => (item.DeviceId, item.Millisecond))
+                    .ToDictionary(g => g.Key, g => g.Last().index);
                 for (var i = matched; i < data.Length; i++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -155,6 +179,19 @@ internal static class TelemetryAudit
                     {
                         suffixPresent++;
                         firstStoredInSuffix ??= start + i;
+                        if (await MatchesAsync(client, timeseries, prefix, data[i], token))
+                            suffixValuesMatched++;
+                        else if (different.Count < 32)
+                            different.Add(i);
+                    }
+                    else
+                    {
+                        if (missing.Count < 32)
+                            missing.Add(i);
+                        if (lastAtTime[(data[i].DeviceId, SonnetDBStorage.ToUnixMilliseconds(data[i].ts))] > i)
+                            suffixSameMillisecond++;
+                        if (data[i].MsgBody.Count == 0)
+                            suffixEmpty++;
                     }
                     suffixChecked++;
                 }
@@ -178,6 +215,8 @@ internal static class TelemetryAudit
             stage, start, count, nextOffset, consumerOffset, matchedPrefix = matched,
             firstUnverifiedOffset = matched < count ? start + matched : (long?)null,
             suffixChecked, suffixPresent, firstStoredInSuffix,
+            suffixValuesMatched, suffixSameMillisecond, suffixEmpty, missing, different,
+            physicalGroups, physicalMessages,
             currentBindings = bindings, historicalRuleEffects = "UNKNOWN",
             storage = complete ? matched == count ? "MATCH" : "MISMATCH" : "UNKNOWN"
         }));

@@ -103,6 +103,9 @@ public sealed class SonnetDbTelemetryAuditTests
         Assert.Equal(prefix, root.GetProperty("matchedPrefix").GetInt32());
         Assert.Equal(scanned, root.GetProperty("suffixChecked").GetInt32());
         Assert.Equal(found, root.GetProperty("suffixPresent").GetInt32());
+        Assert.Equal(mode == "hole" ? 1 : 0, root.GetProperty("suffixSameMillisecond").GetInt32());
+        Assert.Equal(mode == "hole" ? 1 : 0, root.GetProperty("suffixValuesMatched").GetInt32());
+        Assert.Equal(mode == "wrong" ? 1 : 0, root.GetProperty("different").GetArrayLength());
         Assert.Equal(first, root.GetProperty("firstStoredInSuffix").Deserialize<long?>());
         Assert.True(endpoint.ReadOnly);
     }
@@ -176,11 +179,12 @@ public sealed class SonnetDbTelemetryAuditTests
                 return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\"]}\n"
                     + (exists ? $"[1000,\"{marker}\"]\n" + End(1) : End(0)));
             }
-            string key = $"sonnetmq:telemetry:{Topic}:{41 + _points++}";
+            _points++;
+            string key = $"sonnetmq:telemetry:{Topic}:{(sql.Contains($"{Topic}:41'") ? 41 : 42)}";
             ReadOnly &= sql.Contains(key) && sql.Contains($"TelemetryData_{Device:N}");
             if (mode == "hole" && _points == 1 || mode == "absent" && _points == 2)
                 return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\",\"temperature\"]}\n" + End(0));
-            string row = JsonSerializer.Serialize(new object[] { 1000, key, mode == "wrong" && _points == 2 ? 24.5 : 23.5 });
+            string row = JsonSerializer.Serialize(new object[] { 1000, key, mode == "wrong" && _points >= 2 ? 24.5 : 23.5 });
             return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\",\"temperature\"]}\n"
                 + row + "\n" + (mode == "truncated" && _points == 2 ? "" : End(1)));
         }

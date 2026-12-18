@@ -673,11 +673,16 @@ namespace IoTSharp.Storage
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromSeconds(60));
             var token = deadline.Token;
+            var collisions = SameMillisecondGroups(messages);
+            if (collisions.Count != 0 && !await VerifyPhysicalGroupsAsync(collisions.Values, token))
+                return false;
             await using var connection = new SndbConnection(_connectionString);
             await connection.OpenAsync(token).ConfigureAwait(false);
             foreach (var message in messages)
             {
                 token.ThrowIfCancellationRequested();
+                if (collisions.ContainsKey((message.DeviceId, ToUnixMilliseconds(message.ts))))
+                    continue;
                 if (!TryGetVerificationFields(message, out var values))
                     return false;
                 var timestamp = ToUnixMilliseconds(message.ts);
