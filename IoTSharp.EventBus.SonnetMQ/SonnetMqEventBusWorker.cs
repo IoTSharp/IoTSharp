@@ -43,7 +43,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var diagnostics = SonnetMqProcessingLog.RunAsync(_logger, _options.ProcessingDiagnosticsSeconds, stoppingToken);
+        var diagnostics = SonnetMqProcessingLog.RunAsync(_logger, _options, _client, stoppingToken);
         var workers = SonnetMqEventBusTopics.Subscriptions
             .Select(subscription => ObserveSubscriptionAsync(subscription, stoppingToken))
             .ToArray();

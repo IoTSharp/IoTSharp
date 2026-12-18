@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using IoTSharp.Data;
 using Microsoft.Extensions.Logging;
+using SonnetDB.Data.Mq;
 
 namespace IoTSharp.EventBus.SonnetMQ;
 
@@ -11,8 +13,11 @@ internal static class SonnetMqProcessingLog
     private const int WindowSeconds = 30;
     private const int MaxSeconds = 1800;
 
-    internal static async Task RunAsync(ILogger logger, int seconds, CancellationToken stoppingToken)
+    /// <summary>只在开启诊断时监听处理指标和采样队列，不启动独立的常驻轮询。</summary>
+    internal static async Task RunAsync(ILogger logger, SonnetMqEventBusOptions options,
+        SndbMqClient client, CancellationToken stoppingToken)
     {
+        int seconds = options.ProcessingDiagnosticsSeconds;
         if (seconds <= 0 || !logger.IsEnabled(LogLevel.Information))
         {
             return;
@@ -47,12 +52,21 @@ internal static class SonnetMqProcessingLog
         using var efDiagnostics = new SonnetMqAttributeEfDiagnostics();
 
         var duration = Math.Min(seconds, MaxSeconds);
+        var started = Stopwatch.GetTimestamp();
         try
         {
             for (var elapsed = 0; elapsed < duration; elapsed += WindowSeconds)
             {
                 var window = Math.Min(WindowSeconds, duration - elapsed);
-                await Task.Delay(TimeSpan.FromSeconds(window), stoppingToken);
+                var remaining = TimeSpan.FromSeconds(duration) - Stopwatch.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero)
+                    break;
+                var interval = TimeSpan.FromSeconds(window);
+                if (remaining < interval)
+                    interval = remaining;
+                // 采样与原有窗口等待并行，避免把统计查询耗时叠加到正常完成率的分母上。
+                await Task.WhenAll(Task.Delay(interval, stoppingToken),
+                    SampleQueuesAsync(logger, client, options.ConsumerGroup, interval, stoppingToken));
                 var retries = lookupRetries.Take();
                 if (retries > 0)
                     logger.LogWarning("SonnetMQ 规则只读查询在 {WindowSeconds} 秒内退避 {Retries} 次。", window, retries);
@@ -77,6 +91,43 @@ internal static class SonnetMqProcessingLog
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
+        }
+    }
+
+    /// <summary>每窗口起点只读三个主题，每次最多一秒。统计失败只记录未知，不能改变订阅进度。</summary>
+    private static async Task SampleQueuesAsync(ILogger logger, SndbMqClient client, string group,
+        TimeSpan interval, CancellationToken stoppingToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        deadline.CancelAfter(interval < TimeSpan.FromSeconds(3) ? interval : TimeSpan.FromSeconds(3));
+        await Task.Yield();
+        foreach (var subscription in SonnetMqEventBusTopics.Subscriptions)
+        {
+            if (subscription.Kind is not (SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery
+                or SonnetMqEventKinds.AttributeData))
+                continue;
+            if (deadline.IsCancellationRequested)
+                return;
+            using var query = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            query.CancelAfter(TimeSpan.FromSeconds(1));
+            try
+            {
+                var stats = await client.GetStatsAsync(subscription.Topic, query.Token).WaitAsync(query.Token);
+                bool found = stats.ConsumerOffsets.TryGetValue(group, out long consumer);
+                long next = stats.NextOffset, retained = stats.MessageCount;
+                bool valid = found && retained >= 0 && retained <= next && consumer >= next - retained && consumer <= next;
+                logger.LogInformation(
+                    "SonnetMQ queue {Kind} AtUtc={SampledAt:O} Next={Next} Consumer={Consumer} Retained={Retained} Lag={Lag}",
+                    subscription.Kind, DateTimeOffset.UtcNow, next, found ? (object)consumer : "UNKNOWN",
+                    retained, valid ? (object)(next - consumer) : "UNKNOWN");
+            }
+            catch (Exception) when (!stoppingToken.IsCancellationRequested)
+            {
+                // 错误可能携带服务端地址、凭据或组名，仅输出固定事件类型及采样时间。
+                logger.LogInformation(
+                    "SonnetMQ queue {Kind} AtUtc={SampledAt:O} Next=UNKNOWN Consumer=UNKNOWN Retained=UNKNOWN Lag=UNKNOWN",
+                    subscription.Kind, DateTimeOffset.UtcNow);
+            }
         }
     }
 

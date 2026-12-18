@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -10,6 +11,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using SonnetDB.Data.Mq;
 using Xunit;
 
@@ -20,6 +23,111 @@ public sealed class SonnetMqMetricsTests
 {
     private const string Telemetry = "iotsharp.services.datastream.telemetrydata";
     private const string Attributes = "iotsharp.services.datastream.attributedata";
+
+    /// <summary>暂停消费时仍可读启动诊断。核对大位点、缺组和越界，禁止诊断触发拉取或确认。</summary>
+    [Theory]
+    [InlineData("valid", "Lag=1500000000")]
+    [InlineData("missing", "Consumer=UNKNOWN Retained=2000000000 Lag=UNKNOWN")]
+    [InlineData("trimmed", "Lag=UNKNOWN")]
+    [InlineData("future", "Lag=UNKNOWN")]
+    [InlineData("error", "Next=UNKNOWN Consumer=UNKNOWN Retained=UNKNOWN Lag=UNKNOWN")]
+    [InlineData("off", "")]
+    public async Task ProcessingDiagnostics_SamplesPausedQueuesWithoutDispatch(string mode, string expected)
+    {
+        const string group = "private-group";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var broker = builder.Build();
+        var reads = new ConcurrentQueue<string>();
+        var otherWorker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        broker.MapPost("/v1/db/events/mq/{topic}/{command}", (string topic, string command) =>
+        {
+            if (topic.StartsWith(Telemetry, StringComparison.Ordinal))
+                reads.Enqueue(command);
+            if (command == "pull")
+            {
+                if (topic == Attributes)
+                    otherWorker.TrySetResult();
+                return Results.Json(new { messages = Array.Empty<object>() });
+            }
+            if (topic == Telemetry && mode == "error")
+                return Results.Text("sensitive-error", statusCode: 503);
+            long nextOffset = 3_000_000_000L;
+            var consumerOffsets = new Dictionary<string, long> { ["observer"] = nextOffset };
+            if (mode != "missing")
+                consumerOffsets[group] = mode switch
+                {
+                    "trimmed" => 1, "future" => nextOffset + 1, _ => 1_500_000_000L
+                };
+            return Results.Json(new { topic, messageCount = 2_000_000_000L, nextOffset, consumerOffsets });
+        });
+        await broker.StartAsync(token);
+        try
+        {
+            using var client = new SndbMqClient($"Data Source=sonnetdb+{broker.Urls.Single()}/events;Protocol=Rest;Timeout=2");
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var log = new QueueLogger();
+            using var worker = new SonnetMqEventBusWorker(client, services.GetRequiredService<IServiceScopeFactory>(),
+                Options.Create(new SonnetMqEventBusOptions
+                {
+                    ConsumerGroup = group, PauseTelemetryConsumption = true,
+                    ProcessingDiagnosticsSeconds = mode == "off" ? 0 : 30
+                }), log);
+            await worker.StartAsync(token);
+            try
+            {
+                await otherWorker.Task.WaitAsync(token);
+                if (mode == "off")
+                {
+                    Assert.Empty(reads);
+                    Assert.Empty(log.Lines);
+                    return;
+                }
+                await log.Complete.Task.WaitAsync(token);
+                Assert.Equal(new[] { "stats", "stats" }, reads.ToArray());
+                var main = Assert.Single(log.Lines, s => s.Contains("queue telemetry-data AtUtc="));
+                Assert.Contains(expected, main);
+                Assert.Contains(log.Lines, s => s.Contains("queue attribute-data AtUtc="));
+                Assert.Contains(log.Lines, s => s.Contains("queue telemetry-recovery AtUtc="));
+                Assert.All(log.Lines, s =>
+                {
+                    Assert.DoesNotContain(group, s);
+                    Assert.DoesNotContain("sensitive-error", s);
+                });
+            }
+            finally
+            {
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await worker.StopAsync(stop.Token);
+            }
+        }
+        finally
+        {
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await broker.StopAsync(shutdown.Token);
+        }
+    }
+
+    private sealed class QueueLogger : ILogger<SonnetMqEventBusWorker>
+    {
+        public readonly ConcurrentQueue<string> Lines = new();
+        public readonly TaskCompletionSource Complete = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception,
+            Func<TState, Exception, string> formatter)
+        {
+            var line = formatter(state, exception);
+            if (!line.StartsWith("SonnetMQ queue ", StringComparison.Ordinal))
+                return;
+            Lines.Enqueue(line);
+            if (Lines.Count == 3)
+                Complete.TrySetResult();
+        }
+    }
 
     /// <summary>嵌入式队列中观察组已追平时，仪表盘仍显示业务组未确认的消息。</summary>
     [Fact]
