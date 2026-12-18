@@ -60,7 +60,7 @@ services:
       start_period: 60s
 
   sonnetdb:
-    image: ${SONNETDB_IMAGE:-iotsharp/sonnetdb:5.0.0}
+    image: ${SONNETDB_IMAGE:-iotsharp/sonnetdb:5.3.0}
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Asia/Shanghai}

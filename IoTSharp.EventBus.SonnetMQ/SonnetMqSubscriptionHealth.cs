@@ -2,10 +2,18 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace IoTSharp.EventBus.SonnetMQ;
 
-/// <summary>记录当前消费者进程内异常退出的订阅。只暴露固定事件类型，不读取队列或输出业务载荷。</summary>
+/// <summary>记录主动暂停和异常退出的订阅。只暴露固定事件类型，不读取队列或输出业务载荷。</summary>
 internal sealed class SonnetMqSubscriptionHealth : IHealthCheck
 {
     private readonly HashSet<string> _halted = new(StringComparer.Ordinal);
+    private bool _telemetryPaused;
+
+    /// <summary>启动时即标记维护暂停，避免首次就绪探测误报可消费。</summary>
+    internal void PauseTelemetry()
+    {
+        lock (_halted)
+            _telemetryPaused = true;
+    }
 
     /// <summary>订阅退出后保持告警，原始位点和副作用需要独立核对。</summary>
     internal void Halt(string kind)
@@ -14,13 +22,21 @@ internal sealed class SonnetMqSubscriptionHealth : IHealthCheck
             _halted.Add(kind);
     }
 
-    /// <summary>报告订阅是否异常退出。存活状态无法证明队列已追平。</summary>
+    /// <summary>同时报告主动暂停和异常退出，维护期间仍保留其他订阅的故障信息。</summary>
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_halted)
-            return Task.FromResult(_halted.Count == 0
-                ? HealthCheckResult.Healthy("未检测到 SonnetMQ 订阅异常退出。")
-                : HealthCheckResult.Unhealthy($"SonnetMQ 订阅已停止，请先核对未确认批次。{string.Join(", ", _halted)}"));
+        {
+            if (!_telemetryPaused && _halted.Count == 0)
+                return Task.FromResult(HealthCheckResult.Healthy("未检测到 SonnetMQ 订阅异常退出。"));
+            var paused = _telemetryPaused
+                ? $"SonnetMQ 已按配置主动暂停 {SonnetMqEventKinds.TelemetryData}, {SonnetMqEventKinds.TelemetryRecovery}。"
+                : string.Empty;
+            var halted = _halted.Count == 0
+                ? string.Empty
+                : $"SonnetMQ 订阅异常停止，请先核对未确认批次。{string.Join(", ", _halted)}";
+            return Task.FromResult(HealthCheckResult.Unhealthy(paused + halted));
+        }
     }
 }

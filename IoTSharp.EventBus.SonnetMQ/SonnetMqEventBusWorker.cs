@@ -29,10 +29,15 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         _client = client;
         _scopeFactory = scopeFactory;
         _options = options.Value;
+        if (_options.PauseTelemetryConsumption &&
+            (_options.TelemetryReconcileStartOffset.HasValue || _options.TelemetryReconcileCount != 0))
+            throw new InvalidOperationException("暂停遥测消费与启动对账不能同时启用。");
         if (_options.TelemetryReconcileStartOffset is long start
             ? start < 0 || _options.TelemetryReconcileCount is < 1 or > 1000 || start > long.MaxValue - _options.TelemetryReconcileCount
             : _options.TelemetryReconcileCount != 0)
             throw new InvalidOperationException("主遥测对账需要非负起点和 1 至 1000 条已核对的消息。");
+        if (_options.PauseTelemetryConsumption)
+            _options.Health.PauseTelemetry();
         _logger = logger;
     }
 
@@ -49,6 +54,14 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
     /// <summary>单个订阅退出时立即标记就绪状态，避免其余长驻任务掩盖停止。禁止自动重放未确认消息。</summary>
     private async Task ObserveSubscriptionAsync(SonnetMqSubscription subscription, CancellationToken stoppingToken)
     {
+        // 在读取消费组或拉取消息前退出，避免主队列和恢复队列中的未核实消息产生任何副作用。
+        if (_options.PauseTelemetryConsumption &&
+            subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery)
+        {
+            _logger.LogWarning("SonnetMQ 已按配置主动暂停订阅 {Kind}，保留原消费位点。", subscription.Kind);
+            return;
+        }
+
         try
         {
             await RunSubscriptionWorkerAsync(subscription, stoppingToken);

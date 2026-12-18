@@ -817,6 +817,69 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         }
     }
 
+    /// <summary>维护期间两条遥测订阅保留原位点，属性仍能发布、处理和确认，就绪检查明确报告主动暂停。</summary>
+    [Fact]
+    public async Task SonnetMQ_PauseTelemetryConsumption_PreservesBothQueuesAndProcessesAttributes()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = deadline.Token;
+        const string topic = "iotsharp.services.datastream.telemetrydata";
+        const string recovery = topic + ".recovery";
+        const string attributes = "iotsharp.services.datastream.attributedata";
+        var subscriber = new FailingAttributeSubscriber();
+        await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0, register: services =>
+        {
+            services.Configure<SonnetMqEventBusOptions>(o => o.PauseTelemetryConsumption = true);
+            services.AddSingleton<ISubscriber>(subscriber);
+        });
+        var client = provider.GetRequiredService<SndbMqClient>();
+        var publisher = provider.GetRequiredService<IPublisher>();
+        var message = new PlayloadData
+        {
+            DeviceId = Guid.NewGuid(), ts = DateTime.UnixEpoch.AddDays(1),
+            DataCatalog = DataCatalog.TelemetryData, DataSide = DataSide.ClientSide,
+            MsgBody = new() { ["value"] = 42 }
+        };
+        Assert.Equal(0, await client.EnsureConsumerGroupAsync(topic, "iotsharp", token));
+        await publisher.PublishTelemetryData(message).WaitAsync(token);
+        await client.PublishAsync(recovery, Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(message)),
+            new Dictionary<string, string> { ["x-original-topic"] = topic, ["x-original-offset"] = "0" }, token);
+        message.DataCatalog = DataCatalog.AttributeData;
+        await publisher.PublishAttributeData(message).WaitAsync(token);
+        await ConsumeAsync(provider, attributes, 1, token);
+        Assert.Equal(message.ts, Assert.Single(subscriber.Attempts));
+
+        var main = await client.GetStatsAsync(topic, token);
+        var parked = await client.GetStatsAsync(recovery, token);
+        Assert.Equal(1, main.NextOffset);
+        Assert.Equal(0, main.ConsumerOffsets["iotsharp"]);
+        Assert.Equal(1, parked.NextOffset);
+        Assert.False(parked.ConsumerOffsets.ContainsKey("iotsharp"));
+        var health = provider.GetRequiredService<HealthCheckService>();
+        var report = await health.CheckHealthAsync(check => check.Tags.Contains("ready"), token);
+        var entry = report.Entries["SonnetMQ subscriptions"];
+        Assert.Equal(HealthStatus.Unhealthy, entry.Status);
+        Assert.Contains("主动暂停", entry.Description);
+        Assert.Contains("telemetry-data", entry.Description);
+        Assert.Contains("telemetry-recovery", entry.Description);
+        Assert.DoesNotContain("异常停止", entry.Description);
+    }
+
+    /// <summary>配置冲突必须在构建订阅工作器时失败，不能在维护启动时执行对账确认。</summary>
+    [Fact]
+    public async Task SonnetMQ_PauseTelemetryConsumption_RejectsReconciliation()
+    {
+        await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0, register: services =>
+            services.Configure<SonnetMqEventBusOptions>(o =>
+            {
+                o.PauseTelemetryConsumption = true;
+                o.TelemetryReconcileStartOffset = 0;
+                o.TelemetryReconcileCount = 1;
+            }));
+        var error = Assert.Throws<InvalidOperationException>(() => provider.GetServices<IHostedService>().ToArray());
+        Assert.Contains("暂停遥测消费与启动对账不能同时启用", error.Message);
+    }
+
     /// <summary>复现先完成写入及首条规则、再在下一条的第二类规则查询遭遇过载的顺序。</summary>
     [Fact]
     public async Task SonnetMQ_LookupOverload_ContinuesAtExactReadAndConfirmsOnce()

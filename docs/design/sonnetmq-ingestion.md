@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | `ConsumerThreadCount` | SonnetMQ 拉取条数为至少 1 的配置值乘 64 | 仅决定拉取规模，不能代表设备并行度 |
 | `SonnetMQ:TelemetryPullBatchSize` | 0，沿用全局值 | 1 至 1000 只调整主遥测，属性和恢复主题不受影响 |
+| `SonnetMQ:PauseTelemetryConsumption` | false，正常订阅 | 维护时显式暂停主遥测和恢复订阅，避免未核实窗口被重放。上报和其他订阅继续，不能与一次性启动对账同时使用 |
 | `SonnetMQ:CheckEmptyRulesByBatch` | false | 内置规则管线可分块预查。每组至多 512 台设备，共享单轮一秒期限 |
 | `SonnetMQ:TelemetryRuleConcurrency` | 1，串行 | 仅对存储成功的遥测批次生效，每批最多同时处理 16 台设备 |
 | `SonnetMQ:TelemetryBatchMaxBytes` | 0，按条数处理 | 正整数限制单次解码的原始遥测载荷字节之和，大消息单独处理 |
@@ -60,7 +61,7 @@
 
 ## 逐点写入回执联调
 
-产品保持已发布的 SonnetDB 5.2.0 依赖和原有写入路径。独立测试项目 `IoTSharp.SonnetDB.ContractTests` 通过 ProjectReference 使用 `D:\source\SonnetDB` 的服务端源码，直接链接应用中的回执组件。该项目不加入常规解决方案，不需要复制 SonnetDB 源码或增加子模块。
+产品使用已发布的 SonnetDB 5.3.0 数据客户端，保留原有 SQL 写入路径。独立测试项目 `IoTSharp.SonnetDB.ContractTests` 通过 ProjectReference 使用 `D:\source\SonnetDB` 的服务端源码，直接链接应用中的回执组件。该项目不加入常规解决方案，不需要复制 SonnetDB 源码或增加子模块。
 
 运行 `dotnet test IoTSharp.SonnetDB.ContractTests/IoTSharp.SonnetDB.ContractTests.csproj` 可以在回环地址上验证混合回执、原消息来源、按 ID 查询、重复提交、冲突和最终物理点数。
 
@@ -105,6 +106,6 @@ IoTSharp 的 `SonnetDbReceiptWriter` 默认关闭。启用后，遥测批次先�
 
 ## 属性事务批处理
 
-属性消息仍各自完成准备、保存、规则和队列确认。每个属性对应一行。默认依赖沿用 5.2.0。构建参数 `-p:UseSonnetDb53Client=true` 选择 5.3.0 的 ADO、EF、缓存及测试容器包，保留 SonnetDB.Quartz 5.2.0 和 Quartz 3.18.2。此参数须在还原和构建时一致，切回默认版本需重新还原。运行时无法通过设置环境变量改变已编译包的版本。
+属性消息仍各自完成准备、保存、规则和队列确认。每个属性对应一行。默认选择 5.3.0 的 ADO、EF、缓存及测试容器包，保留 SonnetDB.Quartz 5.2.0 和 Quartz 3.18.2。仅需回退客户端时在还原和构建阶段传入 `-p:UseSonnetDb53Client=false`，切回默认版本需重新还原。运行时无法通过设置环境变量改变已编译包的版本。数据库回退须恢复升级前备份并核对增量。
 
 5.3 客户端仅在远程事务声明支持批处理时合并 DML。旧服务端继续逐行执行。计数应观察实际事务内 SQL 请求，不能直接换算为整体吞吐。对照条件、实测结果和回退范围见[摄取联调记录](telemetry-catchup-20261218.md)。

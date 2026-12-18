@@ -1,6 +1,6 @@
 services:
   sonnetdb:
-    image: ${SONNETDB_IMAGE:-ghcr.io/iotsharp/sonnetdb:5.2.0}
+    image: ${SONNETDB_IMAGE:-iotsharp/sonnetdb:5.3.0}
     restart: unless-stopped
     environment:
       TZ: ${TZ:-Asia/Shanghai}
