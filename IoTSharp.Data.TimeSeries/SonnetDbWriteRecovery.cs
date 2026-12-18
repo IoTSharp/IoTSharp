@@ -1,4 +1,8 @@
 using SonnetDB.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using System.Diagnostics;
+using System.Net;
 
 namespace IoTSharp.Storage;
 
@@ -28,6 +32,60 @@ internal static class SonnetDbWriteRecovery
 
     internal static bool IsTelemetryStoragePartial(Exception exception)
         => FindServerException(exception)?.Error == TelemetryStoragePartial;
+
+    /// <summary>
+    /// 仅供队列属性保存使用。SonnetDB 的 503 transaction_limit 只在创建事务会话失败时返回。
+    /// 保留当前 EF 跟踪集合及自动事务，不重新准备属性、不调用规则。最多尝试 24 次，共用 150 秒期限。
+    /// </summary>
+    internal static async Task<int> SaveQueuedAttributesAsync(
+        Func<CancellationToken, Task<int>> save, ILogger logger, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var limit = TimeSpan.FromSeconds(150);
+        deadline.CancelAfter(limit);
+        var started = Stopwatch.GetTimestamp();
+        const int maxAttempts = 24;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            deadline.Token.ThrowIfCancellationRequested();
+            try
+            {
+                return await save(deadline.Token);
+            }
+            catch (Exception ex) when (attempt < maxAttempts && IsEnabled && IsSessionAdmissionDenied(ex))
+            {
+                var delay = TimeSpan.FromMilliseconds(250 << Math.Min(attempt - 1, 5));
+                if (Stopwatch.GetElapsedTime(started) + delay >= limit)
+                    throw;
+                logger.LogWarning("SonnetMQ 属性事务创建被拒绝 transaction_limit，尝试 {Attempt}，等待 {DelayMs} 毫秒。",
+                    attempt, delay.TotalMilliseconds);
+                await Task.Delay(delay, deadline.Token);
+            }
+        }
+        throw new InvalidOperationException("属性保存未返回结果。");
+    }
+
+    /// <summary>仅拆开明确的单因包装。任何提交未知、已写入或部分成功的外层异常均不能被内层错误覆盖。</summary>
+    private static bool IsSessionAdmissionDenied(Exception exception)
+    {
+        for (int depth = 0; depth < 8; depth++)
+        {
+            switch (exception)
+            {
+                case SndbServerException server:
+                    return server.StatusCode == HttpStatusCode.ServiceUnavailable && server.Error == "transaction_limit";
+                case DbUpdateException { InnerException: { } cause }:
+                    exception = cause;
+                    break;
+                case AggregateException { InnerExceptions.Count: 1 } aggregate:
+                    exception = aggregate.InnerExceptions[0];
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return false;
+    }
 
     internal static bool IsTransientDatabaseError(Exception exception)
     {

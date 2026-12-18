@@ -64,9 +64,10 @@ namespace IoTSharp.Data
         public static Task<(int ret, Dic exceptions)> SaveAsync<L>(this ApplicationDbContext _context, Dictionary<string, object> data, Guid deviceId, DataSide dataSide) where L : DataStorage, new()
             => _context.SaveAsync<L>(data, deviceId, dataSide, sourceTimestamp: null);
 
-        /// <summary>队列属性按设备时间戳保存，所有字段准备成功后才提交。</summary>
+        /// <summary>队列属性按设备时间戳保存。可选保存委托仅在字段准备一次且全部成功后调用。</summary>
         internal static async Task<(int ret, Dic exceptions)> SaveAsync<L>(this ApplicationDbContext _context,
-            Dictionary<string, object> data, Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp) where L : DataStorage, new()
+            Dictionary<string, object> data, Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp,
+            Func<ApplicationDbContext, Task<int>> saveChanges = null) where L : DataStorage, new()
         {
             //保存是会存在为空的数组进行保存的情况，此处做为空判断
             if (data.Any())
@@ -81,7 +82,7 @@ namespace IoTSharp.Data
 
                 using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributeSaveChanges);
                 using var commandTiming = SonnetMqProcessingMetrics.BeginAttributeSaveChanges();
-                int ret = await _context.SaveChangesAsync();
+                int ret = saveChanges == null ? await _context.SaveChangesAsync() : await saveChanges(_context);
                 return (ret, exceptions);
             }
             else

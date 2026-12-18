@@ -730,6 +730,7 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
     [InlineData("singleOverBudget")]
     [InlineData("roundedInteger")]
     [InlineData("exactInteger")]
+    [InlineData("lateMount")]
     public async Task SonnetMQ_AuditedRestart_VerifiesEntireWindowBeforeAck(string scenario)
     {
         const string topic = "iotsharp.services.datastream.telemetrydata";
@@ -743,6 +744,8 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         };
         var storage = new SonnetDBStorage(NullLogger<SonnetDBStorage>.Instance, Options.Create(settings));
         var windowSize = scenario == "singleOverBudget" ? 1 : 2;
+        using var startup = new CancellationTokenSource();
+        var lifetime = new TestStartupLifetime(startup.Token);
         var checks = 0;
         var effects = 0;
         await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0, opt =>
@@ -755,6 +758,8 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             opt.RunRules = (_, _, _) => { effects++; return Task.CompletedTask; };
         }, services =>
         {
+            if (scenario == "lateMount")
+                services.AddSingleton<IHostApplicationLifetime>(lifetime);
             services.AddSingleton<IStorage>(storage);
             services.Configure<SonnetMqEventBusOptions>(o =>
             {
@@ -787,11 +792,23 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         }
         using var observations = ObserveDeliveries(out var counts);
         var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>());
+        var pipeline = provider.GetRequiredService<EventBusOption>();
+        var check = pipeline.HasNoTelemetryRulesAsync;
+        if (scenario == "lateMount")
+            pipeline.HasNoTelemetryRulesAsync = null;
         await worker.StartAsync(token);
         try
         {
             var health = provider.GetRequiredService<HealthCheckService>();
-            var success = scenario is "complete" or "exactInteger";
+            if (scenario == "lateMount")
+            {
+                await lifetime.Waiting.Task.WaitAsync(token);
+                Assert.Equal(0, (await client.GetStatsAsync(topic, token)).ConsumerOffsets.GetValueOrDefault("iotsharp"));
+                Assert.Equal(0, effects);
+                pipeline.HasNoTelemetryRulesAsync = check;
+                startup.Cancel();
+            }
+            var success = scenario is "complete" or "exactInteger" or "lateMount";
             for (int i = 0; i < 100; i++)
             {
                 var status = await health.CheckHealthAsync(c => c.Tags.Contains("ready"), token);
@@ -815,6 +832,16 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             await worker.StopAsync(stop.Token);
         }
+    }
+
+    /// <summary>模拟宿主先注册后台服务、后构建规则管线并发出启动信号。</summary>
+    private sealed class TestStartupLifetime(CancellationToken started) : IHostApplicationLifetime
+    {
+        public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationToken ApplicationStarted { get { Waiting.TrySetResult(); return started; } }
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() => throw new InvalidOperationException();
     }
 
     /// <summary>维护期间两条遥测订阅保留原位点，属性仍能发布、处理和确认，就绪检查明确报告主动暂停。</summary>

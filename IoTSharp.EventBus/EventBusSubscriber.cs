@@ -69,7 +69,11 @@ namespace IoTSharp.EventBus
                             using (SonnetMqProcessingMetrics.BeginStorage(_event == EventType.Attribute ? SonnetMqProcessingMetrics.AttributeSaveChanges : null))
                             {
                                 result2 = await _dbContext.SaveAsync<AttributeLatest>(
-                                    dc, device.Id, msg.DataSide, orderedData ? msg.ts : null);
+                                    dc, device.Id, msg.DataSide, orderedData ? msg.ts : null,
+                                    orderedData && _dbContext.Database.ProviderName == "SonnetDB.EntityFrameworkCore"
+                                        ? context => SonnetDbWriteRecovery.SaveQueuedAttributesAsync(
+                                            context.SaveChangesAsync, _logger, SonnetDbWriteRecovery.DispatchToken)
+                                        : null);
                             }
                             storageCompleted = true;
                             result2.exceptions?.ToList().ForEach(ex =>

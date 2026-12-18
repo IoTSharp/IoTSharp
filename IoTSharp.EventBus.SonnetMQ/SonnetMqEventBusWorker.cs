@@ -19,14 +19,17 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<SonnetMqEventBusWorker> _logger;
     private readonly SonnetMqEventBusOptions _options;
+    private readonly IHostApplicationLifetime? _lifetime;
 
     public SonnetMqEventBusWorker(
         SndbMqClient client,
         IServiceScopeFactory scopeFactory,
         IOptions<SonnetMqEventBusOptions> options,
-        ILogger<SonnetMqEventBusWorker> logger)
+        ILogger<SonnetMqEventBusWorker> logger,
+        IHostApplicationLifetime? lifetime = null)
     {
         _client = client;
+        _lifetime = lifetime;
         _scopeFactory = scopeFactory;
         _options = options.Value;
         if (_options.PauseTelemetryConsumption &&
@@ -43,6 +46,14 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // ASP.NET Core 在 Startup.Configure 中挂接规则处理器。后台服务可能先启动，
+        // 在宿主就绪之前不能读取消息，否则会使用未初始化的规则委托或直接拒绝启动对账。
+        if (_lifetime is { } lifetime && !lifetime.ApplicationStarted.IsCancellationRequested)
+        {
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
+            await started.Task.WaitAsync(TimeSpan.FromMinutes(5), stoppingToken);
+        }
         var diagnostics = SonnetMqProcessingLog.RunAsync(_logger, _options, _client, stoppingToken);
         var workers = SonnetMqEventBusTopics.Subscriptions
             .Select(subscription => ObserveSubscriptionAsync(subscription, stoppingToken))
@@ -404,13 +415,18 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 var services = scope.ServiceProvider;
                 var pipeline = services.GetRequiredService<EventBusOption>();
                 using var recovery = SonnetDbWriteRecovery.Enable(cancellationToken);
-                if (decoded != _options.TelemetryReconcileCount || services.GetRequiredService<ISubscriber>() is not SonnetMqSubscriber
+                if (decoded != _options.TelemetryReconcileCount)
+                    throw new InvalidOperationException("Reconcile check failed: decode.");
+                if (services.GetRequiredService<ISubscriber>() is not SonnetMqSubscriber
                     || services.GetService<SonnetDbReceiptWriter>() != null
-                    || services.GetRequiredService<IStorage>() is not SonnetDBStorage storage
-                    || pipeline.HasNoTelemetryRulesAsync is not { } noRules
-                    || !await storage.VerifyStoredBatchAsync(payloads, cancellationToken)
-                    || !await noRules(payloads))
-                    throw new InvalidOperationException("主遥测原始消息、摄取键或无规则条件无法确认。");
+                    || services.GetRequiredService<IStorage>() is not SonnetDBStorage storage)
+                    throw new InvalidOperationException("Reconcile check failed: storage pipeline.");
+                if (pipeline.HasNoTelemetryRulesAsync is not { } noRules)
+                    throw new InvalidOperationException("Reconcile check failed: rule pipeline.");
+                if (!await storage.VerifyStoredBatchAsync(payloads, cancellationToken))
+                    throw new InvalidOperationException("Reconcile check failed: stored points.");
+                if (!await noRules(payloads))
+                    throw new InvalidOperationException("Reconcile check failed: rule cache or bindings.");
 
                 progress.Reconciled = true;
                 progress.Complete(messages[^1].Offset);
