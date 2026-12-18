@@ -26,6 +26,8 @@ dotnet IoTSharp.dll --audit-telemetry stats
 dotnet IoTSharp.dll --audit-telemetry 1415517483 1
 ```
 
+追加 `--check-suffix` 时，首个不匹配点到区间末尾按原设备、原始毫秒和原队列摄取键继续查询。`suffixChecked` 表示后缀已检查条数，`suffixPresent` 表示命中摄取键的消息数，`firstStoredInSuffix` 给出首次命中的位点。只有 `stage=complete` 且检查数覆盖整个后缀时才可解释结果。后缀命中不会放宽连续前缀的确认条件，遇到缺口必须先核清非连续写入。该查询不覆盖其他时间戳。
+
 命令只发送只读的 stats、browse 和固定 SELECT 请求。单次 HTTP 超时 12 秒，响应上限 16 MiB，单条载荷上限 1 MiB，总时限 90 秒。库名、字段名和测量前缀只允许字母、数字、下划线和连字符。使用其他字段名、缺少原始 ts、数据不连续、响应截断或位点变化时不能确认。程序遇到重定向即停止。
 
 结果只包含汇总。`matchedPrefix` 表示从起点连续匹配的数量，`firstUnverifiedOffset` 表示第一个未核实位置。UNKNOWN 可能由缺少权限、连接失败、格式不兼容或核验时限耗尽引起。核验前后检查消费组，但各次读取没有共享事务快照。

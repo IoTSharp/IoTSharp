@@ -29,14 +29,15 @@ internal static class TelemetryAudit
         CancellationToken cancellationToken, HttpMessageHandler? transport = null)
     {
         var statsOnly = args is ["--audit-telemetry", "stats"];
+        var checkSuffix = args is ["--audit-telemetry", _, _, "--check-suffix"];
         long start = 0;
         int count = 0;
-        if (!statsOnly && (args.Length != 3 || args[0] != "--audit-telemetry"
+        if (!statsOnly && ((!checkSuffix && args.Length != 3) || args[0] != "--audit-telemetry"
             || !long.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out start)
             || !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out count)
             || count is < 1 or > 1000 || start > long.MaxValue - count))
         {
-            output.WriteLine("usage: --audit-telemetry stats | --audit-telemetry <start> <count 1..1000>");
+            output.WriteLine("usage: --audit-telemetry stats | --audit-telemetry <start> <count 1..1000> [--check-suffix]");
             return 2;
         }
 
@@ -44,6 +45,8 @@ internal static class TelemetryAudit
         deadline.CancelAfter(TimeSpan.FromSeconds(90));
         var token = deadline.Token;
         int matched = 0;
+        int suffixChecked = 0, suffixPresent = 0;
+        long? firstStoredInSuffix = null;
         long? nextOffset = null, consumerOffset = null;
         string bindings = "UNKNOWN", stage = "configuration";
         try
@@ -141,6 +144,21 @@ internal static class TelemetryAudit
                     break;
                 matched++;
             }
+            if (checkSuffix && matched < count)
+            {
+                // 包括首个不匹配点。即使该点因字段值不同未通过核验，也不能视作尚未写入。
+                stage = "suffix";
+                for (var i = matched; i < data.Length; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (await HasStoredKeyAsync(client, timeseries, prefix, data[i], token))
+                    {
+                        suffixPresent++;
+                        firstStoredInSuffix ??= start + i;
+                    }
+                    suffixChecked++;
+                }
+            }
             stage = "recheck";
             await CheckCursorAsync();
             stage = "complete";
@@ -159,6 +177,7 @@ internal static class TelemetryAudit
         {
             stage, start, count, nextOffset, consumerOffset, matchedPrefix = matched,
             firstUnverifiedOffset = matched < count ? start + matched : (long?)null,
+            suffixChecked, suffixPresent, firstStoredInSuffix,
             currentBindings = bindings, historicalRuleEffects = "UNKNOWN",
             storage = complete ? matched == count ? "MATCH" : "MISMATCH" : "UNKNOWN"
         }));
@@ -168,6 +187,21 @@ internal static class TelemetryAudit
     /// <summary>输入名称仅允许安全的独立标识符，拒绝路径、SQL 片段和转义序列。</summary>
     private static string Name(string value) => value.Length is > 0 and <= 256
         && value.All(c => char.IsLetterOrDigit(c) || c is '_' or '-') ? value : throw new InvalidDataException();
+
+    /// <summary>只查原设备、原始毫秒和队列摄取键，避免未写入的字段尚未建列导致后缀检查中断。</summary>
+    private static async Task<bool> HasStoredKeyAsync(HttpClient client, string path, string prefix,
+        PlayloadData point, CancellationToken token)
+    {
+        if (point.DeviceId == Guid.Empty || point.ts == default || string.IsNullOrEmpty(point.IngestionKey))
+            throw new InvalidDataException();
+        var time = SonnetDBStorage.ToUnixMilliseconds(point.ts);
+        var key = SonnetDBStorage.IngestionKeyField;
+        var sql = FormattableString.Invariant($"SELECT time, \"{key}\" FROM \"{prefix}_{point.DeviceId:N}\" WHERE time >= {time} AND time < {time + 1} AND \"{key}\" = '{point.IngestionKey}' LIMIT 2");
+        var rows = await SelectAsync(client, path, sql, ["time", key], token);
+        if (rows.Any(row => row[0].GetInt64() != time || row[1].GetString() != point.IngestionKey))
+            throw new InvalidDataException();
+        return rows.Length > 0;
+    }
 
     /// <summary>复用启动恢复的设备、时间、摄取键和字段值校验，单个点必须唯一。</summary>
     private static async Task<bool> MatchesAsync(HttpClient client, string path, string prefix,

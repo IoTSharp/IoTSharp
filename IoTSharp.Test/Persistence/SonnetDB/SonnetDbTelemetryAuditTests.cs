@@ -84,6 +84,29 @@ public sealed class SonnetDbTelemetryAuditTests
             Assert.False(receipt.RootElement.TryGetProperty("backlog", out _));
     }
 
+    /// <summary>中间缺点或值冲突后继续只读检查摄取键，不能把连续匹配范围延长到后缀。</summary>
+    [Theory]
+    [InlineData("hole", 0, 2, 1, 42L)]
+    [InlineData("absent", 1, 1, 0, null)]
+    [InlineData("wrong", 1, 1, 1, 42L)]
+    public async Task ChecksSuffixEvenWhenPrefixIsShort(string mode, int prefix, int scanned, int found, long? first)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var output = new StringWriter();
+        using var endpoint = new MockEndpoint(mode);
+        int result = await TelemetryAudit.RunAsync(["--audit-telemetry", "41", "2", "--check-suffix"], output,
+            Settings, deadline.Token, endpoint);
+        using var response = JsonDocument.Parse(output.ToString());
+        var root = response.RootElement;
+        Assert.Equal(1, result);
+        Assert.Equal("complete", root.GetProperty("stage").GetString());
+        Assert.Equal(prefix, root.GetProperty("matchedPrefix").GetInt32());
+        Assert.Equal(scanned, root.GetProperty("suffixChecked").GetInt32());
+        Assert.Equal(found, root.GetProperty("suffixPresent").GetInt32());
+        Assert.Equal(first, root.GetProperty("firstStoredInSuffix").Deserialize<long?>());
+        Assert.True(endpoint.ReadOnly);
+    }
+
     /// <summary>无效参数与嵌入式路径在发送请求之前失败。</summary>
     [Theory]
     [InlineData("0", 2)]
@@ -146,8 +169,17 @@ public sealed class SonnetDbTelemetryAuditTests
                     (mode == "binding" ? $"[\"{Device}\"]\n" + End(1) : End(0)));
             }
             ReadOnly &= path == "/v1/db/points/sql";
+            if (!sql.Contains("\"temperature\""))
+            {
+                string marker = $"sonnetmq:telemetry:{Topic}:42";
+                bool exists = mode != "absent" && sql.Contains(marker);
+                return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\"]}\n"
+                    + (exists ? $"[1000,\"{marker}\"]\n" + End(1) : End(0)));
+            }
             string key = $"sonnetmq:telemetry:{Topic}:{41 + _points++}";
             ReadOnly &= sql.Contains(key) && sql.Contains($"TelemetryData_{Device:N}");
+            if (mode == "hole" && _points == 1 || mode == "absent" && _points == 2)
+                return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\",\"temperature\"]}\n" + End(0));
             string row = JsonSerializer.Serialize(new object[] { 1000, key, mode == "wrong" && _points == 2 ? 24.5 : 23.5 });
             return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\",\"temperature\"]}\n"
                 + row + "\n" + (mode == "truncated" && _points == 2 ? "" : End(1)));
