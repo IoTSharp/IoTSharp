@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Dynamic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -150,6 +151,7 @@ namespace IoTSharp.EventBus
                     return false;
 
             using var storage = SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.AttributeBatchSave);
+            var started = Stopwatch.GetTimestamp();
             using (SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributePrepare))
             {
                 foreach (var message in messages)
@@ -164,6 +166,8 @@ namespace IoTSharp.EventBus
             using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributeSaveChanges);
             using var commandTiming = SonnetMqProcessingMetrics.BeginAttributeSaveChanges();
             await SonnetDbWriteRecovery.SaveQueuedAttributesAsync(context.SaveChangesAsync, _logger, stop);
+            // 只计真正合并完成的保存，准备阶段退回逐条处理的尝试不进入小批样本。
+            SonnetMqProcessingMetrics.AttributeBatchSave.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             return true;
         }
 

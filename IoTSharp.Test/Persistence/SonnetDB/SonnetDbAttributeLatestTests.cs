@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.Metrics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -135,6 +136,19 @@ public sealed class SonnetDbAttributeLatestTests : IDisposable
             ts = stamp, MsgBody = new() { [key] = value }
         };
         var batch = Enumerable.Range(0, 16).Select(i => Item(i, i)).ToArray();
+        using var measurements = new MeterListener();
+        int samples = 0;
+        measurements.InstrumentPublished = (instrument, listener) =>
+        {
+            if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing" && instrument.Name == "attribute.batch.save")
+                listener.EnableMeasurementEvents(instrument);
+        };
+        measurements.SetMeasurementEventCallback<double>((_, elapsed, _, _) =>
+        {
+            if (elapsed > 0)
+                Interlocked.Increment(ref samples);
+        });
+        measurements.Start();
         Assert.False(await subscriber.TryStoreAttributesAsync(batch));
         using var ordered = SonnetDbWriteRecovery.Enable(timeout.Token);
         Assert.False(await subscriber.TryStoreAttributesAsync([batch[0], batch[0]]));
@@ -144,6 +158,7 @@ public sealed class SonnetDbAttributeLatestTests : IDisposable
         allowed = false;
         Assert.False(await subscriber.TryStoreAttributesAsync(batch));
         Assert.Empty(await db.AttributeLatest.AsNoTracking().ToArrayAsync(timeout.Token));
+        Assert.Equal(0, samples);
         allowed = true;
         Assert.True(await subscriber.TryStoreAttributesAsync(batch));
         var late = Item(0, 70);
@@ -155,6 +170,7 @@ public sealed class SonnetDbAttributeLatestTests : IDisposable
         Assert.Equal(16, rows.Count);
         Assert.Equal(0L, rows[devices[0].Id].Value_Long);
         Assert.Equal(99L, rows[devices[1].Id].Value_Long);
+        Assert.Equal(2, samples);
     }
 
     /// <summary>建立隔离的嵌入数据库和规则调用所需的本地缓存。</summary>
