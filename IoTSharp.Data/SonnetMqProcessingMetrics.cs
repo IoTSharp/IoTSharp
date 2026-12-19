@@ -1,3 +1,5 @@
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -18,6 +20,7 @@ internal static class SonnetMqProcessingMetrics
     internal static readonly Histogram<double> TelemetryQueueAge = Create("telemetry.queue_age");
     internal static readonly Histogram<double> AttributeQueueAge = Create("attribute.queue_age");
     private static readonly Counter<long> Deliveries = Meter.CreateCounter<long>("delivery.messages", "{message}");
+    private static readonly Counter<long> FieldRejections = Meter.CreateCounter<long>("telemetry.dead_letters", "{message}");
     private static readonly Counter<long> RuleLookupRetries = Meter.CreateCounter<long>("rules.lookup.retries", "{retry}");
     private static readonly Counter<long> RulePrecheck = Meter.CreateCounter<long>("rules.precheck.messages", "{message}");
 
@@ -25,8 +28,8 @@ internal static class SonnetMqProcessingMetrics
     internal static void RecordRulePrecheck(string mode, string reason, int count)
     {
         if (count > 0 && RulePrecheck.Enabled)
-            RulePrecheck.Add(count, new KeyValuePair<string, object>("mode", mode),
-                new KeyValuePair<string, object>("reason", reason));
+            RulePrecheck.Add(count, new KeyValuePair<string, object?>("mode", mode),
+                new KeyValuePair<string, object?>("reason", reason));
     }
 
     /// <summary>只读规则查询重试不计入队列重投和正常完成量。</summary>
@@ -36,14 +39,36 @@ internal static class SonnetMqProcessingMetrics
     internal static void RecordDelivery(string kind, string outcome, long count)
     {
         if (count > 0 && Deliveries.Enabled)
-            Deliveries.Add(count, new KeyValuePair<string, object>("kind", kind),
-                new KeyValuePair<string, object>("outcome", outcome));
+            Deliveries.Add(count, new KeyValuePair<string, object?>("kind", kind),
+                new KeyValuePair<string, object?>("outcome", outcome));
+    }
+
+    /// <summary>只统计原生死信成功隔离的字段拒绝，禁止把设备或原始字段名写入标签。</summary>
+    internal static void RecordFieldRejection(string kind, string reason)
+    {
+        var category = reason switch
+        {
+            "missing_value" or "empty_point" => "missing_value",
+            "invalid_point" or "point_rejected" => "server_rejected",
+            _ when reason.StartsWith("type_mismatch:", StringComparison.Ordinal) => "type_mismatch",
+            _ => "other_field"
+        };
+        FieldRejections.Add(1, new KeyValuePair<string, object?>("kind", kind),
+            new KeyValuePair<string, object?>("reason", category));
     }
     internal static readonly Histogram<double> TelemetryBatchDispatch = Create("telemetry.batch.dispatch");
     internal static readonly Histogram<double> TelemetryBatchDecode = Create("telemetry.batch.decode");
     internal static readonly Histogram<double> TelemetrySingleDispatch = Create("telemetry.single.dispatch");
     internal static readonly Histogram<double> TelemetryAck = Create("telemetry.ack");
     internal static readonly Histogram<double> TelemetryStore = Create("telemetry.store");
+    internal static readonly Histogram<double> ReceiptTenant = Create("telemetry.receipt.tenant");
+    internal static readonly Histogram<double> ReceiptEncode = Create("telemetry.receipt.encode");
+    internal static readonly Histogram<double> ReceiptRegister = Create("telemetry.receipt.register");
+    internal static readonly Histogram<double> ReceiptPost = Create("telemetry.receipt.post");
+    internal static readonly Histogram<double> ReceiptQuery = Create("telemetry.receipt.query");
+    internal static readonly Histogram<double> ReceiptRecord = Create("telemetry.receipt.record");
+    internal static readonly Histogram<double> ReceiptNoRules = Create("telemetry.receipt.no_rules");
+    internal static readonly Histogram<double> ReceiptCompact = Create("telemetry.receipt.compact");
     internal static readonly Histogram<double> TelemetrySchema = Create("telemetry.schema");
     internal static readonly Histogram<double> TelemetrySql = Create("telemetry.sql");
     internal static readonly Histogram<double> TelemetryRuleCheck = Create("telemetry.rule.check");
@@ -53,6 +78,7 @@ internal static class SonnetMqProcessingMetrics
     internal static readonly Histogram<double> AttributeAck = Create("attribute.ack");
     internal static readonly Histogram<double> AttributeDeviceLookup = Create("attribute.device.lookup");
     internal static readonly Histogram<double> AttributePrepare = Create("attribute.prepare");
+    internal static readonly Histogram<double> AttributeBatchSave = Create("attribute.batch.save");
     internal static readonly Histogram<double> AttributePreRead = Create("attribute.pre_read");
     internal static readonly Histogram<double> AttributeSaveChanges = Create("attribute.save_changes");
     internal static readonly Histogram<double> AttributeSaveCommand = Create("attribute.save.command");
@@ -62,10 +88,10 @@ internal static class SonnetMqProcessingMetrics
     private static Histogram<double> Create(string name) => Meter.CreateHistogram<double>(name, "ms");
 
     /// <summary>计时至作用域退出，包括失败的调用。</summary>
-    internal static Duration Measure(Histogram<double> stage) => stage?.Enabled == true ? new Duration(stage) : default;
+    internal static Duration Measure(Histogram<double>? stage) => stage?.Enabled == true ? new Duration(stage) : default;
 
     /// <summary>在异步调用中标记事件存储入口，区分共享存储接口的后台和 API 调用。</summary>
-    internal static StorageScope BeginStorage(Histogram<double> stage) => stage?.Enabled == true ? new StorageScope(InEventStorage) : default;
+    internal static StorageScope BeginStorage(Histogram<double>? stage) => stage?.Enabled == true ? new StorageScope(InEventStorage) : default;
 
     /// <summary>仅记录当前事件存储调用中的嵌套阶段。</summary>
     internal static Duration MeasureStorage(Histogram<double> stage) => stage.Enabled && InEventStorage.Value ? new Duration(stage) : default;

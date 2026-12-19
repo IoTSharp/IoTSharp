@@ -366,6 +366,7 @@ namespace IoTSharp
                             options.ProcessingDiagnosticsSeconds = Configuration.GetValue<int>("SonnetMQ:ProcessingDiagnosticsSeconds");
                             options.TelemetryBatchMaxBytes = Configuration.GetValue<int>("SonnetMQ:TelemetryBatchMaxBytes");
                             options.TelemetryPullBatchSize = Math.Clamp(Configuration.GetValue<int>("SonnetMQ:TelemetryPullBatchSize"), 0, 1000);
+                            options.AttributeWriteBatchSize = Math.Clamp(Configuration.GetValue<int>("SonnetMQ:AttributeWriteBatchSize"), 0, 16);
                             options.PauseTelemetryConsumption = Configuration.GetValue<bool>("SonnetMQ:PauseTelemetryConsumption");
                             options.TelemetryPreviewOffset = Configuration.GetValue<long?>("SonnetMQ:TelemetryPreviewOffset");
                             options.TelemetryPreviewCount = Configuration.GetValue<int>("SonnetMQ:TelemetryPreviewCount");
@@ -519,7 +520,8 @@ namespace IoTSharp
                 if (settings.EventBus == EventBusFramework.SonnetMQ
                     && Configuration.GetValue<bool>("SonnetMQ:CheckEmptyRulesByBatch"))
                 {
-                    opt.ConfigureTelemetryRuleCheck(handler, frp.HasNoTelemetryRulesAsync, frp.SelectTelemetryRuleMessagesAsync);
+                    opt.ConfigureTelemetryRuleCheck(handler, frp.HasNoTelemetryRulesAsync, frp.SelectTelemetryRuleMessagesAsync,
+                        frp.HasNoAttributeRulesAsync);
                 }
                 return handler;
             });

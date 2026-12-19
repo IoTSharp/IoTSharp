@@ -103,6 +103,60 @@ public sealed class SonnetDbAttributeLatestTests : IDisposable
         Assert.Equal(3, calls);
     }
 
+    /// <summary>只合并同租户、无规则、不同设备的有效消息。任何未写入的失败都不能泄漏已准备的跟踪实体。</summary>
+    [Fact]
+    public async Task OrderedAttribute_BatchPreservesLatestAndRejectsUnsafeGroups()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var services = CreateServices();
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Database.EnsureCreatedAsync(timeout.Token);
+        var tenant = Guid.NewGuid();
+        var otherTenant = Guid.NewGuid();
+        db.Tenant.AddRange(new Tenant { Id = tenant, Name = "attribute-owner" },
+            new Tenant { Id = otherTenant, Name = "other-owner" });
+        var devices = Enumerable.Range(0, 17).Select(i => new Device
+            { Id = Guid.NewGuid(), Name = $"source-{i}", TenantId = i < 16 ? tenant : otherTenant }).ToArray();
+        db.Device.AddRange(devices);
+        await db.SaveChangesAsync(timeout.Token);
+        bool allowed = true;
+        var options = new EventBusOption { AppSettings = new AppSettings { CachingUseIn = CachingUseIn.InMemory } };
+        EventBusOption.RunRulesEventHander builtin = (_, _, _) => throw new InvalidOperationException();
+        options.ConfigureTelemetryRuleCheck(builtin, _ => Task.FromResult(false),
+            batch => Task.FromResult((batch, "all")), _ => Task.FromResult(allowed));
+        options.RunRules += builtin;
+        var subscriber = new EventBusSubscriber(NullLogger.Instance, services.GetRequiredService<IServiceScopeFactory>(),
+            null!, services.GetRequiredService<IEasyCachingProviderFactory>(), options);
+        var stamp = DateTime.UtcNow;
+        PlayloadData Item(int i, int value, string key = "revision") => new()
+        {
+            DeviceId = devices[i].Id, DataCatalog = DataCatalog.AttributeData, DataSide = DataSide.ClientSide,
+            ts = stamp, MsgBody = new() { [key] = value }
+        };
+        var batch = Enumerable.Range(0, 16).Select(i => Item(i, i)).ToArray();
+        Assert.False(await subscriber.TryStoreAttributesAsync(batch));
+        using var ordered = SonnetDbWriteRecovery.Enable(timeout.Token);
+        Assert.False(await subscriber.TryStoreAttributesAsync([batch[0], batch[0]]));
+        Assert.False(await subscriber.TryStoreAttributesAsync([batch[0], Item(16, 1)]));
+        Assert.False(await subscriber.TryStoreAttributesAsync([batch[0], Item(1, 1, Constants._EdgeCollectionConfig)]));
+        Assert.False(await subscriber.TryStoreAttributesAsync([.. batch, Item(16, 1)]));
+        allowed = false;
+        Assert.False(await subscriber.TryStoreAttributesAsync(batch));
+        Assert.Empty(await db.AttributeLatest.AsNoTracking().ToArrayAsync(timeout.Token));
+        allowed = true;
+        Assert.True(await subscriber.TryStoreAttributesAsync(batch));
+        var late = Item(0, 70);
+        late.ts = stamp.AddMinutes(-1);
+        Assert.True(await subscriber.TryStoreAttributesAsync([late, Item(1, 99)]));
+        options.RunRules += (_, _, _) => Task.CompletedTask;
+        Assert.False(await subscriber.TryStoreAttributesAsync(batch));
+        var rows = await db.AttributeLatest.AsNoTracking().ToDictionaryAsync(r => r.DeviceId, timeout.Token);
+        Assert.Equal(16, rows.Count);
+        Assert.Equal(0L, rows[devices[0].Id].Value_Long);
+        Assert.Equal(99L, rows[devices[1].Id].Value_Long);
+    }
+
     /// <summary>建立隔离的嵌入数据库和规则调用所需的本地缓存。</summary>
     private ServiceProvider CreateServices()
     {

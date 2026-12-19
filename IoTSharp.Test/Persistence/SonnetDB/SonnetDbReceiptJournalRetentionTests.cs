@@ -227,6 +227,72 @@ public sealed class SonnetDbReceiptJournalRetentionTests : IDisposable
         Assert.Equal(0, Scalar("SELECT COUNT(*) FROM ReceiptProof WHERE AckThrough IS NOT NULL"));
     }
 
+    /// <summary>最近确认的批次即使有内存快照也要重新验摘要，损坏时整个确认事务回滚。</summary>
+    [Theory]
+    [InlineData("UPDATE ReceiptBatch SET Payload=zeroblob(length(Payload))")]
+    [InlineData("UPDATE ReceiptBatch SET Entry=zeroblob(length(Entry))")]
+    [InlineData("UPDATE ReceiptBatch SET EntrySha256=zeroblob(32)")]
+    public async Task ConfirmedBatch_CorruptionPreventsCompaction(string damage)
+    {
+        var journal = new SonnetDbReceiptJournal(FilePath, true);
+        var batch = Batch(88, 89);
+        await Submit(journal, batch);
+        Complete(batch);
+        using (var connection = SonnetDbJournalConnection.Open(FilePath))
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = damage;
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+        Assert.Throws<InvalidDataException>(() => journal.AcknowledgeThrough(Topic, 89, Token));
+        Assert.Equal(-1, Scalar("SELECT AckThrough FROM ReceiptRetention"));
+        Assert.Equal(2, Scalar("SELECT COUNT(*) FROM ReceiptSource"));
+        Assert.Equal(2, Scalar("SELECT COUNT(*) FROM RuleExecution"));
+        Assert.Equal(1, Scalar("SELECT COUNT(*) FROM ReceiptProof WHERE AckThrough IS NULL"));
+    }
+
+    /// <summary>同位数内的旧来源以及跨十进制位数的旧来源，都必须逐条检查，不能按新批重发。</summary>
+    [Theory]
+    [InlineData(100, 101, 102)]
+    [InlineData(99, 100, 101)]
+    public async Task Overlap_RetainsKnownSourceWithoutResubmission(long first, long middle, long last)
+    {
+        var journal = new SonnetDbReceiptJournal(FilePath, true);
+        var original = Batch(middle);
+        await Submit(journal, original);
+        var mixed = Batch(first, middle, last);
+        var expected = Batch(first, last);
+        using var replies = new RebatchedReply(expected);
+        using var client = new HttpClient(replies) { BaseAddress = new Uri("http://receipts.test/") };
+        var result = await journal.WriteAsync(client, "db", null, mixed, true, Token);
+        Assert.Equal(SonnetDbPointReceiptAction.Complete, result.Action);
+        Assert.Equal(mixed.Sources, result.Items.Select(item => item.Source));
+        Assert.Equal(1, replies.Posts);
+        Assert.Equal(3, Scalar("SELECT COUNT(*) FROM ReceiptSource"));
+        Assert.Equal(2, Scalar("SELECT COUNT(*) FROM ReceiptBatch"));
+    }
+
+    private sealed class RebatchedReply(SonnetDbPointReceiptBatch expected) : HttpMessageHandler
+    {
+        internal int Posts;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal(1, ++Posts);
+            Assert.Equal(expected.Payload.ToArray(), await request.Content!.ReadAsByteArrayAsync(token));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    batchId = Guid.Parse(request.RequestUri!.Segments[^1]),
+                    payloadSha256 = expected.PayloadSha256,
+                    items = expected.Sources.Select((_, index) => new { index, status = "confirmed" })
+                }))
+            };
+        }
+    }
+
     [Fact]
     public async Task LegacyJournal_CannotEnableCompactionOrDeleteExistingRecords()
     {

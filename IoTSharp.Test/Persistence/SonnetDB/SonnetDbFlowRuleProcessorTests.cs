@@ -96,6 +96,12 @@ public sealed class SonnetDbFlowRuleProcessorTests
             // 空绑定预热不会编译带导航属性的查询。用另一台设备预热非空表分支，再测完整跨块预查。
             _ = await processor.HasNoTelemetryRulesAsync([first]);
             Assert.True(await processor.HasNoTelemetryRulesAsync(batch), "无关设备与属性绑定");
+            Assert.False(await processor.HasNoAttributeRulesAsync([first, batch[^1]]));
+            Assert.True(await processor.HasNoAttributeRulesAsync([first, batch[^2]]));
+            factory.GetCachingProvider("CachingUseIn-SonnetDB").Set(
+                $"ruleid_{batch[^2].DeviceId}_Attribute", new[] { Guid.NewGuid() }, TimeSpan.FromMinutes(1));
+            Assert.False(await processor.HasNoAttributeRulesAsync([first, batch[^2]]));
+            Assert.True(await processor.HasNoTelemetryRulesAsync([first, batch[^2]]));
 
             db.DeviceRules.Add(Bind(last, EventType.TelemetryArray));
             await db.SaveChangesAsync(stop.Token);
@@ -121,6 +127,7 @@ public sealed class SonnetDbFlowRuleProcessorTests
             Assert.Same(invalid, (await processor.SelectTelemetryRuleMessagesAsync(invalid)).Messages);
 
             stop.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processor.HasNoAttributeRulesAsync([first, batch[^2]]));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processor.HasNoTelemetryRulesAsync([first]));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processor.SelectTelemetryRuleMessagesAsync([first]));
         }

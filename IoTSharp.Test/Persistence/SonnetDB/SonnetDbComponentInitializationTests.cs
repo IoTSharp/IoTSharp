@@ -270,7 +270,8 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             {
                 var stats = await client.GetStatsAsync(topic, timeout.Token);
                 if (stats.ConsumerOffsets.GetValueOrDefault("iotsharp") == size
-                    && counts.GetValueOrDefault("completed") == size - 1 && counts.GetValueOrDefault("dead_lettered") == 1)
+                    && counts.GetValueOrDefault("completed") == size - 1 && counts.GetValueOrDefault("dead_lettered") == 1
+                    && counts.GetValueOrDefault("isolated.type_mismatch") == 1)
                     break;
                 await Task.Delay(100, timeout.Token);
             }
@@ -278,6 +279,7 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             var dead = Assert.Single(await client.PullAsync(topic + ".dlq", "check", 2, timeout.Token));
             Assert.Equal(size - 1, counts["completed"]);
             Assert.Equal(1, counts["dead_lettered"]);
+            Assert.Equal(1, counts["isolated.type_mismatch"]);
             Assert.True(counts["retry"] > 0);
             Assert.Equal(badIndex.ToString(), dead.Headers["x-original-offset"]);
             Assert.Equal(badPayload, dead.Payload);
@@ -1065,14 +1067,16 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, source) =>
         {
-            if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing" && instrument.Name == "delivery.messages")
+            if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing" && instrument.Name is "delivery.messages" or "telemetry.dead_letters")
                 source.EnableMeasurementEvents(instrument);
         };
-        listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+        listener.SetMeasurementEventCallback<long>((instrument, count, tags, _) =>
         {
             foreach (var tag in tags)
                 if (tag.Key == "outcome" && tag.Value is string outcome)
                     results.AddOrUpdate(outcome, count, (_, previous) => previous + count);
+                else if (instrument.Name == "telemetry.dead_letters" && tag.Key == "reason")
+                    results.AddOrUpdate($"isolated.{tag.Value}", count, (_, previous) => previous + count);
         });
         listener.Start();
         return listener;

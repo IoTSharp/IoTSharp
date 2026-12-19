@@ -33,18 +33,26 @@ namespace IoTSharp.EventBus
         /// <summary>普通分发使用的批内筛选。启动对账仍只接受整批无规则的判断。</summary>
         internal Func<IReadOnlyCollection<PlayloadData>, Task<IReadOnlyCollection<PlayloadData>>>? SelectTelemetryRuleMessagesAsync { get; private set; }
 
+        /// <summary>仅适用于仍使用原内置处理器的有序属性订阅。</summary>
+        internal Func<IReadOnlyCollection<PlayloadData>, Task<bool>>? HasNoAttributeRulesAsync { get; private set; }
+
         /// <summary>仅为内置规则处理器注册预查。自定义处理器不受数据库绑定约束，不能套用此筛选。</summary>
         /// <param name="handler">宿主即将追加的内置处理器。</param>
         /// <param name="noRules">启动对账所需的严格空绑定检查。</param>
         /// <param name="select">返回需要按原顺序分发的消息和诊断原因。</param>
+        /// <param name="attributes">可选的属性事件独立核验，未配置时逐条分发。</param>
         internal void ConfigureTelemetryRuleCheck(RunRulesEventHander handler,
             Func<IReadOnlyCollection<PlayloadData>, Task<bool>> noRules,
-            Func<IReadOnlyCollection<PlayloadData>, Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)>> select)
+            Func<IReadOnlyCollection<PlayloadData>, Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)>> select,
+            Func<IReadOnlyCollection<PlayloadData>, Task<bool>>? attributes = null)
         {
             if (RunRules != DefaultHandler || HasNoTelemetryRulesAsync != null)
                 return;
 
             var pipeline = DefaultHandler + handler;
+            if (attributes != null)
+                HasNoAttributeRulesAsync = async messages => RunRules == pipeline
+                    && await attributes(messages) && RunRules == pipeline;
             Func<IReadOnlyCollection<PlayloadData>, Task<bool>> check = async messages => RunRules == pipeline
                 && await noRules(messages) && RunRules == pipeline;
             HasNoTelemetryRulesAsync = check;

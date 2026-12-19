@@ -1,3 +1,4 @@
+using IoTSharp.Data;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -45,6 +46,13 @@ internal sealed class SonnetDbPointReceiptBatch
         Payload = payload;
         PayloadSha256 = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
         Sources = Array.AsReadOnly(sources);
+    }
+
+    /// <summary>按已校验快照重新复制原文并核对摘要，字节或目标改变即拒绝。来源为不可变记录，无需再次解析每个点。</summary>
+    internal SonnetDbPointReceiptBatch? SnapshotForSubmission(string database, string? measurement)
+    {
+        var snapshot = new SonnetDbPointReceiptBatch(database, measurement, BatchId, Sources.ToArray(), Payload.ToArray());
+        return snapshot.Path == Path && snapshot.PayloadSha256 == PayloadSha256 ? snapshot : null;
     }
 
     /// <summary>校验并快照调用方分配的稳定 UUID、原始 UTF-8 字节和每点来源。重启时按原文恢复，禁止重新序列化。</summary>
@@ -204,6 +212,8 @@ internal sealed class SonnetDbPointReceiptBatch
     private async Task<SonnetDbPointReceiptResult> SendAsync(HttpClient client, HttpMethod method, bool backfill,
         CancellationToken cancellationToken)
     {
+        using var timing = SonnetMqProcessingMetrics.Measure(method == HttpMethod.Post
+            ? SonnetMqProcessingMetrics.ReceiptPost : SonnetMqProcessingMetrics.ReceiptQuery);
         cancellationToken.ThrowIfCancellationRequested();
         using var request = new HttpRequestMessage(method, Path);
         if (method == HttpMethod.Post)

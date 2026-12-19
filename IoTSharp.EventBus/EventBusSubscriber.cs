@@ -114,6 +114,59 @@ namespace IoTSharp.EventBus
 
         private sealed record DeviceAttributeTarget(Guid Id, string Name);
 
+        /// <summary>
+        /// 在一次保存内处理同租户不同设备的无规则属性。返回 false 时尚未发出写入，可安全逐条处理。
+        /// 已发出保存请求后的异常交由订阅判断，不能重发整批。
+        /// </summary>
+        internal async Task<bool> TryStoreAttributesAsync(IReadOnlyCollection<PlayloadData> messages)
+        {
+            if (!SonnetDbWriteRecovery.IsEnabled || messages.Count is < 2 or > 16
+                || _eventBusOption.HasNoAttributeRulesAsync is not { } noRules
+                || messages.Any(m => m.DeviceId == Guid.Empty || !m.HasExplicitTimestamp
+                    || m.DataCatalog != DataCatalog.AttributeData || m.MsgBody is not { Count: > 0 and <= 64 }))
+                return false;
+
+            var devices = messages.Select(m => m.DeviceId).Distinct().ToArray();
+            if (devices.Length != messages.Count)
+                return false;
+            var stop = SonnetDbWriteRecovery.DispatchToken;
+            stop.ThrowIfCancellationRequested();
+            using var scope = _scopeFactor.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            if (context.Database.ProviderName != "SonnetDB.EntityFrameworkCore")
+                return false;
+
+            using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.AttributeDeviceLookup))
+            {
+                var owners = await context.Device.AsNoTracking().Where(d => devices.Contains(d.Id) && !d.Deleted)
+                    .Select(d => new { d.Id, d.TenantId }).ToListAsync(stop);
+                if (owners.Count != devices.Length || !devices.ToHashSet().SetEquals(owners.Select(d => d.Id))
+                    || owners[0].TenantId is null || owners[0].TenantId == Guid.Empty
+                    || owners.Any(d => d.TenantId != owners[0].TenantId))
+                    return false;
+            }
+            using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.AttributeRules))
+                if (!await noRules(messages))
+                    return false;
+
+            using var storage = SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.AttributeBatchSave);
+            using (SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributePrepare))
+            {
+                foreach (var message in messages)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    var values = message.ToDictionary();
+                    if (values.Count == 0 || context.PreparingData<AttributeLatest>(values, message.DeviceId,
+                        message.DataSide, message.ts).Count != 0)
+                        return false;
+                }
+            }
+            using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributeSaveChanges);
+            using var commandTiming = SonnetMqProcessingMetrics.BeginAttributeSaveChanges();
+            await SonnetDbWriteRecovery.SaveQueuedAttributesAsync(context.SaveChangesAsync, _logger, stop);
+            return true;
+        }
+
         public async Task RunRules(Guid deviceId, object obj, EventType attribute)
         {
             var runRules = _eventBusOption.RunRules;

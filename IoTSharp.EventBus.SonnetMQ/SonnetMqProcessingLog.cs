@@ -28,6 +28,7 @@ internal static class SonnetMqProcessingLog
 
         var stages = new ConcurrentDictionary<string, StageWindow>(StringComparer.Ordinal);
         var counts = new ConcurrentDictionary<(string Kind, string Outcome), DeliveryCount>();
+        var rejections = new ConcurrentDictionary<(string Kind, string Reason), DeliveryCount>();
         var prechecks = new ConcurrentDictionary<(string Mode, string Reason), DeliveryCount>();
         var lookupRetries = new DeliveryCount();
         using var listener = new MeterListener();
@@ -38,13 +39,16 @@ internal static class SonnetMqProcessingLog
                 source.EnableMeasurementEvents(instrument, stages.GetOrAdd(instrument.Name, static _ => new StageWindow()));
             }
             else if (instrument.Meter.Name == SonnetMqProcessingMetrics.MeterName
-                     && instrument.Name is "delivery.messages" or "rules.lookup.retries" or "rules.precheck.messages")
+                     && instrument.Name is "delivery.messages" or "rules.lookup.retries" or "rules.precheck.messages" or "telemetry.dead_letters")
                 source.EnableMeasurementEvents(instrument);
         };
         listener.SetMeasurementEventCallback<long>((instrument, count, tags, _) =>
         {
             if (instrument.Name == "rules.lookup.retries")
                 lookupRetries.Add(count);
+            else if (instrument.Name == "telemetry.dead_letters" && tags.Length == 2
+                && tags[0].Value is string topic && tags[1].Value is string category)
+                rejections.GetOrAdd((topic, category), static _ => new DeliveryCount()).Add(count);
             else if (instrument.Name == "rules.precheck.messages" && tags.Length == 2
                 && tags[0].Value is string mode && tags[1].Value is string reason)
                 prechecks.GetOrAdd((mode, reason), static _ => new DeliveryCount()).Add(count);
@@ -85,6 +89,13 @@ internal static class SonnetMqProcessingLog
                         logger.LogInformation(
                             "SonnetMQ rule precheck {Mode} {Reason} over {WindowSeconds}s. Messages={Messages}",
                             key.Mode, key.Reason, window, count);
+                }
+                foreach (var (key, values) in rejections)
+                {
+                    long count = values.Take();
+                    if (count > 0)
+                        logger.LogWarning("SonnetMQ isolated {Kind} {Reason} over {WindowSeconds}s. Messages={Messages}",
+                            key.Kind, key.Reason, window, count);
                 }
                 foreach (var (key, values) in counts)
                 {

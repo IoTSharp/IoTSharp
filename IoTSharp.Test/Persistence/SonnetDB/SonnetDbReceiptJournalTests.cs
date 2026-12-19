@@ -77,6 +77,46 @@ public sealed class SonnetDbReceiptJournalTests : IDisposable
         Assert.Equal(3, calls);
     }
 
+    /// <summary>首次补查和重启补查共用内部期限。超时保留已确认前缀，外部取消直传，最终只 GET 原批。</summary>
+    [Fact]
+    public async Task QueryDeadline_RetainsConfirmedPrefixAndNeverReposts()
+    {
+        var original = Batch([First, Second], PointA + "," + PointB);
+        int posts = 0, gets = 0;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_timeout.Token);
+        using var client = Client(async (request, token) =>
+        {
+            Assert.Equal(original.Path, request.RequestUri!.AbsolutePath);
+            if (request.Method == HttpMethod.Post)
+            {
+                Assert.Equal(1, ++posts);
+                return Receipt(original, "confirmed", "unknown");
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            var attempt = ++gets;
+            if (attempt == 3)
+                cancel.Cancel();
+            if (attempt <= 3)
+                await Task.Delay(TimeSpan.FromSeconds(5), token);
+            return Receipt(original, "unknown", "confirmed");
+        });
+        async Task<SonnetDbPointReceiptResult> Deliver(CancellationToken token)
+            => await new SonnetDbReceiptJournal(FilePath, operationTimeout: TimeSpan.FromSeconds(1))
+                .WriteAsync(client, "db", "m", original, false, token);
+
+        var initial = await Deliver(_timeout.Token);
+        Assert.Equal(SonnetDbPointReceiptAction.Query, initial.Action);
+        Assert.Equal(SonnetDbPointReceiptStatus.Confirmed, initial.Items[0].Status);
+        Assert.Equal(SonnetDbPointReceiptStatus.Unknown, initial.Items[1].Status);
+        Assert.Equal(initial.Items, (await Deliver(_timeout.Token)).Items);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Deliver(cancel.Token));
+        var resolved = await Deliver(_timeout.Token);
+        Assert.Equal(SonnetDbPointReceiptAction.Complete, resolved.Action);
+        Assert.All(resolved.Items, item => Assert.Equal(SonnetDbPointReceiptStatus.Confirmed, item.Status));
+        Assert.Equal(1, posts);
+        Assert.Equal(4, gets);
+    }
+
     [Fact]
     public async Task Rebatch_OnlyPostsNewPoints_AndPreservesKnownResultsInInputOrder()
     {

@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using IoTSharp.Data;
 using Microsoft.Data.Sqlite;
 
 namespace IoTSharp.Storage;
@@ -55,10 +56,15 @@ internal sealed class SonnetDbReceiptJournal
     private const string KeyPrefix = "sonnetmq:telemetry:" + MainTopic + ":";
     private readonly string journalPath;
     private readonly string? _compactId;
+    private readonly TimeSpan _operationTimeout;
+    private volatile VerifiedEntry? _recentConfirmation;
 
     /// <summary>压缩模式只能独占新文件，重开时必须使用相同模式。旧账本不做原地升级。</summary>
-    internal SonnetDbReceiptJournal(string journalPath, bool compactAcknowledged = false)
+    internal SonnetDbReceiptJournal(string journalPath, bool compactAcknowledged = false, TimeSpan? operationTimeout = null)
     {
+        _operationTimeout = operationTimeout ?? TimeSpan.FromMinutes(1);
+        if (_operationTimeout <= TimeSpan.Zero || _operationTimeout > TimeSpan.FromMinutes(1))
+            throw new ArgumentOutOfRangeException(nameof(operationTimeout));
         this.journalPath = SonnetDbJournalConnection.LocalPath(journalPath);
         if (File.Exists(this.journalPath))
         {
@@ -209,14 +215,14 @@ internal sealed class SonnetDbReceiptJournal
         IReadOnlySet<string>? replayKeys = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromMinutes(1));
+        deadline.CancelAfter(_operationTimeout);
         var token = deadline.Token;
         token.ThrowIfCancellationRequested();
         if (client.BaseAddress is not { Scheme: "http" or "https", UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 } address)
             throw new ArgumentException("需要不含用户凭据的服务地址。", nameof(client));
         var endpoint = address.AbsoluteUri.TrimEnd('/');
-        var candidate = SonnetDbPointReceiptBatch.Prepare(database, measurement, batch.BatchId, batch.Sources, batch.Payload);
-        if (candidate.Path != batch.Path || candidate.PayloadSha256 != batch.PayloadSha256
+        var candidate = batch.SnapshotForSubmission(database, measurement);
+        if (candidate is null
             || batch.Sources.DistinctBy(s => (s.MessageId, s.OriginalIndex)).Count() != batch.Sources.Count)
             return Conflict();
 
@@ -224,9 +230,10 @@ internal sealed class SonnetDbReceiptJournal
         var output = new SonnetDbPointReceiptItem[batch.Sources.Count];
         var pending = new Dictionary<Guid, List<Position>>();
         var fresh = new List<int>();
-        SonnetDbPointReceiptBatch? submission = null;
+        VerifiedEntry? submission = null;
 
         // 先取得写锁再检查来源。其它连接只有在提交后才会看到这次登记，网络往返不占用写锁。
+        using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.ReceiptRegister))
         using (var transaction = connection.BeginTransaction(deferred: false))
         {
             GuardSubmission(connection, transaction, endpoint, database, measurement, backfill, batch, token);
@@ -236,8 +243,9 @@ internal sealed class SonnetDbReceiptJournal
             // 旧 SQL 路径的恢复消息可能已落盘。没有原始账本不能把重投当作首次写入。
             if (replayKeys != null && fresh.Any(i => replayKeys.Contains(batch.Sources[i].MessageId)))
                 throw new InvalidDataException("恢复消息缺少原始回执登记，需先核验写入和规则副作用。");
-            using var input = JsonDocument.Parse(candidate.Payload);
-            var points = input.RootElement.GetProperty("points");
+            // 全新批次会原样登记并发送，只有跨批重投才需要按点比对原文。
+            using var input = existing.Count == 0 ? null : JsonDocument.Parse(candidate.Payload);
+            var points = input?.RootElement.GetProperty("points") ?? default;
             foreach (var (id, positions) in existing)
             {
                 token.ThrowIfCancellationRequested();
@@ -290,14 +298,14 @@ internal sealed class SonnetDbReceiptJournal
             }
             if (fresh.Count != 0)
             {
-                submission = fresh.Count == output.Length ? candidate : SonnetDbPointReceiptBatch.Prepare(
+                var request = fresh.Count == output.Length ? candidate : SonnetDbPointReceiptBatch.Prepare(
                     database, measurement, Guid.NewGuid(), fresh.Select(i => batch.Sources[i]).ToArray(),
                     Encoding.UTF8.GetBytes("{\"precision\":\"ms\",\"points\":[" +
                         string.Join(",", fresh.Select(i => points[i].GetRawText())) + "]}"));
-                var entry = new Entry(submission.BatchId, endpoint, database, measurement, backfill,
-                    submission.PayloadSha256, submission.Reconcile(null, default));
-                Save(connection, transaction, entry, submission);
-                IndexSources(connection, transaction, submission, token);
+                var entry = new Entry(request.BatchId, endpoint, database, measurement, backfill,
+                    request.PayloadSha256, request.Reconcile(null, default));
+                submission = new(entry, request, Save(connection, transaction, entry, request));
+                IndexSources(connection, transaction, request, token);
             }
             token.ThrowIfCancellationRequested();
             transaction.Commit();
@@ -305,13 +313,10 @@ internal sealed class SonnetDbReceiptJournal
 
         if (submission is not null)
         {
-            var posted = await submission.PostAsync(client, backfill, token).ConfigureAwait(false);
-            var result = Record(connection, submission.BatchId, posted);
+            var posted = await submission.Batch.PostAsync(client, backfill, token).ConfigureAwait(false);
+            var result = Record(connection, submission.Batch.BatchId, posted, submission);
             if (result.Action == SonnetDbPointReceiptAction.Query)
-            {
-                var queried = await submission.QueryAsync(client, token).ConfigureAwait(false);
-                result = Record(connection, submission.BatchId, queried);
-            }
+                result = await QueryAndRecordAsync(submission.Batch, result).ConfigureAwait(false);
             if (result.Action == SonnetDbPointReceiptAction.Conflict)
                 return Conflict();
             for (int i = 0; i < fresh.Count; ++i)
@@ -319,22 +324,41 @@ internal sealed class SonnetDbReceiptJournal
         }
         foreach (var (id, positions) in pending)
         {
-            token.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (token.IsCancellationRequested)
+                break; // 后续原批在登记阶段已填入已知结果，未决点留给下一次 GET。
             // 每次只恢复一个原批，避免改批后同时持有数百份原文。
             var (entry, original) = Load(connection, null, id);
             var result = entry.Result;
             if (result.Action == SonnetDbPointReceiptAction.Query)
-                result = Record(connection, id, await original.QueryAsync(client, token).ConfigureAwait(false));
+                result = await QueryAndRecordAsync(original, result).ConfigureAwait(false);
             if (result.Action == SonnetDbPointReceiptAction.Conflict)
                 return Conflict();
             foreach (var (index, offset) in positions)
                 output[index] = result.Items[offset];
         }
+        cancellationToken.ThrowIfCancellationRequested();
         var action = output.Any(i => i.Status == SonnetDbPointReceiptStatus.Unknown)
             ? SonnetDbPointReceiptAction.Query : SonnetDbPointReceiptAction.Complete;
         return new(action, Array.AsReadOnly(output));
 
         SonnetDbPointReceiptResult Conflict() => batch.Reconcile(HttpStatusCode.Conflict, default);
+
+        // POST 和 GET 共用账本期限。仅补查耗尽内部预算时沿用已登记的逐点结果，外部取消必须原样传递。
+        async Task<SonnetDbPointReceiptResult> QueryAndRecordAsync(
+            SonnetDbPointReceiptBatch request, SonnetDbPointReceiptResult saved)
+        {
+            SonnetDbPointReceiptResult queried;
+            try
+            {
+                queried = await request.QueryAsync(client, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return saved;
+            }
+            return Record(connection, request.BatchId, queried);
+        }
     }
 
     private static void EnsureSchema(SqliteConnection connection, SqliteTransaction transaction, bool compact = false)
@@ -357,11 +381,27 @@ internal sealed class SonnetDbReceiptJournal
     }
 
     /// <summary>消息身份包含原始主题和位点。租户与设备随后参与校验，避免变更业务身份后绕过查重。</summary>
-    private static Dictionary<Guid, List<Position>> FindOwners(SqliteConnection connection, SqliteTransaction transaction,
+    private Dictionary<Guid, List<Position>> FindOwners(SqliteConnection connection, SqliteTransaction transaction,
         SonnetDbPointReceiptBatch batch, List<int> fresh, CancellationToken token)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        var first = batch.Sources[0].MessageId;
+        var last = batch.Sources[^1].MessageId;
+        // GuardSubmission 已证明同一主主题、规范十进制且严格递增。位数相同才有字典序与数值序一致的保证。
+        if (_compactId != null && first.Length == last.Length && batch.Sources.Count > 1)
+        {
+            command.CommandText = "SELECT 1 FROM ReceiptSource WHERE MessageId BETWEEN $first AND $last LIMIT 1";
+            command.Parameters.AddWithValue("$first", first);
+            command.Parameters.AddWithValue("$last", last);
+            if (command.ExecuteScalar() is null)
+            {
+                token.ThrowIfCancellationRequested();
+                fresh.AddRange(Enumerable.Range(0, batch.Sources.Count));
+                return [];
+            }
+            command.Parameters.Clear();
+        }
         command.CommandText = "SELECT BatchId, PointIndex FROM ReceiptSource WHERE MessageId=$message AND OriginalIndex=$point";
         var message = command.Parameters.Add("$message", SqliteType.Text);
         var point = command.Parameters.Add("$point", SqliteType.Integer);
@@ -420,15 +460,19 @@ internal sealed class SonnetDbReceiptJournal
     }
 
     /// <summary>重新读取最新结果后再合并，防止并发的过期 GET 响应覆盖已确认点。</summary>
-    private SonnetDbPointReceiptResult Record(SqliteConnection connection, Guid id, SonnetDbPointReceiptResult reply)
+    private SonnetDbPointReceiptResult Record(SqliteConnection connection, Guid id, SonnetDbPointReceiptResult reply,
+        VerifiedEntry? registered = null)
     {
+        using var timing = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.ReceiptRecord);
         using var transaction = connection.BeginTransaction(deferred: false);
-        var (entry, _) = Load(connection, transaction, id);
+        var (entry, batch) = Load(connection, transaction, id, registered);
         var result = SonnetDbPointReceiptBatch.Merge(entry.Result, reply);
+        VerifiedEntry? confirmed = null;
         if (entry.Result.Action != result.Action || !entry.Result.Items.SequenceEqual(result.Items))
         {
-            Save(connection, transaction, new Entry(entry.BatchId, entry.Endpoint, entry.Database,
-                entry.Measurement, entry.Backfill, entry.PayloadSha256, result), null);
+            var updated = new Entry(entry.BatchId, entry.Endpoint, entry.Database,
+                entry.Measurement, entry.Backfill, entry.PayloadSha256, result);
+            var hash = Save(connection, transaction, updated, null);
             if (_compactId != null)
             {
                 // 仅全成功批次进入按末位点排序的候选集。原文和逐项结果仍保留到主队列确认。
@@ -438,6 +482,7 @@ internal sealed class SonnetDbReceiptJournal
                 if (result.Action == SonnetDbPointReceiptAction.Complete
                     && result.Items.All(item => item.Status == SonnetDbPointReceiptStatus.Confirmed))
                 {
+                    confirmed = new(updated, batch, hash);
                     command.CommandText = """
                         INSERT INTO ReceiptProof(BatchId,FirstOffset,LastOffset,PointCount,PayloadSha256,EntrySha256)
                         SELECT BatchId,$first,$last,$count,$payload,EntrySha256 FROM ReceiptBatch WHERE BatchId=$id
@@ -453,6 +498,8 @@ internal sealed class SonnetDbReceiptJournal
             }
         }
         transaction.Commit();
+        if (confirmed != null)
+            _recentConfirmation = confirmed;
         return result;
     }
 
@@ -467,6 +514,7 @@ internal sealed class SonnetDbReceiptJournal
     {
         if (_compactId == null)
             return;
+        using var timing = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.ReceiptCompact);
         if (topic != MainTopic || offset < 0)
             throw new ArgumentException("必须提供主遥测主题和已确认的非负位点。");
         token.ThrowIfCancellationRequested();
@@ -531,10 +579,10 @@ internal sealed class SonnetDbReceiptJournal
     private sealed record Proof(Guid Id, long First, long Last, int Count, byte[] PayloadHash, byte[] EntryHash);
 
     /// <summary>持有本机写锁核对完整来源、逐项回执和规则结果，任一凭证缺失时保留原批。</summary>
-    private static void Compact(SqliteConnection connection, SqliteTransaction transaction, Proof proof, long through,
+    private void Compact(SqliteConnection connection, SqliteTransaction transaction, Proof proof, long through,
         CancellationToken token)
     {
-        var (entry, batch) = Load(connection, transaction, proof.Id);
+        var (entry, batch) = Load(connection, transaction, proof.Id, _recentConfirmation);
         if (entry.Measurement != null || entry.Result.Action != SonnetDbPointReceiptAction.Complete
             || entry.Result.Items.Any(i => i.Status != SonnetDbPointReceiptStatus.Confirmed)
             || batch.Sources.Count != proof.Count || Offset(batch.Sources[0]) != proof.First
@@ -587,10 +635,11 @@ internal sealed class SonnetDbReceiptJournal
     }
 
     /// <summary>原始字节只在首次登记写入。回执或来源发生意外损坏时，不能把这批数据当作未提交。</summary>
-    private static void Save(SqliteConnection connection, SqliteTransaction transaction, Entry entry,
+    private static byte[] Save(SqliteConnection connection, SqliteTransaction transaction, Entry entry,
         SonnetDbPointReceiptBatch? initial)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(entry);
+        var hash = SHA256.HashData(bytes);
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = initial is null
@@ -600,13 +649,18 @@ internal sealed class SonnetDbReceiptJournal
             command.Parameters.AddWithValue("$payload", initial.Payload.ToArray());
         command.Parameters.AddWithValue("$id", entry.BatchId.ToString("D"));
         command.Parameters.AddWithValue("$entry", bytes);
-        command.Parameters.AddWithValue("$sha", SHA256.HashData(bytes));
+        command.Parameters.AddWithValue("$sha", hash);
         if (command.ExecuteNonQuery() != 1)
             throw new InvalidDataException("未能保存唯一回执批次。");
+        return hash;
     }
 
+    /// <summary>仅复用当前登记或最近一次完整确认的解析结果。SQLite 仍是每次读取及合并的依据。</summary>
+    private sealed record VerifiedEntry(Entry Entry, SonnetDbPointReceiptBatch Batch, byte[] EntryHash);
+
+    /// <summary>在当前事务中重新计算两份原文的摘要。并发更新导致摘要变化时仍按最新落盘内容重新解析。</summary>
     private static (Entry Entry, SonnetDbPointReceiptBatch Batch) Load(SqliteConnection connection,
-        SqliteTransaction? transaction, Guid id)
+        SqliteTransaction? transaction, Guid id, VerifiedEntry? known = null)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -616,12 +670,18 @@ internal sealed class SonnetDbReceiptJournal
         if (!row.Read())
             throw new InvalidDataException("消息指向的回执批次缺失。");
         var bytes = (byte[])row[0];
-        if (!SHA256.HashData(bytes).AsSpan().SequenceEqual((byte[])row[1])
-            || JsonSerializer.Deserialize<Entry>(bytes) is not { } entry || entry.BatchId != id)
+        var hash = SHA256.HashData(bytes);
+        if (!hash.AsSpan().SequenceEqual((byte[])row[1]))
+            throw new InvalidDataException("回执来源或结果校验失败。");
+        var reuse = known != null && known.Entry.BatchId == id && hash.AsSpan().SequenceEqual(known.EntryHash);
+        var entry = reuse ? known!.Entry : JsonSerializer.Deserialize<Entry>(bytes);
+        if (entry == null || entry.BatchId != id)
             throw new InvalidDataException("回执来源或结果校验失败。");
         var payload = (byte[])row[2];
         if (!string.Equals(Convert.ToHexString(SHA256.HashData(payload)), entry.PayloadSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("回执原始请求校验失败。");
+        if (reuse)
+            return (entry, known!.Batch);
         var batch = SonnetDbPointReceiptBatch.Prepare(entry.Database, entry.Measurement, id,
             entry.Result.Items.Select(item => item.Source).ToArray(), payload);
         return (entry, batch);

@@ -491,9 +491,12 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         bool isData = subscription.Kind == SonnetMqEventKinds.AttributeData;
         using var scope = _scopeFactory.CreateScope();
         var subscriber = scope.ServiceProvider.GetRequiredService<ISubscriber>();
-        foreach (var message in messages)
+        int batchLimit = isData && subscriber is SonnetMqSubscriber ? Math.Clamp(_options.AttributeWriteBatchSize, 1, 16) : 1;
+        int fallbackUntil = 0;
+        for (int i = 0; i < messages.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var message = messages[i];
             progress.DispatchOffset = message.Offset;
             PlayloadData? attribute = null;
             if (isData)
@@ -513,6 +516,20 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             {
                 using var timing = SonnetMqProcessingMetrics.Measure(isData ? SonnetMqProcessingMetrics.AttributeDispatch : null);
                 using var recovery = SonnetDbWriteRecovery.Enable(cancellationToken);
+                if (attribute is not null && batchLimit > 1 && i >= fallbackUntil && i + 1 < messages.Count)
+                {
+                    var batch = ReadAttributePrefix(messages, i, attribute, batchLimit);
+                    if (batch.Count > 1 && await ((SonnetMqSubscriber)subscriber).TryStoreAttributeBatchAsync(batch))
+                    {
+                        i += batch.Count - 1;
+                        progress.Complete(messages[i].Offset);
+                        if (stopPull.IsCancellationRequested)
+                            return;
+                        continue;
+                    }
+                    // 本段不符合条件时逐条走原链路，不对每个重叠后缀重复预查。
+                    fallbackUntil = i + batch.Count;
+                }
                 if (attribute is not null)
                     await subscriber.StoreAttributeData(attribute);
                 else
@@ -529,10 +546,37 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             }
 
             progress.Complete(message.Offset);
-            // 逐条型订阅只排空当前消息。大批属性无需等到整批结束才能确认已完成的连续前缀。
+            // 逐条路径只排空当前消息。
             if (stopPull.IsCancellationRequested)
                 return;
         }
+    }
+
+    /// <summary>只预解码不同设备的连续属性前缀。错误消息留到原来的位点单独处理。</summary>
+    private static List<PlayloadData> ReadAttributePrefix(IReadOnlyList<SndbMqMessage> messages, int start,
+        PlayloadData first, int limit)
+    {
+        var batch = new List<PlayloadData>(limit) { first };
+        var devices = new HashSet<Guid> { first.DeviceId };
+        long bytes = messages[start].Payload.Length;
+        for (int index = start + 1; index < messages.Count && batch.Count < limit; index++)
+        {
+            bytes += messages[index].Payload.Length;
+            if (bytes > 256 * 1024)
+                break;
+            try
+            {
+                var next = ReadData(messages[index]);
+                if (!devices.Add(next.DeviceId))
+                    break;
+                batch.Add(next);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                break;
+            }
+        }
+        return batch;
     }
 
     private async Task DispatchTelemetryBatchAsync(
@@ -782,6 +826,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             return;
         }
         SonnetMqProcessingMetrics.RecordDelivery(subscription.Kind, result.DeadLettered ? "dead_lettered" : "retry", 1);
+        if (result.DeadLettered && exception is TelemetryFieldConflictException conflict)
+            SonnetMqProcessingMetrics.RecordFieldRejection(subscription.Kind, conflict.Reason);
         progress.ActiveMessages = null;
         _logger.LogWarning(
             exception,

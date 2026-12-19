@@ -24,6 +24,15 @@ public abstract class DashboardTrendSubscriber(
         trend?.RecordProcessed(message.DeviceId);
     }
 
+    /// <summary>只在整批保存已成功时记录属性消息处理量，逐条回退由原入口计数。</summary>
+    internal async Task<bool> TryStoreAttributeBatchAsync(IReadOnlyCollection<PlayloadData> messages)
+    {
+        if (!await TryStoreAttributesAsync(messages))
+            return false;
+        trend?.RecordProcessed(messages);
+        return true;
+    }
+
     public new async Task StoreTelemetryData(PlayloadData message)
     {
         await base.StoreTelemetryData(message);

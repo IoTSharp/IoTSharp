@@ -197,9 +197,25 @@ namespace IoTSharp.FlowRuleEngine
             }
         }
 
-        /// <summary>一轮共用一秒期限，全部核验完成后才能排除无绑定设备。任一事件命中都保留该设备的两类调用。</summary>
+        /// <summary>仅为当前属性小批核验缓存及设备绑定。不复用遥测的无规则结论，未知时逐条处理。</summary>
+        internal async Task<bool> HasNoAttributeRulesAsync(IReadOnlyCollection<PlayloadData> messages)
+        {
+            var stop = SonnetDbWriteRecovery.DispatchToken;
+            try
+            {
+                return messages.Count is >= 2 and <= 16
+                    && (await CheckBatchAsync(messages, stop, attributes: true)).Messages.Count == 0;
+            }
+            catch (Exception ex) when (!stop.IsCancellationRequested)
+            {
+                _logger.LogDebug(ex, "属性规则核验未完成，恢复逐条处理。");
+                return false;
+            }
+        }
+
+        /// <summary>一轮共用一秒期限。属性只看属性事件，遥测任一事件命中都保留该设备的两类调用。</summary>
         private async Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)> CheckBatchAsync(
-            IReadOnlyCollection<PlayloadData> messages, CancellationToken stop)
+            IReadOnlyCollection<PlayloadData> messages, CancellationToken stop, bool attributes = false)
         {
             if (_caching is not SonnetDbEasyCachingProvider { Database: SndbKvClient cache }
                 || messages.Count is 0 or > 16384)
@@ -224,9 +240,14 @@ namespace IoTSharp.FlowRuleEngine
                 foreach (var group in System.Linq.Enumerable.Chunk(devices, devicesPerRead))
                 {
                     deadline.Token.ThrowIfCancellationRequested();
-                    var keys = new string[group.Length * 2];
+                    var keys = new string[attributes ? group.Length : group.Length * 2];
                     for (int i = 0; i < group.Length; i++)
                     {
+                        if (attributes)
+                        {
+                            keys[i] = $"ruleid_{group[i]}_{nameof(EventType.Attribute)}";
+                            continue;
+                        }
                         keys[2 * i] = $"ruleid_{group[i]}_{nameof(EventType.Telemetry)}";
                         keys[2 * i + 1] = $"ruleid_{group[i]}_{nameof(EventType.TelemetryArray)}";
                     }
@@ -236,11 +257,17 @@ namespace IoTSharp.FlowRuleEngine
                         return (messages, "incomplete_cache");
                     for (int i = 0; i < group.Length; i++)
                     {
-                        if (!cachedRules.TryGetValue(keys[2 * i], out var obj)
-                            || !cachedRules.TryGetValue(keys[2 * i + 1], out var array))
+                        if (!cachedRules.TryGetValue(keys[attributes ? i : 2 * i], out var obj))
                             return (messages, "incomplete_cache");
-                        if (obj != null || array != null)
+                        if (obj != null)
                             matched.Add(group[i]);
+                        if (!attributes)
+                        {
+                            if (!cachedRules.TryGetValue(keys[2 * i + 1], out var array))
+                                return (messages, "incomplete_cache");
+                            if (array != null)
+                                matched.Add(group[i]);
+                        }
                     }
                 }
 
@@ -254,9 +281,11 @@ namespace IoTSharp.FlowRuleEngine
                     foreach (var group in System.Linq.Enumerable.Chunk(devices, devicesPerRead))
                     {
                         deadline.Token.ThrowIfCancellationRequested();
-                        var bound = await context.DeviceRules
-                            .Where(rule => group.Contains(rule.Device.Id)
-                                && (rule.FlowRule.MountType == EventType.Telemetry || rule.FlowRule.MountType == EventType.TelemetryArray))
+                        var candidates = context.DeviceRules.Where(rule => group.Contains(rule.Device.Id));
+                        var applicable = attributes
+                            ? candidates.Where(rule => rule.FlowRule.MountType == EventType.Attribute)
+                            : candidates.Where(rule => rule.FlowRule.MountType == EventType.Telemetry || rule.FlowRule.MountType == EventType.TelemetryArray);
+                        var bound = await applicable
                             .Select(rule => rule.Device.Id).Distinct().ToArrayAsync(deadline.Token);
                         if (bound.Length > 0 && bound.Except(group).Any())
                             return (messages, "invalid_binding");

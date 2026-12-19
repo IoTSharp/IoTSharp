@@ -107,7 +107,8 @@ namespace IoTSharp.Data
             where L : DataStorage, new()
             => _context.PreparingData<L>(data, deviceId, dataSide, sourceTimestamp: null);
 
-        private static Dic PreparingData<L>(this ApplicationDbContext _context,
+        /// <summary>按同一字段校验和设备时间顺序准备更新，由调用方决定何时提交。</summary>
+        internal static Dic PreparingData<L>(this ApplicationDbContext _context,
             Dictionary<string, object> data, Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp)
             where L : DataStorage, new()
         {
