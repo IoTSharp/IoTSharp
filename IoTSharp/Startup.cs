@@ -320,6 +320,13 @@ namespace IoTSharp
                 }
             });
             services.AddTelemetryStorage(settings, healthChecks);
+            var multiMeasurement = Configuration.GetValue<bool>("SonnetDB:MultiMeasurementReceiptEnabled");
+            var compactAcknowledged = Configuration.GetValue<bool>("SonnetDB:CompactAcknowledgedReceipts");
+            if (compactAcknowledged && !multiMeasurement)
+                throw new InvalidOperationException("回执压缩仅适用于使用独立新账本的多设备回执模式。");
+            if (multiMeasurement && (!Configuration.GetValue<bool>("SonnetDB:PointReceiptEnabled")
+                || settings.EventBus != EventBusFramework.SonnetMQ))
+                throw new InvalidOperationException("多设备回执需要启用 SonnetMQ 和 SonnetDB:PointReceiptEnabled。");
             if (Configuration.GetValue<bool>("SonnetDB:PointReceiptEnabled"))
             {
                 if (settings.TelemetryStorage != TelemetryStorage.SonnetDB)
@@ -336,7 +343,8 @@ namespace IoTSharp
                         provider.GetRequiredService<IServiceScopeFactory>(),
                         journalPath,
                         Math.Clamp(Configuration.GetValue<int>("SonnetDB:ReceiptRealtimeConcurrency", 1), 1, 16),
-                        Math.Clamp(Configuration.GetValue<int>("SonnetDB:ReceiptBackfillConcurrency", 1), 1, 16));
+                        Math.Clamp(Configuration.GetValue<int>("SonnetDB:ReceiptBackfillConcurrency", 1), 1, 16),
+                        multiMeasurement, compactAcknowledged);
                 });
             }
             services.AddSingleton<DashboardTrendCounters>();

@@ -214,23 +214,20 @@ namespace IoTSharp.EventBus
             if (_receiptWriter is { } receiptWriter)
             {
                 var ordered = messages.ToArray();
-                var window = await receiptWriter.WriteAsync(
-                    ordered, SonnetDbWriteRecovery.IsEnabled, SonnetDbWriteRecovery.DispatchToken);
+                SonnetDbReceiptWindow window;
+                using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryStore))
+                using (SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.TelemetryStore))
+                {
+                    window = await receiptWriter.WriteAsync(
+                        ordered, SonnetDbWriteRecovery.IsEnabled, SonnetDbWriteRecovery.DispatchToken);
+                }
                 var confirmed = Math.Clamp(window.Confirmed, 0, ordered.Length);
                 if (confirmed != 0)
-                {
-                    using var rules = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryRules);
-                    var concurrency = SonnetDbWriteRecovery.IsEnabled && _eventBusOption.EventBus == EventBusFramework.SonnetMQ
-                        ? _eventBusOption.TelemetryRuleConcurrency : 1;
-                    await TelemetryRuleDispatcher.RunAsync(
-                        ordered[..confirmed], concurrency,
-                        message => receiptWriter.RunRulesOnceAsync(window, message,
-                            () => RunStoredTelemetryRulesAsync(message), SonnetDbWriteRecovery.DispatchToken),
-                        SonnetDbWriteRecovery.DispatchToken);
-                }
+                    await RunStoredTelemetryBatchRulesAsync(confirmed == ordered.Length ? ordered : ordered[..confirmed], window);
                 if (window.Failure is { } failure)
                 {
-                    failure.PrefixCompleted = confirmed > 0;
+                    // 队首明确失败时前缀为空，仍需允许订阅端按该条消息处理冲突。
+                    failure.PrefixCompleted = true;
                     throw failure;
                 }
                 if (confirmed != ordered.Length)
@@ -264,25 +261,30 @@ namespace IoTSharp.EventBus
             await RunStoredTelemetryBatchRulesAsync(messages);
         }
 
-        /// <summary>只为已经确认写入的消息检查规则绑定和执行遥测规则。</summary>
-        private async Task RunStoredTelemetryBatchRulesAsync(IReadOnlyCollection<PlayloadData> messages)
+        /// <summary>只为已写入的连续前缀检查规则绑定。逐点回执路径还要持久化无绑定决定，避免重投后补跑新规则。</summary>
+        private async Task RunStoredTelemetryBatchRulesAsync(IReadOnlyCollection<PlayloadData> messages,
+            SonnetDbReceiptWindow? window = null)
         {
+            var queued = SonnetDbWriteRecovery.IsEnabled && _eventBusOption.EventBus == EventBusFramework.SonnetMQ;
+            var stop = SonnetDbWriteRecovery.DispatchToken;
+            var confirmed = messages;
             var hasNoRules = _eventBusOption.HasNoTelemetryRulesAsync;
             var select = _eventBusOption.SelectTelemetryRuleMessagesAsync;
-            if (select != null || hasNoRules != null)
+            if ((window == null || queued) && (select != null || hasNoRules != null))
             {
                 using var check = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryRuleCheck);
                 try
                 {
                     if (select != null)
-                    {
                         messages = await select(messages);
-                        SonnetDbWriteRecovery.DispatchToken.ThrowIfCancellationRequested();
-                        if (messages.Count == 0)
-                            return;
-                    }
                     else if (await hasNoRules!(messages))
-                        return;
+                        messages = Array.Empty<PlayloadData>();
+                    stop.ThrowIfCancellationRequested();
+                }
+                catch (Exception ex) when (window != null && !stop.IsCancellationRequested)
+                {
+                    _logger.LogDebug(ex, "逐点回执规则预查未完成，保留已确认前缀的逐条回调。");
+                    messages = confirmed;
                 }
                 catch (Exception ex) when (SonnetDbWriteRecovery.IsTransientDatabaseError(ex)
                     || SonnetDbWriteRecovery.WasRejected(ex))
@@ -291,15 +293,40 @@ namespace IoTSharp.EventBus
                 }
             }
 
+            if (window == null && messages.Count == 0)
+                return;
             using var rules = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryRules);
-            var concurrency = SonnetDbWriteRecovery.IsEnabled && _eventBusOption.EventBus == EventBusFramework.SonnetMQ
-                ? _eventBusOption.TelemetryRuleConcurrency : 1;
+            var concurrency = queued ? _eventBusOption.TelemetryRuleConcurrency : 1;
             try
             {
-                await TelemetryRuleDispatcher.RunAsync(messages, concurrency, RunStoredTelemetryRulesAsync,
-                    SonnetDbWriteRecovery.DispatchToken);
+                if (window == null)
+                {
+                    await TelemetryRuleDispatcher.RunAsync(messages, concurrency, RunStoredTelemetryRulesAsync, stop);
+                    return;
+                }
+
+                var writer = _receiptWriter!;
+                if (messages.Count == 0)
+                {
+                    writer.RecordNoRules(window, confirmed as IReadOnlyList<PlayloadData> ?? confirmed.ToArray(), stop);
+                    return;
+                }
+                if (!ReferenceEquals(messages, confirmed))
+                {
+                    // 仅接受按设备筛选的原始子序列。遇到陌生消息、缺项或重排就恢复完整前缀。
+                    var devices = messages.Select(m => m.DeviceId).ToHashSet();
+                    if (confirmed.Where(m => devices.Contains(m.DeviceId)).SequenceEqual(messages))
+                    {
+                        if (messages.Count < confirmed.Count)
+                            writer.RecordNoRules(window, confirmed.Where(m => !devices.Contains(m.DeviceId)).ToArray(), stop);
+                    }
+                    else
+                        messages = confirmed;
+                }
+                await TelemetryRuleDispatcher.RunAsync(messages, concurrency, message =>
+                    writer.RunRulesOnceAsync(window, message, () => RunStoredTelemetryRulesAsync(message), stop), stop);
             }
-            catch (Exception ex) when (concurrency > 1 && !SonnetDbWriteRecovery.DispatchToken.IsCancellationRequested)
+            catch (Exception ex) when ((window != null || concurrency > 1) && !stop.IsCancellationRequested)
             {
                 // 其他设备可能已经产生外部副作用。不能将规则中的存储异常当作原始批次存储失败重放。
                 throw SonnetDbWriteRecovery.AfterTelemetryRulesRejected(ex);

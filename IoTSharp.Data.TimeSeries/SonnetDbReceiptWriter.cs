@@ -18,18 +18,32 @@ internal sealed class SonnetDbReceiptPendingException(int confirmed)
     internal int Confirmed { get; } = confirmed;
 }
 
-/// <summary>按设备顺序写入，每个订阅独立限制并发。服务端回执与规则凭证共享本机持久库。</summary>
+/// <summary>单表按设备分组，多表按租户分组。组内顺序写入，服务端回执与规则凭证共享本机持久库。</summary>
 public sealed class SonnetDbReceiptWriter(
     HttpClient client, string database, Func<Guid, string> measurement, string journalPath,
     Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants,
-    int realtimeConcurrency, int backfillConcurrency) : IDisposable
+    int realtimeConcurrency, int backfillConcurrency, bool multiMeasurement, bool compactAcknowledged = false) : IDisposable
 {
-    private readonly SonnetDbReceiptJournal _journal = new(journalPath);
+    private readonly SonnetDbReceiptJournal _journal = new(journalPath, compactAcknowledged);
     private readonly SonnetDbRuleLedger _rules = new(journalPath);
+    // 保持 WAL 数据库打开，避免每批关闭最后一个连接时回写全部日志。各操作仍用独立连接和 FULL 同步。
+    private readonly IDisposable? _journalLease = multiMeasurement ? SonnetDbJournalConnection.Open(journalPath) : null;
+
+    /// <summary>保留已发布的单设备写入构造入口。</summary>
+    public SonnetDbReceiptWriter(HttpClient client, string database, Func<Guid, string> measurement, string journalPath,
+        Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants, int realtimeConcurrency, int backfillConcurrency)
+        : this(client, database, measurement, journalPath, tenants, realtimeConcurrency, backfillConcurrency, false) { }
+
+    /// <summary>使用平台设备关系按批核实租户。写入器拥有传入的 HTTP 客户端，与账本连接一同释放。</summary>
+    public SonnetDbReceiptWriter(HttpClient client, string database, Func<Guid, string> measurement, string journalPath,
+        IServiceScopeFactory scopes, int realtimeConcurrency, int backfillConcurrency, bool multiMeasurement,
+        bool compactAcknowledged = false)
+        : this(client, database, measurement, journalPath, (devices, token) => ResolveTenantsAsync(scopes, devices, multiMeasurement, token),
+            realtimeConcurrency, backfillConcurrency, multiMeasurement, compactAcknowledged) { }
 
     /// <summary>沿用遥测存储的目标库、设备表命名和访问令牌。禁用重定向，避免改投其他目标。</summary>
     internal static SonnetDbReceiptWriter Create(SonnetDBStorage storage, IServiceScopeFactory scopes,
-        string path, int realtime, int backfill)
+        string path, int realtime, int backfill, bool multiMeasurement = false, bool compactAcknowledged = false)
     {
         var (address, db, token) = storage.ReceiptTarget();
         var http = new HttpClient(new SocketsHttpHandler
@@ -43,29 +57,33 @@ public sealed class SonnetDbReceiptWriter(
         try
         {
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            return new(http, db, storage.GetMeasurement, path, ResolveTenantsAsync, realtime, backfill);
+            return new(http, db, storage.GetMeasurement, path, scopes, realtime, backfill, multiMeasurement, compactAcknowledged);
         }
         catch
         {
             http.Dispose();
             throw;
         }
+    }
 
-        // 租户只从平台设备关系读取，消息字段不能指定归属。
-        async Task<Dictionary<Guid, Guid?>> ResolveTenantsAsync(Guid[] devices, CancellationToken cancellationToken)
+    /// <summary>租户只从平台设备关系读取，消息字段不能指定归属。</summary>
+    private static async Task<Dictionary<Guid, Guid?>> ResolveTenantsAsync(IServiceScopeFactory scopes,
+        Guid[] devices, bool activeOnly, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var result = new Dictionary<Guid, Guid?>();
+        foreach (var ids in devices.Chunk(256))
         {
-            await using var scope = scopes.CreateAsyncScope();
-            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var result = new Dictionary<Guid, Guid?>();
-            foreach (var ids in devices.Chunk(256))
-            {
-                var page = await context.Device.AsNoTracking().Where(d => ids.Contains(d.Id))
-                    .Select(d => new { d.Id, d.TenantId }).ToListAsync(cancellationToken);
-                foreach (var row in page)
-                    result.Add(row.Id, row.TenantId);
-            }
-            return result;
+            var query = context.Device.AsNoTracking().Where(d => ids.Contains(d.Id));
+            if (activeOnly)
+                query = query.Where(d => !d.Deleted);
+            var page = await query
+                .Select(d => new { d.Id, d.TenantId }).ToListAsync(cancellationToken);
+            foreach (var row in page)
+                result.Add(row.Id, row.TenantId);
         }
+        return result;
     }
 
     /// <summary>同一设备内不跨批追写未知点。明确失败只按原消息下标返回，其他设备已写的后缀留待重新拉取。</summary>
@@ -80,10 +98,21 @@ public sealed class SonnetDbReceiptWriter(
             || messages.DistinctBy(m => m.IngestionKey, StringComparer.Ordinal).Count() != messages.Count)
             throw new InvalidDataException("遥测批次过大或原始消息身份无效。");
 
-        var groups = Enumerable.Range(0, messages.Count).GroupBy(index => messages[index].DeviceId).ToArray();
-        var owners = await tenants(groups.Select(g => g.Key).ToArray(), token);
-        if (groups.Any(g => owners.GetValueOrDefault(g.Key).GetValueOrDefault() == Guid.Empty))
+        if (multiMeasurement && messages.Any(m => !m.HasExplicitTimestamp))
+            throw new InvalidDataException("多设备回执需要消息中的原始时间，不能用当前时间替代。");
+        var replayKeys = multiMeasurement && messages.Any(m => m.IsRecoveryReplay)
+            ? messages.Where(m => m.IsRecoveryReplay).Select(m => m.IngestionKey).ToHashSet(StringComparer.Ordinal)
+            : null;
+        var devices = messages.Select(m => m.DeviceId).Distinct().ToArray();
+        var owners = await tenants(devices, token);
+        if (devices.Any(id => owners.GetValueOrDefault(id).GetValueOrDefault() == Guid.Empty))
             throw new InvalidDataException("无法核对遥测设备的租户，已停止写入。");
+        var targets = devices.ToDictionary(id => id, measurement);
+        if (multiMeasurement && (targets.Values.Any(name => string.IsNullOrWhiteSpace(name) || name.Length > 255)
+            || targets.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() != devices.Length))
+            throw new InvalidDataException("设备的遥测表名无效或重叠，已停止写入。");
+        var groups = Enumerable.Range(0, messages.Count).GroupBy(index =>
+            multiMeasurement ? owners[messages[index].DeviceId]!.Value : messages[index].DeviceId);
 
         var confirmed = new bool[messages.Count];
         var failures = new TelemetryFieldConflictException?[messages.Count];
@@ -95,37 +124,39 @@ public sealed class SonnetDbReceiptWriter(
         await Parallel.ForEachAsync(groups, options, async (group, stop) =>
         {
             var indices = group.ToArray();
-            var device = group.Key;
-            var table = measurement(device);
-            var tenant = owners[device]!.Value;
+            var table = multiMeasurement ? null : targets[group.Key];
+            var tenant = multiMeasurement ? group.Key : owners[group.Key]!.Value;
             var data = indices.Select(index => messages[index]).ToArray();
+            IReadOnlyList<SonnetDbPointReceiptBatch> Encode(PlayloadData[] input) => table is null
+                ? SonnetDbReceiptEncoder.EncodeMulti(database, id => targets[id], tenant, input)
+                : SonnetDbReceiptEncoder.Encode(database, table, tenant, input);
             IReadOnlyList<SonnetDbPointReceiptBatch> batches;
             try
             {
-                batches = SonnetDbReceiptEncoder.Encode(database, table, tenant, data);
+                batches = Encode(data);
             }
             catch (TelemetryFieldConflictException ex)
             {
-                // 编码器还没有提交任何点，先单独处理同设备的有效前缀。
+                // 编码器还没有提交任何点，先单独处理该组的有效前缀。
                 var index = indices[ex.MessageIndex];
-                failures[index] = new(index, device, ex.FieldName, ex.Reason);
+                failures[index] = new(index, messages[index].DeviceId, ex.FieldName, ex.Reason);
                 if (ex.MessageIndex == 0)
                     return;
-                batches = SonnetDbReceiptEncoder.Encode(database, table, tenant, data[..ex.MessageIndex]);
+                batches = Encode(data[..ex.MessageIndex]);
             }
 
             var position = 0;
             foreach (var batch in batches)
             {
                 stop.ThrowIfCancellationRequested();
-                var reply = await _journal.WriteAsync(client, database, table, batch, backfill, stop);
+                var reply = await _journal.WriteAsync(client, database, table, batch, backfill, stop, replayKeys);
                 if (reply.Action == SonnetDbPointReceiptAction.Conflict)
                     throw new InvalidDataException("原始消息、写入目标或回执身份冲突，需人工对账。");
                 foreach (var item in reply.Items)
                 {
                     var index = indices[position++];
                     if (item.Status == SonnetDbPointReceiptStatus.Failed)
-                        failures[index] = new(index, device, "fields", item.ErrorCode!);
+                        failures[index] = new(index, messages[index].DeviceId, "fields", item.ErrorCode!);
                     confirmed[index] = item.Status == SonnetDbPointReceiptStatus.Confirmed;
                 }
                 if (reply.Items.Any(item => item.Status != SonnetDbPointReceiptStatus.Confirmed))
@@ -139,7 +170,24 @@ public sealed class SonnetDbReceiptWriter(
     /// <summary>用不含重投标记的原始消息内容核验规则凭证。没有规则也记录本次已完成的决定。</summary>
     internal Task RunRulesOnceAsync(SonnetDbReceiptWindow window, PlayloadData message, Func<Task> run, CancellationToken token)
         => _rules.ExecuteOnceAsync(window.Tenants[message.DeviceId]!.Value, message.DeviceId, message.IngestionKey,
-            Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(message))), run, token);
+            Fingerprint(message), run, token);
 
-    public void Dispose() => client.Dispose();
+    /// <summary>同一事务记录已核实无规则的消息，保留后续重投需要的内容校验。</summary>
+    internal void RecordNoRules(SonnetDbReceiptWindow window, IReadOnlyList<PlayloadData> messages, CancellationToken token)
+        => _rules.RecordNoRules(messages.Select(m =>
+            (window.Tenants[m.DeviceId]!.Value, m.DeviceId, m.IngestionKey, Fingerprint(m))).ToArray(), token);
+
+    private static string Fingerprint(PlayloadData message)
+        => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(message)));
+
+    /// <summary>仅在主队列确认响应与预期位点一致后调用，传入已完成的末位点。</summary>
+    internal void AcknowledgeThrough(string topic, long offset, CancellationToken token)
+        => _journal.AcknowledgeThrough(topic, offset, token);
+
+    /// <summary>退出时释放专用客户端和保持账本打开的连接。</summary>
+    public void Dispose()
+    {
+        client.Dispose();
+        _journalLease?.Dispose();
+    }
 }

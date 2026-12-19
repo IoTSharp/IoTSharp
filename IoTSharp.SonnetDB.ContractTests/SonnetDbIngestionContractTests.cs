@@ -21,7 +21,7 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
     public async Task RemoteAttributesAndAudit(string mode)
         => await RunIsolatedAsync(mode);
 
-    /// <summary>独立实例上比较相同设备交错顺序下的两种写法，合成吞吐只作诊断。</summary>
+    /// <summary>独立实例上比较相同设备交错顺序下的写入路径，合成吞吐只作诊断。</summary>
     [Theory]
     [InlineData("telemetry-smoke")]
     [InlineData("telemetry-ordered")]
@@ -30,8 +30,20 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
     [InlineData("telemetry-changing")]
     [InlineData("telemetry-line-smoke")]
     [InlineData("telemetry-line")]
+    [InlineData("telemetry-receipt-smoke")]
+    [InlineData("telemetry-receipt")]
     public async Task RemoteTelemetryCatchup(string mode)
         => await RunIsolatedAsync(mode);
+
+    /// <summary>重启独立客户端后从同一账本找回混合回执，逐字段复核两个设备的原始物理点。</summary>
+    [Fact]
+    public async Task RemoteTelemetryReceiptRecovery()
+        => await RunIsolatedAsync("telemetry-receipt-lost");
+
+    /// <summary>遮蔽中间点的回执，在每次补查时核对真实 SonnetMQ 位点和最终物理点数。</summary>
+    [Fact]
+    public async Task RemoteTelemetryReceiptPrefix()
+        => await RunIsolatedAsync("telemetry-receipt-prefix");
 
     /// <summary>每个用例创建专属回环服务、身份和目录，结束后关闭服务并删除合成数据。</summary>
     private async Task RunIsolatedAsync(string mode)
@@ -66,7 +78,10 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
                 var urls = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();
                 var address = new Uri(Assert.Single(urls!.Addresses));
                 Assert.True(address.IsLoopback);
-                await RunClientAsync(address.Port, secret, readOnly, mode, deadline.Token);
+                var runId = Guid.NewGuid();
+                await RunClientAsync(address.Port, secret, readOnly, mode, root.FullName, runId, deadline.Token);
+                if (mode == "telemetry-receipt-lost")
+                    await RunClientAsync(address.Port, secret, readOnly, "telemetry-receipt-resume", root.FullName, runId, deadline.Token);
             }
             finally
             {
@@ -84,7 +99,7 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
     }
 
     /// <summary>固定使用同一工作区、同一配置的独立客户端。凭据仅在子进程环境传递。</summary>
-    private async Task RunClientAsync(int port, string secret, string readOnly, string mode, CancellationToken token)
+    private async Task RunClientAsync(int port, string secret, string readOnly, string mode, string root, Guid runId, CancellationToken token)
     {
         var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
         var executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "tools",
@@ -97,6 +112,11 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
         };
         start.Environment["IOTSHARP_INGEST_TEST_TOKEN"] = secret;
         start.Environment["IOTSHARP_INGEST_TEST_READER"] = readOnly;
+        if (mode.StartsWith("telemetry-receipt", StringComparison.Ordinal))
+        {
+            start.Environment["IOTSHARP_INGEST_TEST_ROOT"] = root;
+            start.Environment["IOTSHARP_INGEST_TEST_ID"] = runId.ToString("N");
+        }
         using var child = Process.Start(start) ?? throw new InvalidOperationException();
         var created = child.StartTime;
         log.WriteLine($"pid={child.Id} parent={Environment.ProcessId} start={created:O} {executable} --sonnetdb-ingestion {port} {mode}");

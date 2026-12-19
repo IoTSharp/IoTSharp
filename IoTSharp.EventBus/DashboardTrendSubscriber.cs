@@ -41,6 +41,12 @@ public abstract class DashboardTrendSubscriber(
             trend?.RecordProcessed(messages.Take(ex.MessageIndex).ToArray());
             throw;
         }
+        catch (Exception ex) when (ex.InnerException is SonnetDbReceiptPendingException pending
+            && SonnetDbWriteRecovery.IsTelemetryStoragePartial(ex) && pending.Confirmed > 0 && pending.Confirmed < messages.Count)
+        {
+            trend?.RecordProcessed(messages.Take(pending.Confirmed).ToArray());
+            throw;
+        }
         trend?.RecordProcessed(messages);
     }
 

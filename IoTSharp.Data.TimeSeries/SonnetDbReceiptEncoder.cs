@@ -5,7 +5,7 @@ using IoTSharp.Data;
 
 namespace IoTSharp.Storage;
 
-/// <summary>将一台设备的队列消息编码为逐点回执请求。一条消息只占一个点，不能拆散字段。</summary>
+/// <summary>将同租户的队列消息编码为逐点回执请求。一条消息只占一个点，不能拆散字段。</summary>
 internal static class SonnetDbReceiptEncoder
 {
     private static ReadOnlySpan<byte> Prefix => "{\"precision\":\"ms\",\"points\":["u8;
@@ -18,14 +18,29 @@ internal static class SonnetDbReceiptEncoder
     internal static IReadOnlyList<SonnetDbPointReceiptBatch> Encode(string database, string measurement,
         Guid tenantId, IReadOnlyList<PlayloadData> messages)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(measurement);
+        return EncodeCore(database, measurement, null, tenantId, messages);
+    }
+
+    /// <summary>保留同一租户下的消息顺序，由设备映射指定每点目标。批次仅按点数和实际字节数拆分。</summary>
+    internal static IReadOnlyList<SonnetDbPointReceiptBatch> EncodeMulti(string database,
+        Func<Guid, string> measurement, Guid tenantId, IReadOnlyList<PlayloadData> messages)
+    {
+        ArgumentNullException.ThrowIfNull(measurement);
+        return EncodeCore(database, null, measurement, tenantId, messages);
+    }
+
+    private static IReadOnlyList<SonnetDbPointReceiptBatch> EncodeCore(string database, string? measurement,
+        Func<Guid, string>? resolve, Guid tenantId, IReadOnlyList<PlayloadData> messages)
+    {
         ArgumentNullException.ThrowIfNull(messages);
         ArgumentException.ThrowIfNullOrWhiteSpace(database);
-        ArgumentException.ThrowIfNullOrWhiteSpace(measurement);
         if (tenantId == Guid.Empty || messages.Count == 0)
             throw new ArgumentException("逐点编码必须提供租户和至少一条消息。");
 
+        int limit = resolve is null ? SonnetDbPointReceiptBatch.MaxPoints : SonnetDbPointReceiptBatch.MaxMultiMeasurementPoints;
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);
-        var sources = new List<SonnetDbPointReceiptSource>(Math.Min(messages.Count, SonnetDbPointReceiptBatch.MaxPoints));
+        var sources = new List<SonnetDbPointReceiptSource>(Math.Min(messages.Count, limit));
         var batches = new List<SonnetDbPointReceiptBatch>();
         var payload = new ArrayBufferWriter<byte>();
         var point = new ArrayBufferWriter<byte>();
@@ -35,18 +50,18 @@ internal static class SonnetDbReceiptEncoder
         {
             SonnetDbWriteRecovery.DispatchToken.ThrowIfCancellationRequested();
             var message = messages[index];
-            if (message is null || message.DeviceId == Guid.Empty || message.DeviceId != messages[0].DeviceId
+            if (message is null || message.DeviceId == Guid.Empty || (resolve is null && message.DeviceId != messages[0].DeviceId)
                 || string.IsNullOrWhiteSpace(message.IngestionKey) || !sourceIds.Add(message.IngestionKey))
-                throw new ArgumentException("一组消息必须来自同一设备且各有唯一的摄取身份。", nameof(messages));
+                throw new ArgumentException("设备、写入目标或摄取身份无效。", nameof(messages));
 
             point.Clear();
             writer.Reset(point);
-            WritePoint(writer, message, index);
+            WritePoint(writer, message, index, resolve?.Invoke(message.DeviceId));
             writer.Flush();
             if (point.WrittenCount > SonnetDbPointReceiptBatch.MaxPayloadBytes - Prefix.Length - Suffix.Length)
                 throw new TelemetryFieldConflictException(index, message.DeviceId, "fields", "point_too_large");
 
-            if (sources.Count == SonnetDbPointReceiptBatch.MaxPoints || (sources.Count != 0
+            if (sources.Count == limit || (sources.Count != 0
                 && payload.WrittenCount + 1 + point.WrittenCount + Suffix.Length > SonnetDbPointReceiptBatch.MaxPayloadBytes))
             {
                 FinishBatch();
@@ -70,15 +85,18 @@ internal static class SonnetDbReceiptEncoder
     }
 
     /// <summary>复用 SQL 写入的遥测类型映射，拒绝任何会导致消息部分落库的字段。</summary>
-    private static void WritePoint(Utf8JsonWriter writer, PlayloadData message, int index)
+    private static void WritePoint(Utf8JsonWriter writer, PlayloadData message, int index, string? measurement)
     {
         var timestamp = SonnetDBStorage.ToUnixMilliseconds(message.ts);
         if (timestamp < 0)
             throw Conflict("time", "invalid_timestamp");
         if (message.MsgBody is not { Count: > 0 })
             throw Conflict("fields", "empty_point");
+        var names = measurement != null && message.MsgBody.Count > 1 ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
         foreach (var (name, value) in message.MsgBody)
         {
+            if (names != null && !names.Add(name))
+                throw Conflict(name, "ambiguous_field");
             if (SonnetDBStorage.IsReservedColumnName(name)
                 || string.Equals(name, SonnetDBStorage.IngestionKeyField, StringComparison.OrdinalIgnoreCase))
                 throw Conflict(name, "reserved_field");
@@ -87,9 +105,16 @@ internal static class SonnetDbReceiptEncoder
             if (value is null or JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
                 throw Conflict(name, "missing_value");
             // 现有 JSON 数字按 Double 映射，不可把超出其精度的整数悄悄写成另一个值。
-            if (value is JsonElement { ValueKind: JsonValueKind.Number } number && number.TryGetInt64(out var integer)
-                && (Int128)(double)integer != integer)
-                throw Conflict(name, "integer_precision_loss");
+            if (value is JsonElement { ValueKind: JsonValueKind.Number } number)
+            {
+                if (number.TryGetInt64(out var integer))
+                {
+                    if ((Int128)(double)integer != integer)
+                        throw Conflict(name, "integer_precision_loss");
+                }
+                else if (measurement != null && number.GetRawText().AsSpan().IndexOfAny('.', 'e', 'E') < 0)
+                    throw Conflict(name, "integer_out_of_range");
+            }
         }
 
         List<TelemetryData> fields;
@@ -105,6 +130,8 @@ internal static class SonnetDbReceiptEncoder
             throw Conflict("fields", "unsupported_value");
         fields.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.KeyName, right.KeyName));
         writer.WriteStartObject();
+        if (measurement is not null)
+            writer.WriteString("measurement", measurement);
         writer.WriteNumber("t", timestamp);
         writer.WriteStartObject("tags");
         writer.WriteEndObject();

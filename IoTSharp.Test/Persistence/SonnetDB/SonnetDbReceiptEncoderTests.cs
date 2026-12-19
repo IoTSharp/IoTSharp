@@ -73,6 +73,69 @@ public sealed class SonnetDbReceiptEncoderTests
     }
 
     [Fact]
+    public void MultiMeasurement_SplitsAt640WithoutChangingDeviceOrderTimeOrKeys()
+    {
+        var other = Guid.NewGuid();
+        var messages = Enumerable.Range(0, 641).Select(i =>
+        {
+            var message = Message(i, i);
+            if (i % 2 != 0) message.DeviceId = other;
+            return message;
+        }).ToArray();
+        var batches = SonnetDbReceiptEncoder.EncodeMulti("db", id => $"meter_{id:N}", Tenant, messages);
+        Assert.Equal(new[] { 640, 1 }, batches.Select(b => b.Sources.Count));
+        Assert.Equal(messages.Select(m => m.IngestionKey), batches.SelectMany(b => b.Sources).Select(s => s.MessageId));
+        Assert.Equal($"/v1/db/db/points/receipts/{batches[0].BatchId:D}", batches[0].Path);
+        using var body = JsonDocument.Parse(batches[0].Payload);
+        var points = body.RootElement.GetProperty("points");
+        Assert.Equal(640, points.GetArrayLength());
+        Assert.All(points.EnumerateArray(), (point, i) =>
+        {
+            Assert.Equal("meter_" + messages[i].DeviceId.ToString("N"), point.GetProperty("measurement").GetString());
+            Assert.Equal(123, point.GetProperty("t").GetInt64());
+            Assert.Equal(messages[i].IngestionKey, point.GetProperty("fields").GetProperty("__iotsharp_ingestion_key").GetString());
+        });
+        var changed = batches[0].Sources.ToArray();
+        changed[0] = changed[0] with { MessageId = "other" };
+        Assert.Throws<ArgumentException>(() => SonnetDbPointReceiptBatch.Prepare("db", null,
+            batches[0].BatchId, changed, batches[0].Payload));
+    }
+
+    [Fact]
+    public void MultiMeasurement_RejectsAmbiguousColumnNames()
+    {
+        var message = Message(1, 1);
+        message.MsgBody["VALUE"] = 2;
+        var error = Assert.Throws<TelemetryFieldConflictException>(() =>
+            SonnetDbReceiptEncoder.EncodeMulti("db", _ => "meter", Tenant, [message]));
+        Assert.Equal("ambiguous_field", error.Reason);
+    }
+
+    [Theory]
+    [InlineData("9223372036854775809")]
+    [InlineData("-9223372036854775809")]
+    public void MultiMeasurement_RejectsOutOfRangeIntegerBeforeDoubleConversion(string number)
+    {
+        using var json = JsonDocument.Parse(number);
+        var error = Assert.Throws<TelemetryFieldConflictException>(() =>
+            SonnetDbReceiptEncoder.EncodeMulti("db", _ => "meter", Tenant, [Message(1, json.RootElement)]));
+        Assert.Equal("integer_out_of_range", error.Reason);
+    }
+
+    [Fact]
+    public void MultiMeasurement_AccountsForEscapedTableNamesInByteBudget()
+    {
+        var messages = new[] { Message(1, "温度"), Message(2, "") };
+        IReadOnlyList<SonnetDbPointReceiptBatch> EncodeBatch() =>
+            SonnetDbReceiptEncoder.EncodeMulti("db", _ => "测量", Tenant, messages);
+        int available = SonnetDbPointReceiptBatch.MaxPayloadBytes - Assert.Single(EncodeBatch()).Payload.Length;
+        messages[1].MsgBody["value"] = new string('a', available);
+        Assert.Equal(SonnetDbPointReceiptBatch.MaxPayloadBytes, Assert.Single(EncodeBatch()).Payload.Length);
+        messages[1].MsgBody["value"] = new string('a', available + 1);
+        Assert.Equal(new[] { 1, 1 }, EncodeBatch().Select(b => b.Sources.Count));
+    }
+
+    [Fact]
     public void ExactByteLimitIncludesEscapingCommaAndEnvelope()
     {
         var first = Message(1, "中\"");

@@ -9,7 +9,21 @@ namespace IoTSharp.Data
 {
     public class PlayloadData
     {
-        public DateTime ts { get; set; } = DateTime.UtcNow;
+        private DateTime _timestamp = DateTime.UtcNow;
+
+        /// <summary>保留缺省时间的旧行为，同时让需要稳定时间的回执路径识别缺失字段。</summary>
+        public DateTime ts
+        {
+            get => _timestamp;
+            set
+            {
+                _timestamp = value;
+                HasExplicitTimestamp = true;
+            }
+        }
+
+        [JsonIgnore]
+        internal bool HasExplicitTimestamp { get; private set; }
         public Guid DeviceId { get; set; }
         public Dictionary<string, object> MsgBody { get; set; }
         public DataSide DataSide { get; set; }

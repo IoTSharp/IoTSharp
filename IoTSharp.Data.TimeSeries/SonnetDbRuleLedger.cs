@@ -33,6 +33,57 @@ internal sealed class SonnetDbRuleLedger
     }
 
     /// <summary>
+    /// 将本次已确认无规则绑定的消息在一个事务内记为完成，不为每条消息单独同步日志。
+    /// 同一身份已有未决动作或指纹冲突时，回滚整批新增凭证，保留原始未决状态。
+    /// </summary>
+    /// <param name="messages">已确认写入且无需派发的消息身份和原始内容摘要。</param>
+    /// <param name="cancellationToken">取消时保留队列位点，重投可重新核对已提交凭证。</param>
+    internal void RecordNoRules(IReadOnlyList<(Guid TenantId, Guid DeviceId, string MessageId, string Fingerprint)> messages,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (messages.Count is < 1 or > 16384)
+            throw new ArgumentOutOfRangeException(nameof(messages));
+        cancellationToken.ThrowIfCancellationRequested();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        using var connection = SonnetDbJournalConnection.Open(_journalPath);
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        var tenant = command.Parameters.Add("$tenant", SqliteType.Text);
+        var device = command.Parameters.Add("$device", SqliteType.Text);
+        var message = command.Parameters.Add("$message", SqliteType.Text);
+        var fingerprint = command.Parameters.Add("$fingerprint", SqliteType.Text);
+        command.Parameters.AddWithValue("$time", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        const string insert = """
+            INSERT INTO RuleExecution (TenantId, DeviceId, MessageId, Fingerprint, Status, StartedAtUnixMs, CompletedAtUnixMs)
+            VALUES ($tenant, $device, $message, $fingerprint, 'completed', $time, $time)
+            ON CONFLICT (TenantId, DeviceId, MessageId) DO NOTHING;
+            """;
+        command.CommandText = insert;
+        foreach (var item in messages)
+        {
+            deadline.Token.ThrowIfCancellationRequested();
+            ArgumentOutOfRangeException.ThrowIfEqual(item.TenantId, Guid.Empty);
+            ArgumentOutOfRangeException.ThrowIfEqual(item.DeviceId, Guid.Empty);
+            ArgumentException.ThrowIfNullOrWhiteSpace(item.MessageId);
+            ArgumentException.ThrowIfNullOrWhiteSpace(item.Fingerprint);
+            tenant.Value = item.TenantId.ToString("D");
+            device.Value = item.DeviceId.ToString("D");
+            message.Value = item.MessageId;
+            fingerprint.Value = item.Fingerprint;
+            if (command.ExecuteNonQuery() != 1)
+            {
+                CheckCompleted(command, item.Fingerprint);
+                command.CommandText = insert;
+            }
+        }
+        deadline.Token.ThrowIfCancellationRequested();
+        transaction.Commit();
+    }
+
+    /// <summary>
     /// 对租户与设备下的稳定原消息 ID 抢占执行权，再调用整组规则。
     /// 指纹不符或已有未决凭证时拒绝重放。规则失败、取消或完成凭证写入失败时向上层报告异常。
     /// </summary>

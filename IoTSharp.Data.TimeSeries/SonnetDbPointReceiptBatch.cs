@@ -24,6 +24,7 @@ internal sealed record SonnetDbPointReceiptResult(
 internal sealed class SonnetDbPointReceiptBatch
 {
     internal const int MaxPoints = 512;
+    internal const int MaxMultiMeasurementPoints = 640;
     internal const int MaxPayloadBytes = 1024 * 1024;
     private static readonly JsonDocumentOptions JsonOptions = new() { AllowDuplicateProperties = false };
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -34,28 +35,32 @@ internal sealed class SonnetDbPointReceiptBatch
     internal string PayloadSha256 { get; }
     internal IReadOnlyList<SonnetDbPointReceiptSource> Sources { get; }
 
-    private SonnetDbPointReceiptBatch(string database, string measurement, Guid batchId,
+    private SonnetDbPointReceiptBatch(string database, string? measurement, Guid batchId,
         SonnetDbPointReceiptSource[] sources, byte[] payload)
     {
         BatchId = batchId;
-        Path = $"/v1/db/{Uri.EscapeDataString(database)}/measurements/{Uri.EscapeDataString(measurement)}/json/receipts/{batchId:D}";
+        Path = measurement is null
+            ? $"/v1/db/{Uri.EscapeDataString(database)}/points/receipts/{batchId:D}"
+            : $"/v1/db/{Uri.EscapeDataString(database)}/measurements/{Uri.EscapeDataString(measurement)}/json/receipts/{batchId:D}";
         Payload = payload;
         PayloadSha256 = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
         Sources = Array.AsReadOnly(sources);
     }
 
     /// <summary>校验并快照调用方分配的稳定 UUID、原始 UTF-8 字节和每点来源。重启时按原文恢复，禁止重新序列化。</summary>
-    internal static SonnetDbPointReceiptBatch Prepare(string database, string measurement, Guid batchId,
+    /// <param name="measurement">单表目标。多表协议为 null，每个点的目标和消息身份必须包含在请求原文中。</param>
+    internal static SonnetDbPointReceiptBatch Prepare(string database, string? measurement, Guid batchId,
         IReadOnlyList<SonnetDbPointReceiptSource> sources, ReadOnlyMemory<byte> payload)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(database);
-        ArgumentException.ThrowIfNullOrWhiteSpace(measurement);
+        if (measurement is not null)
+            ArgumentException.ThrowIfNullOrWhiteSpace(measurement);
         ArgumentNullException.ThrowIfNull(sources);
         if (database is "." or ".." || measurement is "." or "..")
             throw new ArgumentException("数据库和测量名称不能使用相对路径。");
         if (batchId == Guid.Empty)
             throw new ArgumentException("必须指定稳定的非空批次 UUID。", nameof(batchId));
-        if (sources.Count is < 1 or > MaxPoints)
+        if (sources.Count < 1 || sources.Count > (measurement is null ? MaxMultiMeasurementPoints : MaxPoints))
             throw new ArgumentOutOfRangeException(nameof(sources));
         if (payload.Length is < 1 or > MaxPayloadBytes)
             throw new ArgumentOutOfRangeException(nameof(payload));
@@ -86,6 +91,12 @@ internal sealed class SonnetDbPointReceiptBatch
                 || !point.TryGetProperty("fields", out var fields) || fields.ValueKind != JsonValueKind.Object
                 || !fields.EnumerateObject().Any())
                 throw new ArgumentException($"第 {index} 个测点缺少整数毫秒时间、标签或有效字段。", nameof(payload));
+            if (measurement is null && (!point.TryGetProperty("measurement", out var target)
+                || target.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(target.GetString())
+                || target.GetString()!.Length > 255 || point.TryGetProperty("m", out _)
+                || !fields.TryGetProperty("__iotsharp_ingestion_key", out var key)
+                || key.ValueKind != JsonValueKind.String || key.GetString() != source.MessageId))
+                throw new ArgumentException($"第 {index} 个测点的目标或摄取身份不匹配。", nameof(payload));
             snapshot[index++] = source;
         }
         return new SonnetDbPointReceiptBatch(database, measurement, batchId, snapshot, bytes);
@@ -167,7 +178,7 @@ internal sealed class SonnetDbPointReceiptBatch
     {
         var conflict = previous with { Action = SonnetDbPointReceiptAction.Conflict };
         if (previous.Action == SonnetDbPointReceiptAction.Conflict || current.Action == SonnetDbPointReceiptAction.Conflict
-            || previous.Items.Count != current.Items.Count || previous.Items.Count is < 1 or > MaxPoints)
+            || previous.Items.Count != current.Items.Count || previous.Items.Count is < 1 or > MaxMultiMeasurementPoints)
             return conflict;
 
         var merged = previous.Items.ToArray();

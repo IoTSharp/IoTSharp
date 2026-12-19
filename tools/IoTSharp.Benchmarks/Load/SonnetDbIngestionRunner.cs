@@ -38,6 +38,8 @@ internal static class SonnetDbIngestionRunner
         if (args.Length != 3 || !ushort.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var port)
             || port < 1024 || args[2] is not ("smoke" or "single" or "batch"
                 or "telemetry-smoke" or "telemetry-ordered" or "telemetry-grouped"
+                or "telemetry-receipt-smoke" or "telemetry-receipt" or "telemetry-receipt-lost" or "telemetry-receipt-resume"
+                or "telemetry-receipt-prefix"
                 or "telemetry-changing-smoke" or "telemetry-changing" or "telemetry-line-smoke" or "telemetry-line")
             || !Guid.TryParseExact(Environment.GetEnvironmentVariable("IOTSHARP_INGEST_TEST_TOKEN"), "N", out var secret)
             || !Guid.TryParseExact(Environment.GetEnvironmentVariable("IOTSHARP_INGEST_TEST_READER"), "N", out var readOnly)
@@ -46,7 +48,12 @@ internal static class SonnetDbIngestionRunner
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(110));
         var token = deadline.Token;
         var endpoint = $"http://127.0.0.1:{port}";
-        string database = $"ingest_{Guid.NewGuid():N}";
+        var runId = Guid.NewGuid();
+        if (args[2].StartsWith("telemetry-receipt", StringComparison.Ordinal)
+            && (!Guid.TryParseExact(Environment.GetEnvironmentVariable("IOTSHARP_INGEST_TEST_ID"), "N", out runId)
+                || runId == Guid.Empty || runId == secret || runId == readOnly))
+            return 2;
+        string database = $"ingest_{runId:N}";
         string Connection(string url) => $"Data Source=sonnetdb+{url}/{database};Token={secret:N};Timeout=12;Protocol=rest";
         var direct = Connection(endpoint);
         if (args[2].StartsWith("telemetry-", StringComparison.Ordinal))

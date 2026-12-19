@@ -197,6 +197,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         int recoveryDelaySeconds = 1;
         var progress = new SubscriptionProgress();
         bool orderedData = IsOrderedData(subscription);
+        using var receiptScope = subscription.Kind == SonnetMqEventKinds.TelemetryData ? _scopeFactory.CreateScope() : null;
+        var receipts = receiptScope?.ServiceProvider.GetService<SonnetDbReceiptWriter>();
         while (!stoppingToken.IsCancellationRequested)
         {
             bool confirming = progress.PendingAck.HasValue;
@@ -217,6 +219,19 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                         return;
                     }
                     progress.NextOffset = next;
+                    if (receipts != null)
+                    {
+                        // 队列已经明确确认。账本维护异常必须停止该订阅，不能 NACK、重写或误报为 ACK 失败。
+                        try
+                        {
+                            receipts.AcknowledgeThrough(subscription.Topic, offset, stoppingToken);
+                        }
+                        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                        {
+                            _logger.LogCritical(ex, "SonnetMQ 已确认主队列，账本维护失败，停止订阅。offset={Offset}.", offset);
+                            return;
+                        }
+                    }
                     progress.RecordAcknowledged(subscription.Kind, offset);
                     progress.ActiveMessages = null;
                 }
@@ -248,6 +263,29 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 || stopPull.IsCancellationRequested && !progress.DeliveryActive && !confirming)
             {
                 break;
+            }
+            catch (Exception ex) when (!confirming && ex.InnerException is SonnetDbReceiptPendingException
+                && SonnetDbWriteRecovery.IsTelemetryStoragePartial(ex))
+            {
+                // 逐点回执有持久化身份。只允许从当前位点重拉并 GET 原批，不能转发后 ACK 或消耗死信次数。
+                progress.DeliveryActive = false;
+                progress.ActiveMessages = null;
+                if (progress.ReceiptOffset != progress.DispatchOffset)
+                {
+                    progress.ReceiptOffset = progress.DispatchOffset;
+                    progress.ReceiptRetries = 0;
+                    progress.ReceiptStarted = Environment.TickCount64;
+                }
+                if (progress.ReceiptRetries >= 4 || Environment.TickCount64 - progress.ReceiptStarted >= 90_000)
+                {
+                    _logger.LogCritical("SonnetMQ 逐点回执持续未决，停止订阅并保留位点。Topic={Topic}, offset={Offset}.",
+                        subscription.Topic, progress.DispatchOffset);
+                    return;
+                }
+                int seconds = 1 << progress.ReceiptRetries++;
+                _logger.LogWarning("SonnetMQ 等待原批次回执。Topic={Topic}, offset={Offset}, retryDelaySeconds={Seconds}.",
+                    subscription.Topic, progress.DispatchOffset, seconds);
+                await Task.Delay(TimeSpan.FromSeconds(seconds), stopPull);
             }
             catch (Exception ex) when (!confirming && SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.Partial)
             {
@@ -566,6 +604,13 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 var subscriber = scope.ServiceProvider.GetRequiredService<ISubscriber>();
                 await subscriber.StoreTelemetryDataBatch(new ArraySegment<PlayloadData>(payloads, 0, decoded));
             }
+            catch (Exception ex) when (ex.InnerException is SonnetDbReceiptPendingException pending
+                && SonnetDbWriteRecovery.IsTelemetryStoragePartial(ex) && pending.Confirmed > 0 && pending.Confirmed < decoded)
+            {
+                // 只有规则凭证已落盘的连续前缀可以确认。仍未知的点必须留在当前订阅的队首。
+                progress.Complete(messages[pending.Confirmed - 1].Offset);
+                return;
+            }
             catch (TelemetryFieldConflictException ex) when (!cancellationToken.IsCancellationRequested
                 && ex.PrefixCompleted && (uint)ex.MessageIndex < (uint)decoded
                 && payloads[ex.MessageIndex].DeviceId == ex.DeviceId)
@@ -772,6 +817,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         public long? NextOffset { get; set; }
         public long DispatchOffset { get; set; }
         public long? ConflictOffset { get; set; }
+        public long? ReceiptOffset { get; set; }
+        public int ReceiptRetries { get; set; }
+        public long ReceiptStarted { get; set; }
         public long? FailedOffset { get; set; }
         public int FailedAttempts { get; set; }
         public IReadOnlyList<SndbMqMessage>? ActiveMessages { get; set; }
