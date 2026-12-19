@@ -194,6 +194,25 @@ namespace IoTSharp.Storage
             _schemas.TryRemove(measurement, out _);
         }
 
+        /// <summary>按实际写入条件判定分组。单条恢复或缺键消息会令整个输入保留原顺序。</summary>
+        private string GroupingReason(IEnumerable<PlayloadData> messages, bool remote)
+        {
+            if (!remote) return "embedded";
+            if (!_remoteGroupByDevice) return "disabled";
+            if (!_autoCreate) return "auto_create_off";
+            if (!SonnetDbWriteRecovery.IsEnabled) return "unprotected";
+            if (_remoteWriteBatchSize <= 1) return "single";
+            if (messages is not IReadOnlyList<PlayloadData> ordered) return "not_list";
+            if (ordered.Count is 0 or > 1000) return "size";
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var message = ordered[i];
+                if (message.IsRecoveryReplay) return "replay";
+                if (string.IsNullOrWhiteSpace(message.IngestionKey)) return "missing_key";
+            }
+            return "grouped";
+        }
+
         /// <summary>依次提交兼容的语句组，收齐数据库响应后才继续处理后续消息。</summary>
         private async Task<SonnetDbTelemetryBatchWriteReport> StoreTelemetryBatchCoreAsync(
             IEnumerable<PlayloadData> messages, List<TelemetryData>? collected)
@@ -205,21 +224,23 @@ namespace IoTSharp.Storage
             var totalTelemetryValues = 0;
             var skippedTelemetryValues = 0;
             var progress = new BatchWriteProgress();
+            var complete = false;
 
             try
             {
                 using var connection = OpenConnection();
-                var statementLimit = connection.ProviderMode == SndbProviderMode.Remote ? _remoteWriteBatchSize : 1;
+                var remote = connection.ProviderMode == SndbProviderMode.Remote;
+                var statementLimit = remote ? _remoteWriteBatchSize : 1;
                 var pending = new List<BatchWriteGroup>(statementLimit);
                 // 只在同一待提交窗口里合并同设备最后一组。必须能按摄取键对账，恢复主题保留原有批处理。
-                var byDevice = _remoteGroupByDevice && _autoCreate && SonnetDbWriteRecovery.IsEnabled && statementLimit > 1
-                    && messages is IReadOnlyList<PlayloadData> { Count: > 0 and <= 1000 } ordered
-                    && ordered.All(static m => !m.IsRecoveryReplay && !string.IsNullOrWhiteSpace(m.IngestionKey))
-                    ? new Dictionary<Guid, BatchWriteGroup>(statementLimit) : null;
+                var reason = GroupingReason(messages, remote);
+                var diagnostics = progress.Diagnostics = SonnetDbWriteWindow.BeginBatch(_remoteGroupByDevice, _autoCreate, statementLimit, reason);
+                var byDevice = reason == "grouped" ? new Dictionary<Guid, BatchWriteGroup>(statementLimit) : null;
                 long pendingBytes = 0;
                 foreach (var message in messages)
                 {
                     totalMessages++;
+                    diagnostics?.Observe(message.DeviceId);
                     var telemetries = ToTelemetryData(message);
                     collected?.AddRange(telemetries);
                     totalTelemetryValues += telemetries.Count;
@@ -280,12 +301,23 @@ namespace IoTSharp.Storage
                     var group = byDevice != null ? byDevice.GetValueOrDefault(message.DeviceId)
                         : pending.Count == 0 ? null : pending[^1];
                     var append = !schemaChanged && group != null && group.CanAppend(measurement, writable);
+                    if (diagnostics != null)
+                    {
+                        if (schemaChanged)
+                            diagnostics.SchemaChanges++;
+                        else if (!append && group?.Measurement == measurement)
+                        {
+                            if (group.Rows.Count >= MaxRowsPerInsert) diagnostics.RowSplits++;
+                            else diagnostics.ColumnChanges++;
+                        }
+                    }
                     long rowBytes = 0;
                     if (byDevice != null)
                     {
                         rowBytes = EstimateStatementBytes(measurement, writable, append);
                         if (pendingBytes + rowBytes > GroupingWindowBytes)
                         {
+                            if (diagnostics != null && pending.Count > 0) diagnostics.ByteSplits++;
                             await FlushPendingAsync().ConfigureAwait(false);
                             // 切窗后首行必须重新计入列名，不能沿用上个窗口的语句组。
                             if (append)
@@ -312,6 +344,7 @@ namespace IoTSharp.Storage
                         values[index] = writable[index].Value;
                     }
                     group!.Rows.Add(new BatchWriteRow(message.ts, values));
+                    if (append && diagnostics != null) diagnostics.Appends++;
                     pendingBytes += rowBytes;
 
                     if (schemaChanged)
@@ -324,6 +357,7 @@ namespace IoTSharp.Storage
 
                 await FlushPendingAsync().ConfigureAwait(false);
 
+                complete = true;
                 return new SonnetDbTelemetryBatchWriteReport(
                     totalMessages,
                     totalGroups,
@@ -374,6 +408,10 @@ namespace IoTSharp.Storage
                     totalTelemetryValues,
                     skippedTelemetryValues,
                     false);
+            }
+            finally
+            {
+                progress.Diagnostics?.Complete(totalMessages, totalGroups, progress.WrittenRows, complete);
             }
         }
 
@@ -1190,6 +1228,7 @@ namespace IoTSharp.Storage
             }
             command.CommandText = string.Join(";\n", statements);
             using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.TelemetrySql);
+            if (progress.Diagnostics is { } diagnostics) diagnostics.Requests++;
             try
             {
                 if (groups.Count == 1)
@@ -1645,6 +1684,7 @@ namespace IoTSharp.Storage
         private sealed class BatchWriteProgress
         {
             public int WrittenRows { get; set; }
+            public SonnetDbWriteWindow.Batch? Diagnostics { get; set; }
         }
 
         private sealed record FieldWrite(ColumnInfo Field, object Value);

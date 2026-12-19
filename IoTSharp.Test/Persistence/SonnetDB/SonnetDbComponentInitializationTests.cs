@@ -28,6 +28,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SonnetDB.Data;
@@ -1214,6 +1215,62 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             releaseA.TrySetResult();
             using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             await worker.StopAsync(shutdown.Token);
+        }
+    }
+
+    /// <summary>从服务注册到实际拉取和写入核对诊断窗口，确保异步订阅能继承窗口且不会泄露设备或字段。</summary>
+    [Fact]
+    public async Task SonnetMQ_WriteDiagnostics_FlushCompleteBatchWithoutIdentifiers()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = deadline.Token;
+        var logger = new BatchSummaryLogger();
+        var settings = new AppSettings
+        {
+            ConnectionStrings = new() { ["TelemetryStorage"] = $"Data Source={Path.Combine(_root, "write-summary")}" }
+        };
+        var storage = new SonnetDBStorage(NullLogger<SonnetDBStorage>.Instance, Options.Create(settings));
+        var id = Guid.NewGuid();
+        await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0, register: services =>
+        {
+            services.AddSingleton<ILogger<SonnetMqEventBusWorker>>(logger);
+            services.AddSingleton<IStorage>(storage);
+            services.Configure<SonnetMqEventBusOptions>(o => o.ProcessingDiagnosticsSeconds = 3);
+        });
+        var publisher = provider.GetRequiredService<IPublisher>();
+        await publisher.PublishTelemetryData(new PlayloadData
+        {
+            DeviceId = id, ts = DateTime.UtcNow, DataCatalog = DataCatalog.TelemetryData,
+            MsgBody = new() { ["private_field"] = 2.5 }
+        }).WaitAsync(token);
+        var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>());
+        await worker.StartAsync(token);
+        try
+        {
+            var line = await logger.Summary.Task.WaitAsync(token);
+            Assert.Contains("Reason=embedded Batches=1 Failed=0 Messages=1 Devices=1 Written=1 Groups=1 Requests=1", line);
+            Assert.DoesNotContain("private_field", line);
+            Assert.DoesNotContain(id.ToString("N"), line);
+            Assert.DoesNotContain(id.ToString("D"), line);
+        }
+        finally
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            await worker.StopAsync(stop.Token);
+        }
+    }
+
+    private sealed class BatchSummaryLogger : ILogger<SonnetMqEventBusWorker>
+    {
+        internal TaskCompletionSource<string> Summary { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var line = formatter(state, exception);
+            if (line.StartsWith("SonnetMQ telemetry writes over ", StringComparison.Ordinal))
+                Summary.TrySetResult(line);
         }
     }
 

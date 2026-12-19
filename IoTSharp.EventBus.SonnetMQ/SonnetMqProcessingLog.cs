@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using IoTSharp.Data;
+using IoTSharp.Storage;
 using Microsoft.Extensions.Logging;
 using SonnetDB.Data.Mq;
 
@@ -15,8 +16,10 @@ internal static class SonnetMqProcessingLog
 
     /// <summary>只在开启诊断时监听处理指标和采样队列，不启动独立的常驻轮询。</summary>
     internal static async Task RunAsync(ILogger logger, SonnetMqEventBusOptions options,
-        SndbMqClient client, CancellationToken stoppingToken)
+        SndbMqClient client, CancellationToken stoppingToken, SonnetDbWriteWindow? writes = null)
     {
+        // 日志任务比工作器先退出时立即关闭采样，正在消费的订阅随后不再创建诊断集合。
+        using var activeWrites = writes;
         int seconds = options.ProcessingDiagnosticsSeconds;
         if (seconds <= 0 || !logger.IsEnabled(LogLevel.Information))
         {
@@ -71,6 +74,7 @@ internal static class SonnetMqProcessingLog
                 // 采样与原有窗口等待并行，避免把统计查询耗时叠加到正常完成率的分母上。
                 await Task.WhenAll(Task.Delay(interval, stoppingToken),
                     SampleQueuesAsync(logger, client, options.ConsumerGroup, interval, stoppingToken));
+                activeWrites?.Flush(logger, window);
                 var retries = lookupRetries.Take();
                 if (retries > 0)
                     logger.LogWarning("SonnetMQ 规则只读查询在 {WindowSeconds} 秒内退避 {Retries} 次。", window, retries);

@@ -15,6 +15,7 @@ using IoTSharp.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SonnetDB.Backup;
@@ -293,7 +294,7 @@ public sealed class SonnetDBStorageTests : IDisposable
         }
     }
 
-    /// <summary>经真实 5.2 客户端核对交错设备合并前后的请求、每个摄取键及设备内顺序。模拟服务只验证 SQL 契约。</summary>
+    /// <summary>核对交错设备的请求、每个摄取键和设备内顺序。同一批设备交替上报不同列时不可跨组重排。</summary>
     [Theory]
     [InlineData(2, 2, false)]
     [InlineData(16, 40, false)]
@@ -303,8 +304,12 @@ public sealed class SonnetDBStorageTests : IDisposable
     [InlineData(128, 5, false)]
     [InlineData(320, 2, false)]
     [InlineData(640, 1, false)]
+    [InlineData(124, 6, false, 0, 1, "same")]
+    [InlineData(124, 6, false, 0, 1, "alternating")]
+    [InlineData(2, 2, false, 0, 1, "unprotected")]
+    [InlineData(2, 2, false, 0, 1, "replay")]
     public async Task RemoteDeviceGrouping_ValidatesReceiptAndOrder(int devices, int rounds, bool incomplete,
-        int padding = 0, int windows = 1)
+        int padding = 0, int windows = 1, string scenario = "same")
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(65));
         var builder = WebApplication.CreateSlimBuilder();
@@ -312,12 +317,22 @@ public sealed class SonnetDBStorageTests : IDisposable
         await using var server = builder.Build();
         var requests = new ConcurrentQueue<string[]>();
         server.MapGet("/v1/db", () => Results.Json(new { databases = new[] { "telemetry" } }));
-        server.MapPost("/v1/db/telemetry/sql", () => Results.Text("""
-            {"type":"meta","columns":["column_name","column_type","data_type"]}
-            ["temperature","field","FLOAT"]
-            ["__iotsharp_ingestion_key","field","STRING"]
-            {"type":"end","rowCount":2,"recordsAffected":-1}
-            """, "application/x-ndjson"));
+        server.MapPost("/v1/db/telemetry/sql", async (HttpContext context) =>
+        {
+            var request = await context.Request.ReadFromJsonAsync<JsonElement>(context.RequestAborted);
+            if (request.GetProperty("sql").GetString()!.StartsWith("SELECT time", StringComparison.Ordinal))
+                return Results.Text("""
+                    {"type":"meta","columns":["time"]}
+                    {"type":"end","rowCount":0,"recordsAffected":-1}
+                    """, "application/x-ndjson");
+            return Results.Text("""
+                {"type":"meta","columns":["column_name","column_type","data_type"]}
+                ["temperature","field","FLOAT"]
+                ["humidity","field","FLOAT"]
+                ["__iotsharp_ingestion_key","field","STRING"]
+                {"type":"end","rowCount":3,"recordsAffected":-1}
+                """, "application/x-ndjson");
+        });
         server.MapPost("/v1/db/telemetry/sql/batch", async (HttpContext context) =>
         {
             var body = await context.Request.ReadFromJsonAsync<JsonElement>(context.RequestAborted);
@@ -338,20 +353,27 @@ public sealed class SonnetDBStorageTests : IDisposable
         try
         {
             var ids = Enumerable.Range(0, devices).Select(_ => Guid.NewGuid()).ToArray();
-            var batch = Enumerable.Range(0, devices * rounds).Select(index =>
+            var batch = Enumerable.Range(0, Math.Min(640, devices * rounds)).Select(index =>
             {
                 var message = CreatePayload(ids[index % devices], index + 0.5);
+                if (scenario == "alternating" && index / devices % 2 == 1)
+                    message.MsgBody = new() { ["humidity"] = index + 0.5 };
+                message.IsRecoveryReplay = scenario == "replay" && index == 1;
                 message.ts = DateTime.UnixEpoch.AddSeconds(index);
                 message.IngestionKey = $"probe_{index:D4}_" + new string('x', padding);
                 return message;
             }).ToArray();
-            using var recovery = SonnetDbWriteRecovery.Enable(limit.Token);
+            using var recovery = scenario == "unprotected" ? default : SonnetDbWriteRecovery.Enable(limit.Token);
+            using var diagnostics = new SonnetDbWriteWindow();
             foreach (bool grouped in new[] { false, true })
             {
                 limit.Token.ThrowIfCancellationRequested();
                 requests.Clear();
                 var storage = CreateStorage("TelemetryData",
                     $"sonnetdb+{server.Urls.Single()}/telemetry;Protocol=Rest;Timeout=8;RemoteWriteBatchSize=128;RemoteGroupByDevice={grouped}");
+                var reason = !grouped ? "disabled" : scenario is "unprotected" or "replay" ? scenario : "grouped";
+                bool merged = grouped && scenario == "same";
+                var expectedGroups = merged ? devices * windows : batch.Length;
                 var write = storage.StoreTelemetryBatchAsync(batch);
                 if (grouped && incomplete)
                 {
@@ -363,12 +385,23 @@ public sealed class SonnetDBStorageTests : IDisposable
                     var report = await write.WaitAsync(limit.Token);
                     Assert.True(report.IsComplete);
                     Assert.Equal(batch.Length, report.WrittenRows);
-                    Assert.Equal(grouped ? devices * windows : batch.Length, report.BatchCount);
+                    Assert.Equal(expectedGroups, report.BatchCount);
                 }
-                Assert.Equal(grouped ? windows * ((devices + 127) / 128) : (batch.Length + 127) / 128, requests.Count);
+                Assert.Equal(merged ? windows * ((devices + 127) / 128) : (batch.Length + 127) / 128, requests.Count);
                 Assert.All(requests, request => Assert.InRange(request.Length, 1, 128));
                 var statements = requests.SelectMany(s => s).ToArray();
-                Assert.Equal(grouped ? devices * windows : batch.Length, statements.Length);
+                Assert.Equal(expectedGroups, statements.Length);
+                var logger = new WriteLogger();
+                diagnostics.Flush(logger, 30);
+                diagnostics.Flush(logger, 30);
+                var summary = Assert.Single(logger.Messages);
+                Assert.Contains($"over 30s. Configured={grouped} AutoCreate=True Limit=128 Reason={reason} Batches=1", summary);
+                Assert.Contains($"Failed={(grouped && incomplete ? 1 : 0)} Messages={batch.Length} Devices={devices} ", summary);
+                Assert.Contains($"Groups={expectedGroups} Requests={requests.Count} Appends={batch.Length - expectedGroups} ", summary);
+                Assert.Contains($"ColumnChanges={(grouped && scenario == "alternating" ? batch.Length - devices : 0)} ", summary);
+                Assert.Contains($"ByteSplits={(merged ? windows - 1 : 0)} ", summary);
+                Assert.DoesNotContain("probe_", summary);
+                Assert.DoesNotContain(ids[0].ToString("N"), summary);
                 foreach (var id in ids)
                 {
                     var sql = string.Join(" ", statements.Where(s => s.Contains(id.ToString("N"), StringComparison.Ordinal)));
@@ -384,6 +417,42 @@ public sealed class SonnetDBStorageTests : IDisposable
             using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             await server.StopAsync(shutdown.Token);
         }
+    }
+
+    /// <summary>窗口关闭后，异步子任务中已继承的上下文不得继续创建采样集合或上报迟到计数。</summary>
+    [Fact]
+    public async Task RemoteDeviceGrouping_DiagnosticsExpireInInheritedContexts()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var window = new SonnetDbWriteWindow();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task InFlightAsync()
+        {
+            var batch = SonnetDbWriteWindow.BeginBatch(true, true, 128, "grouped");
+            started.TrySetResult();
+            await resume.Task.WaitAsync(timeout.Token);
+            Assert.NotNull(batch);
+            batch.Complete(4, 2, 4, true);
+            Assert.Null(SonnetDbWriteWindow.BeginBatch(true, true, 128, "grouped"));
+        }
+        var pending = InFlightAsync();
+        await started.Task.WaitAsync(timeout.Token);
+        window.Dispose();
+        resume.SetResult();
+        await pending.WaitAsync(timeout.Token);
+        var logger = new WriteLogger();
+        window.Flush(logger, 30);
+        Assert.Empty(logger.Messages);
+    }
+
+    private sealed class WriteLogger : ILogger
+    {
+        internal List<string> Messages { get; } = new();
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception exception,
+            Func<TState, Exception, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     /// <summary>列类型变化时复核当前定义。重放命中写入毫秒内的摄取键后不再进行全表核验。</summary>

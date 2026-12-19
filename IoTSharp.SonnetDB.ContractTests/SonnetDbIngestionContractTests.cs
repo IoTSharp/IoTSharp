@@ -26,6 +26,10 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
     [InlineData("telemetry-smoke")]
     [InlineData("telemetry-ordered")]
     [InlineData("telemetry-grouped")]
+    [InlineData("telemetry-changing-smoke")]
+    [InlineData("telemetry-changing")]
+    [InlineData("telemetry-line-smoke")]
+    [InlineData("telemetry-line")]
     public async Task RemoteTelemetryCatchup(string mode)
         => await RunIsolatedAsync(mode);
 

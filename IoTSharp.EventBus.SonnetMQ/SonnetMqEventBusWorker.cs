@@ -87,7 +87,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
             await started.Task.WaitAsync(TimeSpan.FromMinutes(5), stopPull.Token);
         }
-        var diagnostics = SonnetMqProcessingLog.RunAsync(_logger, _options, _client, stopPull.Token);
+        using var writes = _options.ProcessingDiagnosticsSeconds > 0 && _logger.IsEnabled(LogLevel.Information)
+            ? new SonnetDbWriteWindow() : null;
+        var diagnostics = SonnetMqProcessingLog.RunAsync(_logger, _options, _client, stopPull.Token, writes);
         var workers = SonnetMqEventBusTopics.Subscriptions
             .Select(subscription => ObserveSubscriptionAsync(subscription, stopPull.Token))
             .ToArray();

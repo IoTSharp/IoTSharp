@@ -43,4 +43,8 @@ dotnet test IoTSharp.SonnetDB.ContractTests/IoTSharp.SonnetDB.ContractTests.cspr
 dotnet test IoTSharp.SonnetDB.ContractTests/IoTSharp.SonnetDB.ContractTests.csproj -c Release -p:RunIngestionContracts=true --no-build --filter "FullyQualifiedName~RemoteTelemetryCatchup" --logger "console;verbosity=detailed"
 ```
 
-对照组和分组组分别使用 124 台交错设备、每批 640 条，先预热 2 批，再计时 24 批。起止时间取自预热末批与测试末批的正常确认，包含实际拉取、解码、遥测存储、空绑定缓存与数据库预查、ACK。每个用例另行逐条回读 16,640 个摄取键、时间及业务值。重投、非完整批次、额外记录、位点或内容不符均判失败。合成队列和本机短测不能证明生产持续吞吐，非空规则与字段冲突需结合单独的回归及现场观测。
+两个固定列对照组分别使用 124 台交错设备、每批 640 条，先预热 2 批，再计时 24 批。起止时间取自预热末批与测试末批的正常确认，包含实际拉取、解码、遥测存储、空绑定缓存与数据库预查、ACK。每个用例另行逐条回读 16,640 个摄取键、时间及业务值。重投、非完整批次、额外记录、位点或内容不符均判失败。合成队列和本机短测不能证明生产持续吞吐，非空规则与字段冲突需结合单独的回归及现场观测。
+
+`telemetry-changing` 和 `telemetry-line` 预建 14 个数值字段，设备每次只轮流上报其中一个，保持相同的消息顺序、批次规模、规则预查和最终回读。前者通过实际 SQL 存储写入，后者只在测试进程内使用专用适配器，走一次性回环库的 `/api/v2/write`。每个点附原始毫秒与摄取键，逐行检查其余 13 列为空。小样本分别为 `telemetry-changing-smoke` 和 `telemetry-line-smoke`。
+
+实验适配器只接受指定合成序号和数值，不处理生产输入。它省略通用字段映射及逐语句回执检查，因此测得的是整条实验路径的潜力。HTTP 204 无法提供逐点写入确认，断链时也缺少可追溯的逐点结果。禁止根据此成绩将实验适配器直接注册为生产存储。

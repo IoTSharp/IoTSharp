@@ -37,7 +37,8 @@ internal static class SonnetDbIngestionRunner
     {
         if (args.Length != 3 || !ushort.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var port)
             || port < 1024 || args[2] is not ("smoke" or "single" or "batch"
-                or "telemetry-smoke" or "telemetry-ordered" or "telemetry-grouped")
+                or "telemetry-smoke" or "telemetry-ordered" or "telemetry-grouped"
+                or "telemetry-changing-smoke" or "telemetry-changing" or "telemetry-line-smoke" or "telemetry-line")
             || !Guid.TryParseExact(Environment.GetEnvironmentVariable("IOTSHARP_INGEST_TEST_TOKEN"), "N", out var secret)
             || !Guid.TryParseExact(Environment.GetEnvironmentVariable("IOTSHARP_INGEST_TEST_READER"), "N", out var readOnly)
             || readOnly == secret)

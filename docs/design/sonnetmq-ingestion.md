@@ -45,6 +45,15 @@ ASP.NET Core 宿主中，消费者等待应用启动信号后才派发消息。�
 
 主遥测每批 640 条时，持续完成 4000 条/秒的总预算为 160 毫秒，包含拉取、解码、写库、规则及 ACK。建议先保留原拉取规模并单独比较分组开关，监测每批不同设备数、语句数、请求体大小、队首年龄及死信变化，再评估扩大拉取条数。恢复原顺序时关闭 `RemoteGroupByDevice` 并将 `TelemetryPullBatchSize` 还原为 0。切换前核实未确认的存储和外部副作用。
 
+### 核实分组是否生效
+
+启用 `ProcessingDiagnosticsSeconds` 和 Information 日志后，支持写入诊断的版本每 30 秒输出 `SonnetMQ telemetry writes`。窗口与当前工作器绑定，每批结束时一次汇总。已结束的窗口不会继续收集设备标识，不记录设备、字段、凭据或消息体。
+
+- `Configured`、`AutoCreate`、`Limit` 反映存储连接最终解析值。`Reason=grouped` 表示本批允许合并。其余原因按配置关闭、自动建列关闭、缺少保护、单语句、非列表、数量越界、包含恢复消息、缺键、嵌入式分别为 `disabled`、`auto_create_off`、`unprotected`、`single`、`not_list`、`size`、`replay`、`missing_key`、`embedded`。
+- `Devices` 是每批去重数之和，每批最多统计 1,000 台。`Messages`、`Written`、`Groups`、`Requests` 为已处理消息数、取得行数回执的行数、构造的 INSERT 组数和尝试执行的请求数。`Failed` 是失败批次数。以上均不代替消费 ACK。
+- `Appends` 表示实际追加的行数。`ColumnChanges`、`RowSplits`、`ByteSplits`、`SchemaChanges` 用于区分同设备列变化、行上限、字节切窗和列创建或提升。按 `Requests / Batches` 计算同一批次集合的请求数，避免将相邻窗口的独立耗时样本直接相除。
+- 同一设备轮流只上报一个不同字段时，即使仅有 124 台设备也可能形成 640 组，每 128 组一次请求即为 5 次。按设备数预测合并收益前先看每台设备的列变化和实际追加行数。
+
 ## 未确认批次的启动对账
 
 计划停机时，宿主的停止通知会先阻止新拉取。在途遥测按原顺序完成存储、规则和 ACK，逐条订阅只完成当前消息并确认连续前缀。排空最多 12 秒，宿主的停止期限更短时以较早者为准。容器停止期限应覆盖排空与其他服务清理时间。异常停止、超时和 ACK 响应丢失时，必须核对未确认区间，进程正常退出本身不能证明整批已确认。
