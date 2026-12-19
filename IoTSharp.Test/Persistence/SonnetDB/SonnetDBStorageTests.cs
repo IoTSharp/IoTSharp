@@ -298,10 +298,13 @@ public sealed class SonnetDBStorageTests : IDisposable
     [InlineData(2, 2, false)]
     [InlineData(16, 40, false)]
     [InlineData(16, 40, true)]
+    [InlineData(16, 40, false, 170, 1)]
+    [InlineData(16, 40, false, 400, 2)]
     [InlineData(128, 5, false)]
     [InlineData(320, 2, false)]
     [InlineData(640, 1, false)]
-    public async Task RemoteDeviceGrouping_ValidatesReceiptAndOrder(int devices, int rounds, bool incomplete)
+    public async Task RemoteDeviceGrouping_ValidatesReceiptAndOrder(int devices, int rounds, bool incomplete,
+        int padding = 0, int windows = 1)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(65));
         var builder = WebApplication.CreateSlimBuilder();
@@ -339,7 +342,7 @@ public sealed class SonnetDBStorageTests : IDisposable
             {
                 var message = CreatePayload(ids[index % devices], index + 0.5);
                 message.ts = DateTime.UnixEpoch.AddSeconds(index);
-                message.IngestionKey = $"probe_{index:D4}_";
+                message.IngestionKey = $"probe_{index:D4}_" + new string('x', padding);
                 return message;
             }).ToArray();
             using var recovery = SonnetDbWriteRecovery.Enable(limit.Token);
@@ -360,16 +363,16 @@ public sealed class SonnetDBStorageTests : IDisposable
                     var report = await write.WaitAsync(limit.Token);
                     Assert.True(report.IsComplete);
                     Assert.Equal(batch.Length, report.WrittenRows);
-                    Assert.Equal(grouped ? devices : batch.Length, report.BatchCount);
+                    Assert.Equal(grouped ? devices * windows : batch.Length, report.BatchCount);
                 }
-                Assert.Equal(((grouped ? devices : batch.Length) + 127) / 128, requests.Count);
+                Assert.Equal(grouped ? windows * ((devices + 127) / 128) : (batch.Length + 127) / 128, requests.Count);
                 Assert.All(requests, request => Assert.InRange(request.Length, 1, 128));
                 var statements = requests.SelectMany(s => s).ToArray();
-                Assert.Equal(grouped ? devices : batch.Length, statements.Length);
+                Assert.Equal(grouped ? devices * windows : batch.Length, statements.Length);
                 foreach (var id in ids)
                 {
                     var sql = string.Join(" ", statements.Where(s => s.Contains(id.ToString("N"), StringComparison.Ordinal)));
-                    var keys = System.Text.RegularExpressions.Regex.Matches(sql, @"probe_\d{4}_",
+                    var keys = System.Text.RegularExpressions.Regex.Matches(sql, @"probe_\d{4}_x*",
                         System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)).Select(m => m.Value);
                     Assert.Equal(batch.Where(m => m.DeviceId == id).Select(m => m.IngestionKey), keys);
                 }

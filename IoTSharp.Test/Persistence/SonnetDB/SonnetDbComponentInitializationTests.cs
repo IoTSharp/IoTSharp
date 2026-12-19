@@ -527,14 +527,17 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             => Task.FromResult(new TelemetryBatchStoreResult(false, [], messages.Count));
     }
 
-    /// <summary>验证 SonnetMQ_ConfirmsCompletedTelemetryWithoutReplayingWritesOrSkippingAnOffset 对应的测试场景。</summary>
+    /// <summary>验证正常与停止期间的 ACK 丢包只重试确认。宿主提前取消时不能确认尚未完成规则的批次。</summary>
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
     [InlineData(true, true, false)]
     [InlineData(false, false, true)]
+    [InlineData(false, false, false, true)]
+    [InlineData(true, true, false, true)]
+    [InlineData(false, false, false, true, true)]
     public async Task SonnetMQ_ConfirmsCompletedTelemetryWithoutReplayingWritesOrSkippingAnOffset(
-        bool failFirstAck, bool commitBeforeLostResponse, bool offsetGap)
+        bool failFirstAck, bool commitBeforeLostResponse, bool offsetGap, bool stopDuringRules = false, bool abort = false)
     {
         using var observations = ObserveDeliveries(out var counts);
         const string topic = "iotsharp.services.datastream.telemetrydata";
@@ -559,6 +562,7 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         var releaseRules = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var startedRules = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var pullsBeforeAck = 0;
+        var totalPulls = 0;
         var serverNextOffset = offsetGap ? 9L : 10L;
         var firstPull = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var acknowledgements = new ConcurrentQueue<(long Offset, int BatchWrites, int RuleCalls)>();
@@ -577,7 +581,8 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         }));
         broker.MapPost("/v1/db/events/mq/{topic}/pull", (string topic) =>
         {
-            // 根据当前测试条件选择对应的验证路径。
+            if (topic == messages[0].topic)
+                Interlocked.Increment(ref totalPulls);
             if (topic == messages[0].topic && !acknowledgementCompleted.Task.IsCompleted)
             {
                 Interlocked.Increment(ref pullsBeforeAck);
@@ -634,7 +639,7 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             options.RunRules = async (_, _, _) =>
             {
                 startedRules.TrySetResult();
-                await releaseRules.Task;
+                await releaseRules.Task.WaitAsync(SonnetDbWriteRecovery.DispatchToken);
                 Interlocked.Increment(ref ruleCalls);
             };
             options.RunRules += (_, _, _) =>
@@ -667,8 +672,28 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             await startedRules.Task.WaitAsync(timeout.Token);
             Assert.Empty(acknowledgements);
             Assert.Equal(0, Volatile.Read(ref ruleCalls));
+            using var hostDeadline = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            var stopping = stopDuringRules ? worker.StopAsync(hostDeadline.Token) : null;
+            if (abort)
+            {
+                hostDeadline.Cancel();
+                await stopping!.WaitAsync(timeout.Token);
+                await worker.ExecuteTask!.WaitAsync(timeout.Token);
+                Assert.Equal(1, Volatile.Read(ref totalPulls));
+                Assert.Equal(1, storage.BatchWrites);
+                Assert.Equal(0, Volatile.Read(ref ruleCalls));
+                Assert.Empty(acknowledgements);
+                Assert.Equal(10L, Volatile.Read(ref serverNextOffset));
+                Assert.Empty(counts);
+                return;
+            }
             releaseRules.TrySetResult();
             await acknowledgementCompleted.Task.WaitAsync(timeout.Token);
+            if (stopping != null)
+            {
+                await stopping.WaitAsync(timeout.Token);
+                Assert.Equal(1, Volatile.Read(ref totalPulls));
+            }
             // 模拟服务端先提交位点再回包。等待消费者收到成功结果后再取消工作线程。
             for (int attempt = 0; attempt < 50 && counts.GetValueOrDefault("completed") == 0; attempt++)
                 await Task.Delay(20, timeout.Token);
@@ -731,6 +756,10 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
     [InlineData("roundedInteger")]
     [InlineData("exactInteger")]
     [InlineData("lateMount")]
+    [InlineData("preview")]
+    [InlineData("previewMissing")]
+    [InlineData("previewRules")]
+    [InlineData("previewAbsentGroup")]
     public async Task SonnetMQ_AuditedRestart_VerifiesEntireWindowBeforeAck(string scenario)
     {
         const string topic = "iotsharp.services.datastream.telemetrydata";
@@ -744,6 +773,7 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         };
         var storage = new SonnetDBStorage(NullLogger<SonnetDBStorage>.Instance, Options.Create(settings));
         var windowSize = scenario == "singleOverBudget" ? 1 : 2;
+        var preview = scenario.StartsWith("preview", StringComparison.Ordinal);
         using var startup = new CancellationTokenSource();
         var lifetime = new TestStartupLifetime(startup.Token);
         var checks = 0;
@@ -753,7 +783,7 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             opt.HasNoTelemetryRulesAsync = messages =>
             {
                 checks++;
-                return Task.FromResult(scenario != "rules" && messages.Count == windowSize);
+                return Task.FromResult(scenario is not ("rules" or "previewRules") && messages.Count == windowSize);
             };
             opt.RunRules = (_, _, _) => { effects++; return Task.CompletedTask; };
         }, services =>
@@ -763,6 +793,13 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             services.AddSingleton<IStorage>(storage);
             services.Configure<SonnetMqEventBusOptions>(o =>
             {
+                if (preview)
+                {
+                    o.PauseTelemetryConsumption = true;
+                    o.TelemetryPreviewOffset = 0;
+                    o.TelemetryPreviewCount = windowSize;
+                    return;
+                }
                 o.TelemetryReconcileStartOffset = scenario == "offset" ? 1 : 0;
                 o.TelemetryReconcileCount = windowSize;
                 if (scenario is "byteBudget" or "singleOverBudget")
@@ -770,6 +807,8 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             });
         });
         var client = provider.GetRequiredService<SndbMqClient>();
+        if (preview && scenario != "previewAbsentGroup")
+            Assert.Equal(0, await client.EnsureConsumerGroupAsync(topic, "iotsharp", token));
         for (var i = 0; i < 3; i++)
         {
             var message = new PlayloadData
@@ -781,7 +820,7 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
                 message.MsgBody["temperature"] = scenario == "exactInteger" ? 22L : 9_007_199_254_740_993L;
             var bytes = scenario == "malformed" && i == 1 ? "{"u8.ToArray() : Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(message));
             await client.PublishAsync(topic, bytes, cancellationToken: token);
-            if (i == 2 || i == 1 && scenario == "missing")
+            if (i == 2 || i == 1 && scenario is "missing" or "previewMissing")
                 continue;
             message.IngestionKey = $"sonnetmq:telemetry:{topic}:{i}";
             if (i == 1 && scenario == "timestamp")
@@ -812,20 +851,26 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             for (int i = 0; i < 100; i++)
             {
                 var status = await health.CheckHealthAsync(c => c.Tags.Contains("ready"), token);
-                if (status.Status == HealthStatus.Unhealthy || counts.GetValueOrDefault("completed") > 0)
+                if (preview ? status.Entries["SonnetMQ subscriptions"].Description?.Contains("核验预览", StringComparison.Ordinal) == true
+                    : status.Status == HealthStatus.Unhealthy || counts.GetValueOrDefault("completed") > 0)
                     break;
                 await Task.Delay(50, token);
             }
             var final = await health.CheckHealthAsync(c => c.Tags.Contains("ready"), token);
             Assert.Equal(success ? HealthStatus.Healthy : HealthStatus.Unhealthy, final.Status);
+            if (preview)
+                Assert.Contains(scenario == "preview" ? "核验预览通过" : "核验预览未通过",
+                    final.Entries["SonnetMQ subscriptions"].Description);
             Assert.Equal(success ? 3 : 0, (await client.GetStatsAsync(topic, token)).ConsumerOffsets.GetValueOrDefault("iotsharp"));
             Assert.Equal(success ? 2 : 0, counts.GetValueOrDefault("reconciled"));
             Assert.Equal(success ? 1 : 0, counts.GetValueOrDefault("completed"));
             Assert.Equal(success ? 2 : 0, effects);
-            Assert.Equal(success ? 2 : scenario == "rules" ? 1 : 0, checks);
+            Assert.Equal(success ? 2 : scenario is "rules" or "preview" or "previewRules" ? 1 : 0, checks);
+            if (scenario == "previewAbsentGroup")
+                Assert.False((await client.GetStatsAsync(topic, token)).ConsumerOffsets.ContainsKey("iotsharp"));
             Assert.Equal(0, (await client.GetStatsAsync(topic + ".dlq", token)).NextOffset);
             var rows = await storage.LoadTelemetryAsync(device, "temperature", start, start.AddSeconds(4), TimeSpan.Zero, Aggregate.None);
-            Assert.Equal(success ? 3 : scenario == "missing" ? 1 : 2, rows.Count);
+            Assert.Equal(success ? 3 : scenario is "missing" or "previewMissing" ? 1 : 2, rows.Count);
         }
         finally
         {
@@ -835,11 +880,11 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
     }
 
     /// <summary>模拟宿主先注册后台服务、后构建规则管线并发出启动信号。</summary>
-    private sealed class TestStartupLifetime(CancellationToken started) : IHostApplicationLifetime
+    private sealed class TestStartupLifetime(CancellationToken started, CancellationToken stopping = default) : IHostApplicationLifetime
     {
         public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CancellationToken ApplicationStarted { get { Waiting.TrySetResult(); return started; } }
-        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopping => stopping;
         public CancellationToken ApplicationStopped => CancellationToken.None;
         public void StopApplication() => throw new InvalidOperationException();
     }
@@ -1030,6 +1075,74 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         });
         listener.Start();
         return listener;
+    }
+
+    /// <summary>单个自定义处理器可能已替换默认空委托，不能通过调用数判定内置管线。</summary>
+    [Fact]
+    public void SonnetMQ_RuleCheck_DoesNotOverrideExistingHandler()
+    {
+        var options = new EventBusOption { RunRules = (_, _, _) => Task.CompletedTask };
+        options.ConfigureTelemetryRuleCheck((_, _, _) => Task.CompletedTask,
+            _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException());
+        Assert.Null(options.HasNoTelemetryRulesAsync);
+        Assert.Null(options.SelectTelemetryRuleMessagesAsync);
+    }
+
+    /// <summary>混合批次仅筛选规则派发，存储和 ACK 仍覆盖全部消息。预查中追加处理器时须恢复全部回调。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SonnetMQ_MixedRules_FilterOnlyRuleCallbacksAndRespectPipelineChanges(bool changePipeline)
+    {
+        const string topic = "iotsharp.services.datastream.telemetrydata";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var token = timeout.Token;
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var storage = new RecordingTelemetryStorage();
+        var calls = new ConcurrentQueue<(Guid Device, EventType Kind)>();
+        var extra = 0;
+        var checks = 0;
+        var metrics = new ConcurrentQueue<(string Mode, string Reason, long Count)>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, source) =>
+        {
+            if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing" && instrument.Name == "rules.precheck.messages")
+                source.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+            metrics.Enqueue(((string)tags[0].Value!, (string)tags[1].Value!, count)));
+        listener.Start();
+        await using var provider = CreateConsumer(storage, 0, options =>
+        {
+            EventBusOption.RunRulesEventHander builtIn = (id, _, kind) =>
+            {
+                calls.Enqueue((id, kind));
+                return Task.CompletedTask;
+            };
+            options.ConfigureTelemetryRuleCheck(builtIn, _ => throw new InvalidOperationException("不应重复整批判断"), messages =>
+            {
+                checks++;
+                if (changePipeline)
+                    options.RunRules += (_, _, _) => { extra++; return Task.CompletedTask; };
+                IReadOnlyCollection<PlayloadData> selected = messages.Where(m => m.DeviceId != other).ToArray();
+                return Task.FromResult((selected, "binding"));
+            });
+            options.RunRules += builtIn;
+        });
+        var client = provider.GetRequiredService<SndbMqClient>();
+        var devices = new[] { a, other, b, a, other };
+        foreach (var id in devices)
+            await client.PublishAsync(topic, Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(
+                new PlayloadData { DeviceId = id, MsgBody = new() { ["value"] = 42 } })), cancellationToken: token);
+        await ConsumeAsync(provider, topic, devices.Length, token);
+        Assert.Equal(devices, Assert.Single(storage.Batches).Select(m => m.DeviceId));
+        Assert.Equal(1, checks);
+        var dispatched = changePipeline ? devices : new[] { a, b, a };
+        Assert.Equal(dispatched.SelectMany(id => new[] { (id, EventType.Telemetry), (id, EventType.TelemetryArray) }), calls);
+        Assert.Equal(changePipeline ? 10 : 0, extra);
+        Assert.Equal(changePipeline ? ("all", "pipeline_changed", 5L) : ("partial", "binding", 3L), Assert.Single(metrics));
     }
 
     /// <summary>设备 B 先结束时也不能越过仍在执行的 A。任一设备失败后等待在途规则，不确认或重放整批。</summary>
@@ -1252,9 +1365,46 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         }
     }
 
+    /// <summary>宿主先发出停止信号时，属性订阅只确认已经完成的首条，保留同一拉取批次内的剩余消息。</summary>
+    [Fact]
+    public async Task SonnetMQ_ApplicationStopping_DrainsOnlyCompletedAttributePrefix()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var stopping = new CancellationTokenSource();
+        var token = deadline.Token;
+        const string topic = "iotsharp.services.datastream.attributedata";
+        var subscriber = new FailingAttributeSubscriber { OnFirst = stopping.Cancel };
+        await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0, register: services =>
+        {
+            services.AddSingleton<ISubscriber>(subscriber);
+            services.AddSingleton<IHostApplicationLifetime>(new TestStartupLifetime(new CancellationToken(true), stopping.Token));
+        });
+        var client = provider.GetRequiredService<SndbMqClient>();
+        var payload = Encoding.UTF8.GetBytes(JsonObjectSerializer.Serialize(
+            new PlayloadData { DeviceId = Guid.NewGuid(), MsgBody = new() { ["value"] = 1 } }));
+        await client.PublishAsync(topic, payload, cancellationToken: token);
+        await client.PublishAsync(topic, payload, cancellationToken: token);
+        var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>());
+        await worker.StartAsync(token);
+        try
+        {
+            await worker.ExecuteTask!.WaitAsync(token);
+            Assert.Single(subscriber.Attempts);
+            var stats = await client.GetStatsAsync(topic, token);
+            Assert.Equal(1, stats.ConsumerOffsets["iotsharp"]);
+            Assert.Equal(2, stats.NextOffset);
+        }
+        finally
+        {
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await worker.StopAsync(shutdown.Token);
+        }
+    }
+
     /// <summary>集中验证 FailingAttributeSubscriber 相关的测试行为。</summary>
     private sealed class FailingAttributeSubscriber : ISubscriber
     {
+        internal Action? OnFirst { get; init; }
         internal readonly ConcurrentQueue<DateTime> Attempts = new();
         internal readonly TaskCompletionSource FailureReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1262,7 +1412,8 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         public Task StoreAttributeData(PlayloadData msg)
         {
             Attempts.Enqueue(msg.ts);
-            // 根据当前测试条件选择对应的验证路径。
+            if (Attempts.Count == 1)
+                OnFirst?.Invoke();
             if (Attempts.Count == 2)
             {
                 FailureReached.TrySetResult();

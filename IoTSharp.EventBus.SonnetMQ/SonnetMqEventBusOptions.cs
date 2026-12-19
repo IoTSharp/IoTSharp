@@ -10,6 +10,12 @@ public sealed class SonnetMqEventBusOptions
     /// <summary>维护启动时暂停主遥测及恢复订阅，保留队列和消费位点。不能与启动对账同时使用。</summary>
     public bool PauseTelemetryConsumption { get; set; }
 
+    /// <summary>仅在维护暂停时预览主队列已登记消费组的下一位点。只核验，不产生 ACK。</summary>
+    public long? TelemetryPreviewOffset { get; set; }
+
+    /// <summary>暂停预览的连续消息数，须与预览起点配套，最多 1000 条。</summary>
+    public int TelemetryPreviewCount { get; set; }
+
     /// <summary>仅供已审核的主遥测未确认区间使用，起点包含在内。默认不启用。</summary>
     public long? TelemetryReconcileStartOffset { get; set; }
 

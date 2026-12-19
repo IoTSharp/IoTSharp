@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Data.Common;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -13,6 +14,7 @@ using IoTSharp.Data.SonnetDB;
 using IoTSharp.FlowRuleEngine;
 using IoTSharp.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -37,7 +39,9 @@ public sealed class SonnetDbFlowRuleProcessorTests
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton<IDataBaseModelBuilderOptions>(new SonnetDbModelBuilderOptions());
-            services.AddDbContext<ApplicationDbContext>(o => o.UseSonnetDB($"Data Source={Path.Combine(root.FullName, "db")}"));
+            var delay = new RuleQueryDelay();
+            services.AddDbContext<ApplicationDbContext>(o => o.UseSonnetDB($"Data Source={Path.Combine(root.FullName, "db")}")
+                .AddInterceptors(delay));
             var settings = new AppSettings
             {
                 CachingUseIn = CachingUseIn.SonnetDB,
@@ -62,6 +66,19 @@ public sealed class SonnetDbFlowRuleProcessorTests
             // 首次执行可能包含 EF 模型及查询编译，先预热再检查限时路径。
             _ = await processor.HasNoTelemetryRulesAsync([first]);
             Assert.True(await processor.HasNoTelemetryRulesAsync([first]), "单设备空绑定");
+            // 对账不接受超时后的空结果。普通分发允许一次整批复查，连续超时必须完整保留原批。
+            delay.Remaining = 1;
+            Assert.False(await processor.HasNoTelemetryRulesAsync([first]));
+            Assert.Equal(0, delay.Remaining);
+            delay.Remaining = 1;
+            Assert.Empty((await processor.SelectTelemetryRuleMessagesAsync([first])).Messages);
+            Assert.Equal(0, delay.Remaining);
+            delay.Remaining = 3;
+            var timeout = await processor.SelectTelemetryRuleMessagesAsync([first]);
+            Assert.Same(first, Assert.Single(timeout.Messages));
+            Assert.Equal("timeout", timeout.Reason);
+            Assert.Equal(1, delay.Remaining);
+            delay.Remaining = 0;
             var batch = Enumerable.Repeat(first, 513)
                 .Concat(Enumerable.Range(0, 512).Select(_ => new PlayloadData { DeviceId = Guid.NewGuid() }))
                 .ToArray();
@@ -83,21 +100,54 @@ public sealed class SonnetDbFlowRuleProcessorTests
             db.DeviceRules.Add(Bind(last, EventType.TelemetryArray));
             await db.SaveChangesAsync(stop.Token);
             Assert.False(await processor.HasNoTelemetryRulesAsync(batch));
+            var bound = await processor.SelectTelemetryRuleMessagesAsync(batch);
+            Assert.Equal("binding", bound.Reason);
+            Assert.Same(batch[^1], Assert.Single(bound.Messages));
 
+            var arrayDevice = batch[^1];
             batch[^1] = new PlayloadData { DeviceId = Guid.NewGuid() };
             Assert.True(await processor.HasNoTelemetryRulesAsync(batch), "尾块设备更换");
             factory.GetCachingProvider("CachingUseIn-SonnetDB").Set(
                 $"ruleid_{batch[^1].DeviceId}_Telemetry", new[] { Guid.NewGuid() }, TimeSpan.FromMinutes(1));
             Assert.False(await processor.HasNoTelemetryRulesAsync(batch));
+            Assert.Same(batch[^1], Assert.Single((await processor.SelectTelemetryRuleMessagesAsync(batch)).Messages));
+
+            // 首尾分别只在缓存或数据库命中。保留重复消息，移除无关设备且不改变顺序。
+            var repeated = new PlayloadData { DeviceId = batch[^1].DeviceId };
+            var mixed = await processor.SelectTelemetryRuleMessagesAsync([batch[^1], first, arrayDevice, first, repeated]);
+            Assert.Equal("cache_and_binding", mixed.Reason);
+            Assert.Equal(new[] { batch[^1], arrayDevice, repeated }, mixed.Messages);
+            var invalid = new[] { first, new PlayloadData { DeviceId = Guid.Empty }, arrayDevice };
+            Assert.Same(invalid, (await processor.SelectTelemetryRuleMessagesAsync(invalid)).Messages);
 
             stop.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processor.HasNoTelemetryRulesAsync([first]));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => processor.SelectTelemetryRuleMessagesAsync([first]));
         }
         finally
         {
             if (root.Exists && root.Parent?.FullName == Path.TrimEndingDirectorySeparator(Path.GetTempPath())
                 && root.Name.StartsWith("iotsharp-rule-check-", StringComparison.Ordinal) && root.LinkTarget == null)
                 root.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>只延迟指定次数的测试读取。预查令牌提前取消时模拟一次真实的数据库查询超时。</summary>
+    private sealed class RuleQueryDelay : DbCommandInterceptor
+    {
+        public int Remaining { get; set; }
+
+        /// <inheritdoc />
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Remaining > 0)
+            {
+                Remaining--;
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+            }
+            return result;
         }
     }
 

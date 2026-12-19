@@ -176,7 +176,7 @@ namespace IoTSharp.Storage
             }
         }
 
-        /// <summary>按输入顺序写入遥测，合并连续且列相同的记录，保留设备原始时间戳。</summary>
+        /// <summary>默认合并连续同列记录。受保护的主队列可按设备合并，保留每台设备的原始顺序和时间戳。</summary>
         /// <param name="messages">按入队位点排列的遥测。</param>
         /// <returns>批次计数以及明确写入成功的行数。</returns>
         public Task<SonnetDbTelemetryBatchWriteReport> StoreTelemetryBatchAsync(IEnumerable<PlayloadData> messages)
@@ -277,12 +277,23 @@ namespace IoTSharp.Storage
                     }
 
                     writable.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Field.Name, right.Field.Name));
-                    long rowBytes = byDevice == null ? 0 : EstimateStatementBytes(measurement, writable);
-                    if (pendingBytes + rowBytes > GroupingWindowBytes)
-                        await FlushPendingAsync().ConfigureAwait(false);
                     var group = byDevice != null ? byDevice.GetValueOrDefault(message.DeviceId)
                         : pending.Count == 0 ? null : pending[^1];
-                    if (schemaChanged || group == null || !group.CanAppend(measurement, writable))
+                    var append = !schemaChanged && group != null && group.CanAppend(measurement, writable);
+                    long rowBytes = 0;
+                    if (byDevice != null)
+                    {
+                        rowBytes = EstimateStatementBytes(measurement, writable, append);
+                        if (pendingBytes + rowBytes > GroupingWindowBytes)
+                        {
+                            await FlushPendingAsync().ConfigureAwait(false);
+                            // 切窗后首行必须重新计入列名，不能沿用上个窗口的语句组。
+                            if (append)
+                                rowBytes = EstimateStatementBytes(measurement, writable, false);
+                            append = false;
+                        }
+                    }
+                    if (!append)
                     {
                         if (schemaChanged || (byDevice == null && pending.Count == statementLimit))
                         {
@@ -300,7 +311,7 @@ namespace IoTSharp.Storage
                     {
                         values[index] = writable[index].Value;
                     }
-                    group.Rows.Add(new BatchWriteRow(message.ts, values));
+                    group!.Rows.Add(new BatchWriteRow(message.ts, values));
                     pendingBytes += rowBytes;
 
                     if (schemaChanged)
@@ -1234,13 +1245,13 @@ namespace IoTSharp.Storage
             }
         }
 
-        /// <summary>按单行语句保守估算合并窗口，计入列名和字符串转义。单条超大消息仍独立交给原通道。</summary>
-        private static long EstimateStatementBytes(string measurement, List<FieldWrite> fields)
+        /// <summary>每个 INSERT 只计一次测量和列名。每行仍预留时间、数值、分隔符和字符串转义空间。</summary>
+        private static long EstimateStatementBytes(string measurement, List<FieldWrite> fields, bool append)
         {
-            long bytes = 96L + 6L * measurement.Length;
+            long bytes = append ? 48L : 96L + 6L * measurement.Length;
             foreach (var field in fields)
             {
-                bytes += 64L + 6L * field.Field.Name.Length;
+                bytes += append ? 64L : 64L + 6L * field.Field.Name.Length;
                 if (field.Value is string text)
                     bytes += 6L * text.Length;
             }

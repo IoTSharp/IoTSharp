@@ -28,6 +28,7 @@ namespace IoTSharp.FlowRuleEngine
     public class FlowRuleProcessor
     {
         private sealed record CachedFlowRule(FlowRule Rule, List<Flow> Flows);
+        private static readonly TimeSpan RuleLookupLimit = TimeSpan.FromSeconds(30);
 
         private readonly IServiceScopeFactory _scopeFactor;
         private readonly ILogger<FlowRuleProcessor> _logger;
@@ -133,7 +134,6 @@ namespace IoTSharp.FlowRuleEngine
         internal static async Task<T> ReadRuleLookupAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken)
         {
             var started = Stopwatch.GetTimestamp();
-            var limit = TimeSpan.FromSeconds(30);
             const int maxAttempts = 12;
             for (int attempt = 0; attempt < maxAttempts; attempt++)
             {
@@ -146,41 +146,65 @@ namespace IoTSharp.FlowRuleEngine
                     || SonnetDbWriteRecovery.WasRejected(ex)))
                 {
                     var delay = TimeSpan.FromMilliseconds(Math.Min(4000, 50 << attempt));
-                    if (Stopwatch.GetElapsedTime(started) + delay >= limit)
+                    if (Stopwatch.GetElapsedTime(started) + delay >= RuleLookupLimit)
                         throw;
                     SonnetMqProcessingMetrics.RecordRuleLookupRetry();
                     await Task.Delay(delay, cancellationToken);
-                    if (Stopwatch.GetElapsedTime(started) >= limit)
+                    if (Stopwatch.GetElapsedTime(started) >= RuleLookupLimit)
                         throw;
                 }
             }
             throw new InvalidOperationException("规则读取未返回结果。");
         }
 
-        /// <summary>分块核对本批设备的规则缓存和绑定。准入拒绝时先退避复查，避免立即放大为逐条查询。</summary>
+        /// <summary>对账只接受整批明确无规则的结论，超时、缓存命中或任一设备有绑定均拒绝跳过。</summary>
         /// <param name="messages">已经写入的当前遥测批次。</param>
         /// <returns>双方均确认无规则时返回 true，结果仅供当前批次使用。</returns>
         public async Task<bool> HasNoTelemetryRulesAsync(IReadOnlyCollection<PlayloadData> messages)
+            => messages.Count > 0 && (await LookupTelemetryRulesAsync(messages, retryTimeout: false)).Messages.Count == 0;
+
+        /// <summary>普通分发只保留缓存或数据库命中的设备。未完成核验时返回原批次，绝不沿用上批结论。</summary>
+        /// <param name="messages">已经持久化的有序消息或连续前缀。</param>
+        /// <returns>待分发的原始消息以及固定诊断原因。</returns>
+        internal Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)> SelectTelemetryRuleMessagesAsync(
+            IReadOnlyCollection<PlayloadData> messages) => LookupTelemetryRulesAsync(messages, retryTimeout: true);
+
+        /// <summary>只重试规则执行前的预查。普通分发可在首次超时后复查一次，避免短暂抖动引发整批逐条读取。</summary>
+        private async Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)> LookupTelemetryRulesAsync(
+            IReadOnlyCollection<PlayloadData> messages, bool retryTimeout)
         {
             var stop = SonnetDbWriteRecovery.DispatchToken;
+            var started = Stopwatch.GetTimestamp();
             try
             {
-                return await ReadRuleLookupAsync(() => CheckBatchAsync(messages, stop), stop);
+                return await ReadRuleLookupAsync(async () =>
+                {
+                    var result = await CheckBatchAsync(messages, stop);
+                    if (!retryTimeout || result.Reason != "timeout" || Stopwatch.GetElapsedTime(started) >= RuleLookupLimit)
+                        return result;
+                    retryTimeout = false;
+                    await Task.Delay(50, stop);
+                    if (Stopwatch.GetElapsedTime(started) >= RuleLookupLimit)
+                        return result;
+                    SonnetMqProcessingMetrics.RecordRulePrecheck("retry", "timeout", messages.Count);
+                    return await CheckBatchAsync(messages, stop);
+                }, stop);
             }
             catch (Exception ex) when (!stop.IsCancellationRequested)
             {
                 _logger.LogDebug(ex, "遥测批次规则检查未完成，恢复逐条查询。");
-                return false;
+                return (messages, "lookup_error");
             }
         }
 
-        /// <summary>单轮预查共享一秒期限，只有每个键和每个设备均核对完成时才允许跳过规则。</summary>
-        private async Task<bool> CheckBatchAsync(IReadOnlyCollection<PlayloadData> messages, CancellationToken stop)
+        /// <summary>一轮共用一秒期限，全部核验完成后才能排除无绑定设备。任一事件命中都保留该设备的两类调用。</summary>
+        private async Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)> CheckBatchAsync(
+            IReadOnlyCollection<PlayloadData> messages, CancellationToken stop)
         {
             if (_caching is not SonnetDbEasyCachingProvider { Database: SndbKvClient cache }
                 || messages.Count is 0 or > 16384)
             {
-                return false;
+                return (messages, "unsupported");
             }
 
             var started = Stopwatch.GetTimestamp();
@@ -192,9 +216,10 @@ namespace IoTSharp.FlowRuleEngine
                 deadline.Token.ThrowIfCancellationRequested();
                 var devices = messages.Select(message => message.DeviceId).Distinct().ToArray();
                 if (devices.Length == 0 || devices.Contains(Guid.Empty))
-                    return false;
+                    return (messages, "invalid_device");
 
                 // 单次读取最多 1024 个键。所有分块共用一个检查时限，不跨批保留无绑定结论。
+                var matched = new HashSet<Guid>();
                 const int devicesPerRead = 512;
                 foreach (var group in System.Linq.Enumerable.Chunk(devices, devicesPerRead))
                 {
@@ -207,12 +232,20 @@ namespace IoTSharp.FlowRuleEngine
                     }
                     var cachedRules = await cache.GetManyAsync(
                         _setting.CachingUseSonnetDBKeyspace, _setting.CachingUseSonnetDBNamespace, keys, deadline.Token);
-                    if (cachedRules.Count != keys.Length ||
-                        keys.Any(key => !cachedRules.TryGetValue(key, out var entry) || entry != null))
-                        return false;
+                    if (cachedRules.Count != keys.Length)
+                        return (messages, "incomplete_cache");
+                    for (int i = 0; i < group.Length; i++)
+                    {
+                        if (!cachedRules.TryGetValue(keys[2 * i], out var obj)
+                            || !cachedRules.TryGetValue(keys[2 * i + 1], out var array))
+                            return (messages, "incomplete_cache");
+                        if (obj != null || array != null)
+                            matched.Add(group[i]);
+                    }
                 }
 
                 deadline.Token.ThrowIfCancellationRequested();
+                bool cacheHit = matched.Count > 0, bindingHit = false;
                 using var scope = _scopeFactor.CreateScope();
                 var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
                 // 空绑定表只需一次查询。存在其他设备的绑定时，按本批设备进一步确认。
@@ -221,17 +254,34 @@ namespace IoTSharp.FlowRuleEngine
                     foreach (var group in System.Linq.Enumerable.Chunk(devices, devicesPerRead))
                     {
                         deadline.Token.ThrowIfCancellationRequested();
-                        if (await context.DeviceRules.AnyAsync(rule => group.Contains(rule.Device.Id)
-                            && (rule.FlowRule.MountType == EventType.Telemetry || rule.FlowRule.MountType == EventType.TelemetryArray),
-                            deadline.Token))
-                            return false;
+                        var bound = await context.DeviceRules
+                            .Where(rule => group.Contains(rule.Device.Id)
+                                && (rule.FlowRule.MountType == EventType.Telemetry || rule.FlowRule.MountType == EventType.TelemetryArray))
+                            .Select(rule => rule.Device.Id).Distinct().ToArrayAsync(deadline.Token);
+                        if (bound.Length > 0 && bound.Except(group).Any())
+                            return (messages, "invalid_binding");
+                        bindingHit |= bound.Length > 0;
+                        matched.UnionWith(bound);
                     }
                 }
-                return !deadline.IsCancellationRequested && Stopwatch.GetElapsedTime(started) < timeLimit;
+                IReadOnlyCollection<PlayloadData> selected = matched.Count == 0 ? Array.Empty<PlayloadData>()
+                    : matched.Count == devices.Length ? messages
+                    : messages.Where(message => matched.Contains(message.DeviceId)).ToArray();
+                stop.ThrowIfCancellationRequested();
+                if (deadline.IsCancellationRequested || Stopwatch.GetElapsedTime(started) >= timeLimit)
+                    return (messages, "timeout");
+                var reason = (cacheHit, bindingHit) switch
+                {
+                    (true, true) => "cache_and_binding",
+                    (true, false) => "cache",
+                    (false, true) => "binding",
+                    _ => "empty"
+                };
+                return (selected, reason);
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !stop.IsCancellationRequested)
             {
-                return false;
+                return (messages, "timeout");
             }
         }
 

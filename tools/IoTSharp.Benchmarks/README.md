@@ -32,3 +32,15 @@ dotnet run -c Release --project tools/IoTSharp.Benchmarks -- --coap-load --uri c
 - 压测 runner 通过真实 UDP CoAP POST 写入平台推荐 route。
 - `--block-size` 可调小以覆盖 Blockwise 分片压力。
 - payload 字典会交给事件总线，不做对象池复用；只池化或复用不会逃逸的临时结构，避免压测优化破坏业务所有权。
+
+## SonnetMQ 遥测追赶回环验证
+
+在仓库根目录使用同一配置构建客户端和联调项目。联调项目引用本机 `D:\source\SonnetDB`，自动建立临时目录、随机凭据与回环端口，结束后回收实例。先用 2 台设备、4 条一批的用例验证链路，再运行完整对照。
+
+```powershell
+dotnet build tools/IoTSharp.Benchmarks/IoTSharp.Benchmarks.csproj -c Release
+dotnet test IoTSharp.SonnetDB.ContractTests/IoTSharp.SonnetDB.ContractTests.csproj -c Release -p:RunIngestionContracts=true --filter "FullyQualifiedName~RemoteTelemetryCatchup&DisplayName~smoke"
+dotnet test IoTSharp.SonnetDB.ContractTests/IoTSharp.SonnetDB.ContractTests.csproj -c Release -p:RunIngestionContracts=true --no-build --filter "FullyQualifiedName~RemoteTelemetryCatchup" --logger "console;verbosity=detailed"
+```
+
+对照组和分组组分别使用 124 台交错设备、每批 640 条，先预热 2 批，再计时 24 批。起止时间取自预热末批与测试末批的正常确认，包含实际拉取、解码、遥测存储、空绑定缓存与数据库预查、ACK。每个用例另行逐条回读 16,640 个摄取键、时间及业务值。重投、非完整批次、额外记录、位点或内容不符均判失败。合成队列和本机短测不能证明生产持续吞吐，非空规则与字段冲突需结合单独的回归及现场观测。

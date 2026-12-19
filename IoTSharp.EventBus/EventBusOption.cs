@@ -21,7 +21,8 @@ namespace IoTSharp.EventBus
 
         public delegate Task RunRulesEventHander(Guid devid, object obj, EventType mountType);
 
-        public RunRulesEventHander RunRules = (_, _, _) => Task.CompletedTask;
+        private static readonly RunRulesEventHander DefaultHandler = (_, _, _) => Task.CompletedTask;
+        public RunRulesEventHander RunRules = DefaultHandler;
 
         /// <summary>SonnetMQ 在遥测存储确认后允许同时执行规则的设备数。默认串行，最大 16。</summary>
         public int TelemetryRuleConcurrency { get; set; } = 1;
@@ -29,7 +30,41 @@ namespace IoTSharp.EventBus
         /// <summary>检查当前遥测批次能否省略内置规则查找。</summary>
         public Func<IReadOnlyCollection<PlayloadData>, Task<bool>>? HasNoTelemetryRulesAsync { get; set; }
 
-        /// <summary>可选的逐点回执写入器。默认为空，保持已发布的 5.2.0 遥测写入路径。</summary>
+        /// <summary>普通分发使用的批内筛选。启动对账仍只接受整批无规则的判断。</summary>
+        internal Func<IReadOnlyCollection<PlayloadData>, Task<IReadOnlyCollection<PlayloadData>>>? SelectTelemetryRuleMessagesAsync { get; private set; }
+
+        /// <summary>仅为内置规则处理器注册预查。自定义处理器不受数据库绑定约束，不能套用此筛选。</summary>
+        /// <param name="handler">宿主即将追加的内置处理器。</param>
+        /// <param name="noRules">启动对账所需的严格空绑定检查。</param>
+        /// <param name="select">返回需要按原顺序分发的消息和诊断原因。</param>
+        internal void ConfigureTelemetryRuleCheck(RunRulesEventHander handler,
+            Func<IReadOnlyCollection<PlayloadData>, Task<bool>> noRules,
+            Func<IReadOnlyCollection<PlayloadData>, Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)>> select)
+        {
+            if (RunRules != DefaultHandler || HasNoTelemetryRulesAsync != null)
+                return;
+
+            var pipeline = DefaultHandler + handler;
+            Func<IReadOnlyCollection<PlayloadData>, Task<bool>> check = async messages => RunRules == pipeline
+                && await noRules(messages) && RunRules == pipeline;
+            HasNoTelemetryRulesAsync = check;
+            SelectTelemetryRuleMessagesAsync = async messages =>
+            {
+                if (RunRules == pipeline && HasNoTelemetryRulesAsync == check)
+                {
+                    var (selected, reason) = await select(messages);
+                    if (RunRules == pipeline && HasNoTelemetryRulesAsync == check)
+                    {
+                        var mode = selected.Count == 0 ? "skip" : selected.Count == messages.Count ? "all" : "partial";
+                        SonnetMqProcessingMetrics.RecordRulePrecheck(mode, reason, selected.Count == 0 ? messages.Count : selected.Count);
+                        return selected;
+                    }
+                }
+                SonnetMqProcessingMetrics.RecordRulePrecheck("all", "pipeline_changed", messages.Count);
+                return messages;
+            };
+        }
+
 #pragma warning restore CS8618 // 在退出构造函数时，不可为 null 的字段必须包含非 null 值。请考虑声明为可以为 null。
     }
 }

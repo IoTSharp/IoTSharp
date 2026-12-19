@@ -7,6 +7,14 @@ internal sealed class SonnetMqSubscriptionHealth : IHealthCheck
 {
     private readonly HashSet<string> _halted = new(StringComparer.Ordinal);
     private bool _telemetryPaused;
+    private string _preview = string.Empty;
+
+    /// <summary>预览结果仅说明当前快照的检查状态，不能使暂停的订阅转为就绪。</summary>
+    internal void ReportPreview(bool verified)
+    {
+        lock (_halted)
+            _preview = verified ? "核验预览通过，尚未确认。" : "核验预览未通过，保留原位点。";
+    }
 
     /// <summary>启动时即标记维护暂停，避免首次就绪探测误报可消费。</summary>
     internal void PauseTelemetry()
@@ -36,7 +44,7 @@ internal sealed class SonnetMqSubscriptionHealth : IHealthCheck
             var halted = _halted.Count == 0
                 ? string.Empty
                 : $"SonnetMQ 订阅异常停止，请先核对未确认批次。{string.Join(", ", _halted)}";
-            return Task.FromResult(HealthCheckResult.Unhealthy(paused + halted));
+            return Task.FromResult(HealthCheckResult.Unhealthy(paused + _preview + halted));
         }
     }
 }

@@ -7,6 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="IoTSharp" />
     <InternalsVisibleTo Include="IoTSharp.Test" />
     <PackageReference Include="EasyCaching.Core" />
   </ItemGroup>

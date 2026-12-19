@@ -359,6 +359,8 @@ namespace IoTSharp
                             options.TelemetryBatchMaxBytes = Configuration.GetValue<int>("SonnetMQ:TelemetryBatchMaxBytes");
                             options.TelemetryPullBatchSize = Math.Clamp(Configuration.GetValue<int>("SonnetMQ:TelemetryPullBatchSize"), 0, 1000);
                             options.PauseTelemetryConsumption = Configuration.GetValue<bool>("SonnetMQ:PauseTelemetryConsumption");
+                            options.TelemetryPreviewOffset = Configuration.GetValue<long?>("SonnetMQ:TelemetryPreviewOffset");
+                            options.TelemetryPreviewCount = Configuration.GetValue<int>("SonnetMQ:TelemetryPreviewCount");
                             options.TelemetryReconcileStartOffset = Configuration.GetValue<long?>("SonnetMQ:TelemetryReconcileStartOffset");
                             options.TelemetryReconcileCount = Configuration.GetValue<int>("SonnetMQ:TelemetryReconcileCount");
                         });
@@ -507,13 +509,9 @@ namespace IoTSharp
                 var frp = app.ApplicationServices.GetService<FlowRuleProcessor>();
                 EventBusOption.RunRulesEventHander handler = frp.RunRules;
                 if (settings.EventBus == EventBusFramework.SonnetMQ
-                    && Configuration.GetValue<bool>("SonnetMQ:CheckEmptyRulesByBatch")
-                    && opt.RunRules.GetInvocationList().Length == 1)
+                    && Configuration.GetValue<bool>("SonnetMQ:CheckEmptyRulesByBatch"))
                 {
-                    var builtInPipeline = opt.RunRules + handler;
-                    opt.HasNoTelemetryRulesAsync = async messages => opt.RunRules == builtInPipeline
-                        && await frp.HasNoTelemetryRulesAsync(messages)
-                        && opt.RunRules == builtInPipeline;
+                    opt.ConfigureTelemetryRuleCheck(handler, frp.HasNoTelemetryRulesAsync, frp.SelectTelemetryRuleMessagesAsync);
                 }
                 return handler;
             });

@@ -19,6 +19,18 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
     [InlineData("single")]
     [InlineData("batch")]
     public async Task RemoteAttributesAndAudit(string mode)
+        => await RunIsolatedAsync(mode);
+
+    /// <summary>独立实例上比较相同设备交错顺序下的两种写法，合成吞吐只作诊断。</summary>
+    [Theory]
+    [InlineData("telemetry-smoke")]
+    [InlineData("telemetry-ordered")]
+    [InlineData("telemetry-grouped")]
+    public async Task RemoteTelemetryCatchup(string mode)
+        => await RunIsolatedAsync(mode);
+
+    /// <summary>每个用例创建专属回环服务、身份和目录，结束后关闭服务并删除合成数据。</summary>
+    private async Task RunIsolatedAsync(string mode)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(145));
         var root = Directory.CreateTempSubdirectory("iotsharp-ingest-contract-");

@@ -19,6 +19,15 @@ internal static class SonnetMqProcessingMetrics
     internal static readonly Histogram<double> AttributeQueueAge = Create("attribute.queue_age");
     private static readonly Counter<long> Deliveries = Meter.CreateCounter<long>("delivery.messages", "{message}");
     private static readonly Counter<long> RuleLookupRetries = Meter.CreateCounter<long>("rules.lookup.retries", "{retry}");
+    private static readonly Counter<long> RulePrecheck = Meter.CreateCounter<long>("rules.precheck.messages", "{message}");
+
+    /// <summary>按批记录筛选后的分发量、整批跳过量或超时复查量。只接受固定分类，不携带设备和位点。</summary>
+    internal static void RecordRulePrecheck(string mode, string reason, int count)
+    {
+        if (count > 0 && RulePrecheck.Enabled)
+            RulePrecheck.Add(count, new KeyValuePair<string, object>("mode", mode),
+                new KeyValuePair<string, object>("reason", reason));
+    }
 
     /// <summary>只读规则查询重试不计入队列重投和正常完成量。</summary>
     internal static void RecordRuleLookupRetry() => RuleLookupRetries.Add(1);

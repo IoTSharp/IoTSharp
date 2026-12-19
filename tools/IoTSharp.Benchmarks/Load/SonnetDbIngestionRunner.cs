@@ -36,7 +36,8 @@ internal static class SonnetDbIngestionRunner
     internal static async Task<int> RunAsync(string[] args)
     {
         if (args.Length != 3 || !ushort.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var port)
-            || port < 1024 || args[2] is not ("smoke" or "single" or "batch")
+            || port < 1024 || args[2] is not ("smoke" or "single" or "batch"
+                or "telemetry-smoke" or "telemetry-ordered" or "telemetry-grouped")
             || !Guid.TryParseExact(Environment.GetEnvironmentVariable("IOTSHARP_INGEST_TEST_TOKEN"), "N", out var secret)
             || !Guid.TryParseExact(Environment.GetEnvironmentVariable("IOTSHARP_INGEST_TEST_READER"), "N", out var readOnly)
             || readOnly == secret)
@@ -47,6 +48,8 @@ internal static class SonnetDbIngestionRunner
         string database = $"ingest_{Guid.NewGuid():N}";
         string Connection(string url) => $"Data Source=sonnetdb+{url}/{database};Token={secret:N};Timeout=12;Protocol=rest";
         var direct = Connection(endpoint);
+        if (args[2].StartsWith("telemetry-", StringComparison.Ordinal))
+            return await TelemetryCatchupProbe.RunAsync(direct, Telemetry, args[2], token);
         var settings = new AppSettings
         {
             EventBus = EventBusFramework.SonnetMQ, EventBusMQ = EventBusMQ.SonnetMQ,

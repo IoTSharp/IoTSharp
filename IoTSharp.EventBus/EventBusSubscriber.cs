@@ -268,12 +268,20 @@ namespace IoTSharp.EventBus
         private async Task RunStoredTelemetryBatchRulesAsync(IReadOnlyCollection<PlayloadData> messages)
         {
             var hasNoRules = _eventBusOption.HasNoTelemetryRulesAsync;
-            if (hasNoRules != null)
+            var select = _eventBusOption.SelectTelemetryRuleMessagesAsync;
+            if (select != null || hasNoRules != null)
             {
                 using var check = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryRuleCheck);
                 try
                 {
-                    if (await hasNoRules(messages))
+                    if (select != null)
+                    {
+                        messages = await select(messages);
+                        SonnetDbWriteRecovery.DispatchToken.ThrowIfCancellationRequested();
+                        if (messages.Count == 0)
+                            return;
+                    }
+                    else if (await hasNoRules!(messages))
                         return;
                 }
                 catch (Exception ex) when (SonnetDbWriteRecovery.IsTransientDatabaseError(ex)

@@ -20,6 +20,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
     private readonly ILogger<SonnetMqEventBusWorker> _logger;
     private readonly SonnetMqEventBusOptions _options;
     private readonly IHostApplicationLifetime? _lifetime;
+    private readonly CancellationTokenSource _drainDeadline = new();
+    private int _draining;
 
     public SonnetMqEventBusWorker(
         SndbMqClient client,
@@ -32,6 +34,11 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         _lifetime = lifetime;
         _scopeFactory = scopeFactory;
         _options = options.Value;
+        if (_options.TelemetryPreviewOffset is long preview
+            ? !_options.PauseTelemetryConsumption || preview < 0 || _options.TelemetryPreviewCount is < 1 or > 1000
+                || preview > long.MaxValue - _options.TelemetryPreviewCount
+            : _options.TelemetryPreviewCount != 0)
+            throw new InvalidOperationException("遥测核验预览需要暂停消费、非负起点和 1 至 1000 条消息。");
         if (_options.PauseTelemetryConsumption &&
             (_options.TelemetryReconcileStartOffset.HasValue || _options.TelemetryReconcileCount != 0))
             throw new InvalidOperationException("暂停遥测消费与启动对账不能同时启用。");
@@ -44,19 +51,45 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         _logger = logger;
     }
 
+    /// <summary>宿主通知和服务停止共用首个停止时间，后续信号不能延长排空期限。</summary>
+    private void BeginDrain()
+    {
+        if (Interlocked.Exchange(ref _draining, 1) == 0)
+            _drainDeadline.CancelAfter(TimeSpan.FromSeconds(12));
+    }
+
+    /// <summary>立即停止新拉取，允许在途批次按原路径完成。宿主先到期时同步中断排空。</summary>
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        BeginDrain();
+        using var abort = cancellationToken.Register(_drainDeadline.Cancel);
+        await base.StopAsync(_drainDeadline.Token);
+    }
+
+    /// <inheritdoc />
+    public override void Dispose()
+    {
+        base.Dispose();
+        if (!_drainDeadline.IsCancellationRequested)
+            _drainDeadline.Cancel();
+        _drainDeadline.Dispose();
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        using var stopPull = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _lifetime?.ApplicationStopping ?? default);
+        using var drain = stopPull.Token.Register(BeginDrain);
         // ASP.NET Core 在 Startup.Configure 中挂接规则处理器。后台服务可能先启动，
         // 在宿主就绪之前不能读取消息，否则会使用未初始化的规则委托或直接拒绝启动对账。
         if (_lifetime is { } lifetime && !lifetime.ApplicationStarted.IsCancellationRequested)
         {
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
-            await started.Task.WaitAsync(TimeSpan.FromMinutes(5), stoppingToken);
+            await started.Task.WaitAsync(TimeSpan.FromMinutes(5), stopPull.Token);
         }
-        var diagnostics = SonnetMqProcessingLog.RunAsync(_logger, _options, _client, stoppingToken);
+        var diagnostics = SonnetMqProcessingLog.RunAsync(_logger, _options, _client, stopPull.Token);
         var workers = SonnetMqEventBusTopics.Subscriptions
-            .Select(subscription => ObserveSubscriptionAsync(subscription, stoppingToken))
+            .Select(subscription => ObserveSubscriptionAsync(subscription, stopPull.Token))
             .ToArray();
 
         await Task.WhenAll(workers.Append(diagnostics));
@@ -65,17 +98,23 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
     /// <summary>单个订阅退出时立即标记就绪状态，避免其余长驻任务掩盖停止。禁止自动重放未确认消息。</summary>
     private async Task ObserveSubscriptionAsync(SonnetMqSubscription subscription, CancellationToken stoppingToken)
     {
-        // 在读取消费组或拉取消息前退出，避免主队列和恢复队列中的未核实消息产生任何副作用。
+        // 暂停时不进入订阅循环。显式请求预览时只检查主队列，恢复主题保持原位。
         if (_options.PauseTelemetryConsumption &&
             subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery)
         {
             _logger.LogWarning("SonnetMQ 已按配置主动暂停订阅 {Kind}，保留原消费位点。", subscription.Kind);
+            if (subscription.Kind == SonnetMqEventKinds.TelemetryData && _options.TelemetryPreviewOffset is long start)
+                await PreviewTelemetryAsync(subscription, start, stoppingToken);
             return;
         }
 
         try
         {
-            await RunSubscriptionWorkerAsync(subscription, stoppingToken);
+            await RunSubscriptionWorkerAsync(subscription, stoppingToken, _drainDeadline.Token);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // 退避中的取消也会从异常处理块传到此处，保留未确认位点。
         }
         finally
         {
@@ -84,7 +123,74 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         }
     }
 
-    private async Task RunSubscriptionWorkerAsync(SonnetMqSubscription subscription, CancellationToken stoppingToken)
+    /// <summary>暂停期间只读检查指定连续区间。不创建消费组，不进入消息分发或确认路径。</summary>
+    private async Task PreviewTelemetryAsync(SonnetMqSubscription subscription, long start, CancellationToken stop)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(TimeSpan.FromSeconds(90));
+        var token = deadline.Token;
+        var count = _options.TelemetryPreviewCount;
+        string stage = "position";
+        try
+        {
+            async Task CheckOffsetAsync()
+            {
+                var stats = await _client.GetStatsAsync(subscription.Topic, token);
+                if (!stats.ConsumerOffsets.TryGetValue(_options.ConsumerGroup, out var next) || next != start
+                    || stats.NextOffset < start + count || stats.MessageCount < 0 || stats.MessageCount > stats.NextOffset
+                    || stats.NextOffset - stats.MessageCount > start)
+                    throw new InvalidDataException();
+            }
+
+            await CheckOffsetAsync();
+            stage = "input";
+            var messages = await _client.PullAsync(subscription.Topic, _options.ConsumerGroup, count, token);
+            if (messages.Count != count || _options.TelemetryBatchMaxBytes > 0
+                && messages.Sum(m => (long)m.Payload.Length) > _options.TelemetryBatchMaxBytes)
+                throw new InvalidDataException();
+            var payloads = new PlayloadData[count];
+            for (int i = 0; i < count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var message = messages[i];
+                if (message.Offset != start + i || message.Topic != subscription.Topic
+                    || message.Payload is not { Length: > 0 and <= 1048576 })
+                    throw new InvalidDataException();
+                using var json = JsonDocument.Parse(message.Payload);
+                if (!json.RootElement.TryGetProperty("ts", out var time) || !time.TryGetDateTime(out _))
+                    throw new InvalidDataException();
+                payloads[i] = ReadTelemetryData(subscription, message);
+            }
+            stage = "pipeline";
+            using var scope = _scopeFactory.CreateScope();
+            var services = scope.ServiceProvider;
+            using var recovery = SonnetDbWriteRecovery.Enable(token);
+            if (services.GetRequiredService<ISubscriber>() is not SonnetMqSubscriber
+                || services.GetService<SonnetDbReceiptWriter>() != null
+                || services.GetRequiredService<IStorage>() is not SonnetDBStorage storage
+                || services.GetRequiredService<EventBusOption>().HasNoTelemetryRulesAsync is not { } noRules)
+                throw new InvalidOperationException();
+            stage = "storage";
+            if (!await storage.VerifyStoredBatchAsync(payloads, token))
+                throw new InvalidDataException();
+            stage = "rules";
+            if (!await noRules(payloads))
+                throw new InvalidDataException();
+            stage = "position_after";
+            await CheckOffsetAsync();
+            _options.Health.ReportPreview(true);
+            _logger.LogWarning("SonnetMQ preview verified start={Start} count={Count} rules=empty ack=none", start, count);
+        }
+        catch (Exception) when (!stop.IsCancellationRequested)
+        {
+            _options.Health.ReportPreview(false);
+            _logger.LogWarning("SonnetMQ preview incomplete start={Start} count={Count} stage={Stage} ack=none", start, count, stage);
+        }
+    }
+
+    /// <summary>停止拉取后只收尾已有派发和正常产生的待确认位点。排空期限不授权确认未知结果。</summary>
+    private async Task RunSubscriptionWorkerAsync(SonnetMqSubscription subscription, CancellationToken stopPull,
+        CancellationToken stoppingToken)
     {
         int recoveryDelaySeconds = 1;
         var progress = new SubscriptionProgress();
@@ -113,12 +219,12 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                     progress.ActiveMessages = null;
                 }
 
-                if (progress.Halted)
+                if (progress.Halted || stopPull.IsCancellationRequested)
                     return;
 
                 if (orderedData && progress.NextOffset is null)
                 {
-                    var stats = await _client.GetStatsAsync(subscription.Topic, stoppingToken);
+                    var stats = await _client.GetStatsAsync(subscription.Topic, stopPull);
                     progress.NextOffset = stats.ConsumerOffsets.GetValueOrDefault(
                         _options.ConsumerGroup, stats.NextOffset - stats.MessageCount);
                     if (progress.ConflictOffset is long rejected && progress.NextOffset != rejected
@@ -130,12 +236,14 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                     }
                 }
 
-                bool processed = await PullAndDispatchAsync(subscription, progress, stoppingToken);
+                stopPull.ThrowIfCancellationRequested();
+                bool processed = await PullAndDispatchAsync(subscription, progress, stopPull, stoppingToken);
                 recoveryDelaySeconds = 1;
                 if (!processed)
-                    await Task.Delay(Math.Max(1, _options.IdleDelayMilliseconds), stoppingToken);
+                    await Task.Delay(Math.Max(1, _options.IdleDelayMilliseconds), stopPull);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested
+                || stopPull.IsCancellationRequested && !progress.DeliveryActive && !confirming)
             {
                 break;
             }
@@ -151,7 +259,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                         "SonnetMQ recovery message remains parked after a partial write. Topic={Topic}, offset={Offset}.",
                         subscription.Topic,
                         progress.DispatchOffset);
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(5, recoveryDelaySeconds)), stoppingToken);
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(5, recoveryDelaySeconds)), stopPull);
                     recoveryDelaySeconds = Math.Min(30, recoveryDelaySeconds * 2);
                 }
                 else if (subscription.Kind == SonnetMqEventKinds.TelemetryData
@@ -190,7 +298,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                     subscription.Topic,
                     SonnetDbWriteRecovery.Required,
                     recoveryDelaySeconds);
-                await Task.Delay(TimeSpan.FromSeconds(recoveryDelaySeconds), stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(recoveryDelaySeconds), stopPull);
                 recoveryDelaySeconds = Math.Min(30, recoveryDelaySeconds * 2);
             }
             catch (Exception ex)
@@ -205,7 +313,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 if (!progress.DeliveryActive)
                 {
                     _logger.LogWarning(ex, "SonnetMQ pull or queue inspection failed. No message was rejected. topic={Topic}.", subscription.Topic);
-                    await Task.Delay(250, stoppingToken);
+                    await Task.Delay(250, stopPull);
                     continue;
                 }
 
@@ -215,7 +323,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
     }
 
     private async Task<bool> PullAndDispatchAsync(
-        SonnetMqSubscription subscription, SubscriptionProgress progress, CancellationToken cancellationToken)
+        SonnetMqSubscription subscription, SubscriptionProgress progress, CancellationToken stopPull, CancellationToken cancellationToken)
     {
         IReadOnlyList<SndbMqMessage> messages;
         int limit = subscription.Kind == SonnetMqEventKinds.TelemetryData && _options.TelemetryPullBatchSize > 0
@@ -247,8 +355,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 _options.ConsumerGroup,
                 // 重投期间只取冲突消息，不重复解码整批尚未处理的后缀。
                 retryingConflict ? 1 : Math.Min(limit, progress.PullLimit),
-                cancellationToken);
+                stopPull);
         }
+        stopPull.ThrowIfCancellationRequested();
         if (progress.NextOffset is long expected && IsOrderedData(subscription))
         {
             progress.DispatchOffset = expected;
@@ -300,7 +409,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         if (subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery)
             await DispatchTelemetryBatchAsync(subscription, messages, progress, verifyStored, cancellationToken);
         else
-            await DispatchMessagesIndividuallyAsync(subscription, messages, progress, cancellationToken);
+            await DispatchMessagesIndividuallyAsync(subscription, messages, progress, stopPull, cancellationToken);
 
         return true;
     }
@@ -336,6 +445,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         SonnetMqSubscription subscription,
         IReadOnlyList<SndbMqMessage> messages,
         SubscriptionProgress progress,
+        CancellationToken stopPull,
         CancellationToken cancellationToken)
     {
         bool isData = subscription.Kind == SonnetMqEventKinds.AttributeData;
@@ -379,6 +489,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             }
 
             progress.Complete(message.Offset);
+            // 逐条型订阅只排空当前消息。大批属性无需等到整批结束才能确认已完成的连续前缀。
+            if (stopPull.IsCancellationRequested)
+                return;
         }
     }
 
