@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -1505,18 +1506,16 @@ namespace IoTSharp.Controllers
             var latestReceivedAtByTask = receiptRows
                 .GroupBy(receipt => receipt.TaskId)
                 .ToDictionary(group => group.Key, group => group.Max(item => item.ReceivedAt));
-            var successfulConfigurationReceipts = await _context.EdgeTaskReceipts
-                .Where(receipt => ids.Contains(receipt.Task.GatewayId)
-                    && !receipt.Deleted
-                    && receipt.Status == EdgeTaskStatus.Succeeded
-                    && receipt.Task.TaskType == EdgeTaskType.ConfigPullRequest)
-                .Select(receipt => new
-                {
-                    GatewayId = receipt.Task.GatewayId,
-                    receipt.Task.Parameters,
-                    receipt.ReceivedAt
-                })
-                .ToListAsync();
+            var appliedAssignments = assignments
+                .Where(assignment => assignment.AppliedConfigurationVersion.HasValue
+                    && !string.IsNullOrWhiteSpace(assignment.AppliedConfigurationHash))
+                .ToList();
+            var successfulAppliedReceipts = appliedAssignments.Count == 0
+                ? []
+                : await ReadSuccessfulAppliedConfigurationReceiptsAsync(appliedAssignments, cancellationToken: default);
+            var successfulAppliedReceivedAtByGateway = successfulAppliedReceipts
+                .GroupBy(receipt => receipt.GatewayId)
+                .ToDictionary(group => group.Key, group => group.Max(item => item.ReceivedAt));
 
             return ids.ToDictionary(
                 gatewayId => gatewayId,
@@ -1528,18 +1527,61 @@ namespace IoTSharp.Controllers
                         && latestReceivedAtByTask.TryGetValue(taskId, out var latestReceivedAt)
                         ? latestReceivedAt
                         : (DateTime?)null;
-                    var appliedReceivedAt = assignment?.AppliedConfigurationVersion is { } appliedVersion
-                        && !string.IsNullOrWhiteSpace(assignment.AppliedConfigurationHash)
-                        ? successfulConfigurationReceipts
-                            .Where(receipt => receipt.GatewayId == gatewayId
-                                && receipt.Parameters.Contains($"\"configurationVersion\":{appliedVersion}")
-                                && receipt.Parameters.Contains(assignment.AppliedConfigurationHash))
-                            .OrderByDescending(receipt => receipt.ReceivedAt)
-                            .Select(receipt => (DateTime?)receipt.ReceivedAt)
-                            .FirstOrDefault()
+                    var appliedReceivedAt = successfulAppliedReceivedAtByGateway.TryGetValue(gatewayId, out var appliedReceivedAtValue)
+                        ? appliedReceivedAtValue
                         : (DateTime?)null;
                     return ToEdgeCollectionVersionStatusDto(gatewayId, assignment?.EdgeNodeId ?? edgeNodeId, assignment, appliedReceivedAt, lastPublishReceivedAt);
                 });
+        }
+
+        private async Task<List<(Guid GatewayId, DateTime ReceivedAt)>> ReadSuccessfulAppliedConfigurationReceiptsAsync(
+            IReadOnlyCollection<EdgeCollectionAssignment> assignments,
+            CancellationToken cancellationToken)
+        {
+            var parameter = Expression.Parameter(typeof(EdgeTask), "task");
+            Expression predicateBody = Expression.Constant(false);
+            var gatewayProperty = Expression.Property(parameter, nameof(EdgeTask.GatewayId));
+            var deletedProperty = Expression.Property(parameter, nameof(EdgeTask.Deleted));
+            var taskTypeProperty = Expression.Property(parameter, nameof(EdgeTask.TaskType));
+            var parametersProperty = Expression.Property(parameter, nameof(EdgeTask.Parameters));
+            var containsMethod = typeof(string).GetMethod(nameof(string.Contains), [typeof(string)])!;
+
+            foreach (var assignment in assignments)
+            {
+                var versionToken = $"\"configurationVersion\":{assignment.AppliedConfigurationVersion!.Value}";
+                var gatewayMatch = Expression.Equal(gatewayProperty, Expression.Constant(assignment.GatewayId));
+                var notDeleted = Expression.Equal(deletedProperty, Expression.Constant(false));
+                var configTask = Expression.Equal(taskTypeProperty, Expression.Constant(EdgeTaskType.ConfigPullRequest));
+                var versionMatch = Expression.Call(parametersProperty, containsMethod, Expression.Constant(versionToken));
+                var hashMatch = Expression.Call(parametersProperty, containsMethod, Expression.Constant(assignment.AppliedConfigurationHash));
+                var clause = Expression.AndAlso(
+                    gatewayMatch,
+                    Expression.AndAlso(notDeleted, Expression.AndAlso(configTask, Expression.AndAlso(versionMatch, hashMatch))));
+                predicateBody = Expression.OrElse(predicateBody, clause);
+            }
+
+            var predicate = Expression.Lambda<Func<EdgeTask, bool>>(predicateBody, parameter);
+            var matchingTasks = await _context.EdgeTasks
+                .Where(predicate)
+                .Select(task => new { task.Id, task.GatewayId })
+                .ToListAsync(cancellationToken);
+            if (matchingTasks.Count == 0)
+            {
+                return [];
+            }
+
+            var gatewayByTaskId = matchingTasks.ToDictionary(task => task.Id, task => task.GatewayId);
+            var matchingTaskIds = matchingTasks.Select(task => task.Id).ToArray();
+            var receipts = await _context.EdgeTaskReceipts
+                .Where(receipt => matchingTaskIds.Contains(receipt.TaskId)
+                    && !receipt.Deleted
+                    && receipt.Status == EdgeTaskStatus.Succeeded)
+                .Select(receipt => new { receipt.TaskId, receipt.ReceivedAt })
+                .ToListAsync(cancellationToken);
+            return receipts
+                .Where(receipt => gatewayByTaskId.ContainsKey(receipt.TaskId))
+                .Select(receipt => (gatewayByTaskId[receipt.TaskId], receipt.ReceivedAt))
+                .ToList();
         }
 
         /// <summary>
