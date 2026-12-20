@@ -102,7 +102,6 @@ namespace IoTSharp.Storage
                         {
                             _logger.LogError($"{ex.Key} {ex.Value} {JsonObjectSerializer.Serialize(msg.MsgBody[ex.Key])}");
                         });
-                        _logger.LogInformation($"新增({msg.DeviceId})遥测数据更新最新信息{ret}");
                         result = ret > 0;
                     }
                 }
@@ -158,7 +157,6 @@ namespace IoTSharp.Storage
                 }
 
                 var ret = await dbContext.SaveChangesAsync();
-                _logger.LogInformation($"批量新增遥测数据完成, 消息{messages.Count}条, 数据{telemetries.Count}条, 更新{ret}条");
                 return new TelemetryBatchStoreResult(ret > 0 || telemetries.Count == 0, telemetries, messages.Count);
             }
             catch (Exception ex)

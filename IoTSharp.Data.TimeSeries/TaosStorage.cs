@@ -218,9 +218,7 @@ namespace IoTSharp.Storage
 
                 if (_taos.State != System.Data.ConnectionState.Open) _taos.Open();
                 var cmd = _taos.CreateCommand($"INSERT INTO {string.Join("\r\n", lst)}");
-                _logger.LogInformation(cmd.CommandText);
-                int dt = await cmd.ExecuteNonQueryAsync();
-                _logger.LogInformation($"数据入库完成,共数据{lst.Count}条，写入{dt}条");
+                await cmd.ExecuteNonQueryAsync();
             }
             catch (TaosException ex)
             {

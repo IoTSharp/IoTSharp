@@ -161,7 +161,6 @@ namespace IoTSharp.Storage
                     RefreshSchema(connection, measurement);
                 }
 
-                _logger.LogInformation("SonnetDB telemetry write completed. DeviceId={DeviceId}, Measurement={Measurement}, Count={Count}", msg.DeviceId, measurement, written);
                 return Task.FromResult((written == 1 && skipped == 0, telemetries));
             }
             catch (Exception ex) when (SonnetDbWriteRecovery.IsEnabled && written > 0

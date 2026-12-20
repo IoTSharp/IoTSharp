@@ -135,7 +135,6 @@ namespace IoTSharp.Storage
                                      });
                     await db.Set<TelemetryData>().AddRangeAsync(lst);
                     await db.SaveChangesAsync();
-                    _logger.LogInformation($"新增({msg.DeviceId})遥测数据1");
                 }
             }
             catch (Exception ex)
@@ -154,7 +153,6 @@ namespace IoTSharp.Storage
                         {
                             _logger.LogError(ex.Value, $"{ex.Key} {ex.Value.Message} {ex.Value.InnerException?.Message}");
                         });
-                        _logger.LogInformation($"新增({msg.DeviceId})遥测数据更新最新信息{result1.ret}");
                         result = true;
                     }
                 }

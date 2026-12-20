@@ -627,8 +627,6 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
 
                 progress.Reconciled = true;
                 progress.Complete(messages[^1].Offset);
-                _logger.LogInformation("主遥测已逐项核对存储和无规则条件，等待队列确认。起点 {Start}，条数 {Count}。",
-                    messages[0].Offset, decoded);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {

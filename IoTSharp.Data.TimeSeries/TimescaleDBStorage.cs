@@ -114,7 +114,6 @@ namespace IoTSharp.Storage
                         {
                             _logger.LogError($"{ex.Key} {ex.Value} {JsonObjectSerializer.Serialize(msg.MsgBody[ex.Key])}");
                         });
-                        _logger.LogInformation($"新增({msg.DeviceId})遥测数据更新最新信息{ret}");
                         result = ret > 0;
                     }
                 }

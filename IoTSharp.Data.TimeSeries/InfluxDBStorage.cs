@@ -175,7 +175,6 @@ from(bucket: ""{_bucket}"")
             {
                 sb.AppendLine(@$"|> yield()");
             }
-            _logger.LogInformation(sb.ToString());
             var v = query.QueryAsync(sb.ToString());
             _taospool.Return(_taos);
             return FluxToDtoAsync(v);
@@ -240,8 +239,6 @@ from(bucket: ""{_bucket}"")
                 var writeApi = _taos.GetWriteApiAsync();
                 await writeApi.WritePointsAsync(lst);
                 _taospool.Return(_taos);
-                _logger.LogInformation($"数据入库完成,共数据{lst.Count}条");
-
             }
             catch (Exception ex)
             {

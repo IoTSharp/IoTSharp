@@ -81,7 +81,6 @@ namespace IoTSharp.EventBus
                             {
                                 _logger.LogError($"{ex.Key} {ex.Value} {JsonObjectSerializer.Serialize(msg.MsgBody[ex.Key])}");
                             });
-                            _logger.LogInformation("更新{DeviceName}({DeviceId})属性数据结果{Rows}", device.Name, device.Id, result2.ret);
                             if (_event != EventType.None)
                             {
                                 using var timing = SonnetMqProcessingMetrics.Measure(_event == EventType.Attribute ? SonnetMqProcessingMetrics.AttributeRules : null);

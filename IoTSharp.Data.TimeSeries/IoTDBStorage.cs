@@ -214,7 +214,6 @@ namespace IoTSharp.Storage
                     sb.AppendLine($@" group by ([{begin:yyyy-MM-ddTHH:mm:ss.fff+00:00}, {end:yyyy-MM-ddTHH:mm:ss.fff+00:00}),{(long)every.TotalMilliseconds}ms)");
                 }
 
-                _logger.LogInformation(sb.ToString());
                 var query = await _session.ExecuteQueryStatementAsync(sb.ToString());
                 while (query.HasNext())
                 {
@@ -347,8 +346,7 @@ namespace IoTSharp.Storage
                     }
                 });
                 var record = new RowRecord(msg.ts, values, memas, dataTypes);
-                var okCount = await _session.InsertRecordAsync(device, record);
-                _logger.LogInformation($"数据入库完成，准备写入{values.Count}条数据，实际写入{okCount}条");
+                await _session.InsertRecordAsync(device, record);
                 result = true;
             }
             catch (Exception ex)
