@@ -209,10 +209,176 @@ namespace IoTSharp.Services
         /// <param name="cancellationToken">请求取消令牌。</param>
         /// <returns>存在未终结配置任务时返回 true。</returns>
         internal Task<bool> HasConfigurationInFlightAsync(Guid gatewayId, CancellationToken cancellationToken = default)
-            => _context.EdgeTasks.AnyAsync(task => task.GatewayId == gatewayId && !task.Deleted
+            => HasConfigurationInFlightCoreAsync(gatewayId, cancellationToken);
+
+        /// <summary>
+        /// 回收已经超过过期时间但仍停留在活动态的配置任务，避免它们永久阻塞后续配置发布。
+        /// </summary>
+        /// <param name="gatewayId">Gateway 设备标识。</param>
+        /// <param name="now">用于判断过期的 UTC 时间。</param>
+        /// <param name="cancellationToken">请求取消令牌。</param>
+        /// <returns>本次转为超时的任务数量。</returns>
+        internal async Task<int> ExpireConfigurationTasksAsync(
+            Guid gatewayId,
+            DateTime now,
+            CancellationToken cancellationToken = default)
+        {
+            var tasks = await _context.EdgeTasks
+                .Where(task => task.GatewayId == gatewayId
+                    && !task.Deleted
+                    && task.TaskType == EdgeTaskType.ConfigPullRequest
+                    && task.ExpireAt != null
+                    && task.ExpireAt <= now
+                    && (task.Status == EdgeTaskStatus.Pending
+                        || task.Status == EdgeTaskStatus.Sent
+                        || task.Status == EdgeTaskStatus.Accepted
+                        || task.Status == EdgeTaskStatus.Running))
+                .ToListAsync(cancellationToken);
+            if (tasks.Count == 0)
+            {
+                return 0;
+            }
+
+            var taskIds = tasks.Select(task => task.Id).ToArray();
+            var assignments = await _context.EdgeCollectionAssignments
+                .Where(assignment => !assignment.Deleted
+                    && assignment.GatewayId == gatewayId
+                    && assignment.LastExecutionTaskId != null
+                    && taskIds.Contains(assignment.LastExecutionTaskId.Value))
+                .ToListAsync(cancellationToken);
+            var releaseTasks = await _context.ReleaseTasks
+                .Where(task => !task.Deleted
+                    && task.EdgeTaskId != null
+                    && taskIds.Contains(task.EdgeTaskId.Value))
+                .ToListAsync(cancellationToken);
+            const string timeoutMessage = "Configuration task expired before completion";
+            foreach (var task in tasks)
+            {
+                task.Status = EdgeTaskStatus.TimedOut;
+                task.Message = timeoutMessage;
+                task.CompletedAt = now;
+                task.UpdatedAt = now;
+                task.StateRevision++;
+            }
+
+            foreach (var assignment in assignments)
+            {
+                assignment.LastExecutionStatus = EdgeTaskStatus.TimedOut;
+                assignment.LastExecutionMessage = timeoutMessage;
+                assignment.LastExecutionProgress = null;
+                assignment.LastExecutionAt = now;
+                assignment.UpdatedAt = now;
+                assignment.UpdatedBy = "configuration-task-expiry";
+            }
+
+            foreach (var releaseTask in releaseTasks)
+            {
+                releaseTask.Status = ReleaseTaskStatus.TimedOut;
+                releaseTask.Message = timeoutMessage;
+                releaseTask.Progress = null;
+                releaseTask.CompletedAt = now;
+                releaseTask.UpdatedAt = now;
+            }
+
+            await RefreshReleasePlanSummariesAsync(releaseTasks.Select(task => task.PlanId).Distinct().ToArray(), now, cancellationToken);
+
+            return tasks.Count;
+        }
+
+        private async Task RefreshReleasePlanSummariesAsync(
+            IReadOnlyCollection<Guid> planIds,
+            DateTime updatedAt,
+            CancellationToken cancellationToken)
+        {
+            if (planIds.Count == 0)
+            {
+                return;
+            }
+
+            var plans = await _context.ReleasePlans
+                .Where(plan => planIds.Contains(plan.Id) && !plan.Deleted)
+                .ToListAsync(cancellationToken);
+            var tasks = await _context.ReleaseTasks
+                .Where(task => planIds.Contains(task.PlanId) && !task.Deleted)
+                .ToListAsync(cancellationToken);
+            foreach (var plan in plans)
+            {
+                var planTasks = tasks.Where(task => task.PlanId == plan.Id).ToList();
+                var normalizedAt = updatedAt.ToUniversalTime();
+                plan.TotalTaskCount = planTasks.Count;
+                plan.PendingTaskCount = planTasks.Count(task => task.Status == ReleaseTaskStatus.Pending);
+                plan.RunningTaskCount = planTasks.Count(task => task.Status is ReleaseTaskStatus.Sent or ReleaseTaskStatus.Accepted or ReleaseTaskStatus.Running);
+                plan.SucceededTaskCount = planTasks.Count(task => task.Status is ReleaseTaskStatus.Succeeded or ReleaseTaskStatus.RolledBack);
+                plan.FailedTaskCount = planTasks.Count(task => task.Status is ReleaseTaskStatus.Failed or ReleaseTaskStatus.TimedOut or ReleaseTaskStatus.Cancelled or ReleaseTaskStatus.RollbackFailed);
+                plan.CurrentBatchNo = planTasks.Where(task => task.EdgeTaskId.HasValue).Select(task => task.BatchNo).DefaultIfEmpty(0).Max();
+                plan.UpdatedAt = normalizedAt;
+                plan.UpdatedBy = "configuration-task-expiry";
+
+                var rollbackTasks = planTasks.Where(task => task.IsRollback).ToList();
+                if (plan.Status == ReleasePlanStatus.RollingBack || rollbackTasks.Count > 0)
+                {
+                    if (rollbackTasks.Count > 0 && rollbackTasks.All(IsTerminalReleaseTaskStatus))
+                    {
+                        plan.Status = rollbackTasks.Any(IsFailedReleaseTaskStatus)
+                            ? ReleasePlanStatus.RollbackFailed
+                            : ReleasePlanStatus.RolledBack;
+                        plan.CompletedAt = normalizedAt;
+                    }
+                    continue;
+                }
+
+                var activeOrDispatched = planTasks.Any(IsActiveReleaseTaskStatus)
+                    || planTasks.Any(task => task.Status == ReleaseTaskStatus.Pending && task.EdgeTaskId.HasValue);
+                var pendingWithoutEdgeTask = planTasks.Any(task => task.Status == ReleaseTaskStatus.Pending && !task.EdgeTaskId.HasValue);
+                var failed = planTasks.Any(IsFailedReleaseTaskStatus);
+                var succeeded = planTasks.Any(task => task.Status == ReleaseTaskStatus.Succeeded);
+                if (planTasks.Count > 0 && planTasks.All(task => task.Status == ReleaseTaskStatus.Succeeded))
+                {
+                    plan.Status = ReleasePlanStatus.Succeeded;
+                    plan.CompletedAt = normalizedAt;
+                }
+                else if (activeOrDispatched)
+                {
+                    plan.Status = plan.Status == ReleasePlanStatus.Paused ? ReleasePlanStatus.Paused : ReleasePlanStatus.Running;
+                }
+                else if (failed && !pendingWithoutEdgeTask)
+                {
+                    plan.Status = succeeded ? ReleasePlanStatus.PartiallySucceeded : ReleasePlanStatus.Failed;
+                    plan.CompletedAt = normalizedAt;
+                }
+                else if (pendingWithoutEdgeTask && plan.Status != ReleasePlanStatus.Paused)
+                {
+                    plan.Status = plan.StartedAt == null ? ReleasePlanStatus.Draft : ReleasePlanStatus.WaitingConfirmation;
+                }
+            }
+        }
+
+        private static bool IsActiveReleaseTaskStatus(ReleaseTask task)
+            => task.Status is ReleaseTaskStatus.Sent or ReleaseTaskStatus.Accepted or ReleaseTaskStatus.Running;
+
+        private static bool IsFailedReleaseTaskStatus(ReleaseTask task)
+            => task.Status is ReleaseTaskStatus.Failed or ReleaseTaskStatus.TimedOut or ReleaseTaskStatus.Cancelled or ReleaseTaskStatus.RollbackFailed;
+
+        private static bool IsTerminalReleaseTaskStatus(ReleaseTask task)
+            => task.Status is ReleaseTaskStatus.Succeeded or ReleaseTaskStatus.Failed or ReleaseTaskStatus.TimedOut
+                or ReleaseTaskStatus.Cancelled or ReleaseTaskStatus.RolledBack or ReleaseTaskStatus.RollbackFailed;
+
+        private async Task<bool> HasConfigurationInFlightCoreAsync(
+            Guid gatewayId,
+            CancellationToken cancellationToken)
+        {
+            var expiredCount = await ExpireConfigurationTasksAsync(gatewayId, DateTime.UtcNow, cancellationToken);
+            if (expiredCount > 0)
+            {
+                await _context.SaveChangesAsync(cancellationToken);
+            }
+
+            return await _context.EdgeTasks.AnyAsync(task => task.GatewayId == gatewayId && !task.Deleted
                 && task.TaskType == EdgeTaskType.ConfigPullRequest
                 && (task.Status == EdgeTaskStatus.Pending || task.Status == EdgeTaskStatus.Sent
-                    || task.Status == EdgeTaskStatus.Accepted || task.Status == EdgeTaskStatus.Running), cancellationToken);
+                    || task.Status == EdgeTaskStatus.Accepted || task.Status == EdgeTaskStatus.Running)
+                && (task.ExpireAt == null || task.ExpireAt > DateTime.UtcNow), cancellationToken);
+        }
     }
 
     /// <summary>

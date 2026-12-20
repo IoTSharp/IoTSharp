@@ -149,6 +149,13 @@ export interface EdgeCollectionVersionStatus {
 	lastPublishMessage: string;
 	lastPublishProgress?: number | null;
 	lastPublishAt?: string | null;
+	lastPublishReceivedAt?: string | null;
+	currentAppliedReceivedAt?: string | null;
+	asOfAt: string;
+	syncStatus: 'NoTarget' | 'PendingPull' | 'PendingApply' | 'HashMismatch' | 'TimedOut' | 'Failed' | 'Converged';
+	pullLagSeconds?: number | null;
+	applyLagSeconds?: number | null;
+	syncLagSeconds?: number | null;
 }
 
 export interface EdgeCollectionAssignment {

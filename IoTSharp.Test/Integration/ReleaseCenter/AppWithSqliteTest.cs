@@ -2294,7 +2294,7 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
                 RuntimeType = EdgeRuntimeTypes.Gateway,
                 Status = EdgeTaskStatus.Succeeded,
                 Progress = 100,
-                ReportedAt = DateTime.UtcNow,
+                ReportedAt = DateTime.UtcNow.AddMinutes(-10),
                 Result = new Dictionary<string, object>
                 {
                     ["configurationVersionId"] = publishResult.Data.ConfigurationVersion.Id,
@@ -2340,6 +2340,13 @@ namespace IoTSharp.Test.Integration.ReleaseCenter
             Assert.Equal(0, versionStatus.Data.VersionDelta);
             Assert.Equal(EdgeTaskStatus.Succeeded, versionStatus.Data.LastPublishStatus);
             Assert.Contains("一致", versionStatus.Data.DifferenceSummary);
+            Assert.Equal(EdgeCollectionSyncStates.Converged, versionStatus.Data.SyncStatus);
+            Assert.NotNull(versionStatus.Data.CurrentAppliedReceivedAt);
+            Assert.NotNull(versionStatus.Data.ApplyLagSeconds);
+            Assert.NotNull(versionStatus.Data.SyncLagSeconds);
+            Assert.True(versionStatus.Data.ApplyLagSeconds!.Value >= 0);
+            Assert.True(versionStatus.Data.SyncLagSeconds!.Value >= 0);
+            Assert.True(versionStatus.Data.CurrentAppliedReceivedAt!.Value >= versionStatus.Data.AsOfAt.AddSeconds(-30));
 
             var edgeDetail = await GetApiResultAsync<EdgeNodeDto>(client, $"/api/Edge/{deviceId}");
             Assert.Equal((int)ApiCode.Success, edgeDetail.Code);

@@ -413,6 +413,66 @@
               "type": "null"
             }
           ]
+        },
+        "lastPublishReceivedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/dateTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currentAppliedReceivedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/dateTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "asOfAt": {
+          "$ref": "#/$defs/dateTime"
+        },
+        "syncStatus": {
+          "type": "string",
+          "enum": ["NoTarget", "PendingPull", "PendingApply", "HashMismatch", "TimedOut", "Failed", "Converged"]
+        },
+        "pullLagSeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "applyLagSeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "syncLagSeconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },

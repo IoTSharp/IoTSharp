@@ -355,7 +355,9 @@ assignment 回写字段：
 - `appliedConfigurationHash`
 - `appliedAt`
 
-`Accepted`、`Running`、`Failed`、`TimedOut`、`Cancelled` 只更新最近执行态；`Succeeded` 额外更新已应用版本、哈希和应用时间。完整回执流水仍写入 `EdgeTaskReceipt`，管理端可用 assignment 做列表态展示，用任务历史做追溯。
+`Accepted`、`Running`、`Failed`、`TimedOut`、`Cancelled` 只更新最近执行态；`Succeeded` 额外更新已应用版本、哈希和应用时间。完整回执流水仍写入 `EdgeTaskReceipt`，管理端可用 assignment 做列表态展示，用任务历史做追溯。assignment 中的 `lastExecutionAt` 和 `appliedAt` 保留执行端 `reportedAt` 语义。平台收到回执的时间使用 `EdgeTaskReceipt.receivedAt` 关联查询，不能用执行端时钟计算业务同步时延。
+
+配置任务的 `ExpireAt` 到期后，下一次配置操作、执行端拉取、Accept 或 Receipt 请求会把仍处于 Pending、Sent、Accepted 或 Running 的 ConfigPullRequest 回收为 TimedOut，并同步 assignment、ReleaseTask 和 ReleasePlan 的状态摘要。这样过期任务不会永久阻塞后续发布，也不会在过期后继续被成功回执。
 
 ## 当前版本和目标版本展示（#044）
 
@@ -373,6 +375,13 @@ assignment 回写字段：
 - `isTargetApplied`：当前版本号和配置哈希均与目标配置一致时为 true。
 - `hasDifference` 与 `differenceSummary`：管理端差异展示字段；版本一致但哈希不同也视为差异。
 - `lastPublishTaskId`、`lastPublishStatus`、`lastPublishProgress`、`lastPublishAt`：最近一次配置发布或拉取请求回执摘要。
+- `lastPublishReceivedAt`：平台收到最近一次配置任务回执的时间。
+- `currentAppliedReceivedAt`：平台收到成功应用当前目标配置回执的时间。
+- `syncStatus`：`NoTarget`、`PendingPull`、`PendingApply`、`HashMismatch`、`TimedOut`、`Failed` 或 `Converged`。
+- `pullLagSeconds`：目标分配到最近一次拉取的服务端秒数。
+- `applyLagSeconds`：目标分配到平台收到成功应用回执的服务端秒数。
+- `syncLagSeconds`：未收敛时截至 `asOfAt` 的滞后秒数，已收敛时为成功应用回执的服务端秒数。它用于排查 120 秒时效，不能替代真实现场验收。
+- `asOfAt`：计算动态滞后值的服务端 UTC 时间。
 
 该摘要只回答“当前是否已经到达目标配置”。失败重试、审计查询和历史回放由 EdgeTask 管理接口承载，不在该 DTO 中堆叠长周期发布编排。
 

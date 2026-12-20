@@ -13,6 +13,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Linq;
@@ -311,6 +312,69 @@ namespace IoTSharp.Test.Configuration.Leases
             using var acquiredResponse = await client.PutAsJsonAsync($"/api/Edge/{gatewayId}/CollectionConfig",
                 new EdgeCollectionConfigurationUpdateDto(), cancellation.Token);
             Assert.Equal((int)ApiCode.Success, (await ReadAsync<EdgeCollectionConfigurationDto>(acquiredResponse, cancellation.Token)).Code);
+        }
+
+        /// <summary>
+        /// 验证过期的配置任务会回收为超时，并且不会继续阻塞下一次配置保存。
+        /// </summary>
+        [Fact]
+        public async Task ExpiredConfigurationTask_IsTimedOutAndDoesNotBlockNextSave()
+        {
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var token = cancellation.Token;
+            using var client = _fixture.CreateClient();
+            var gatewayId = await CreateGatewayWithConfigAsync(_fixture, client, token);
+            EdgeCollectionAssignment assignment;
+            using (var scope = _fixture.Services.CreateScope())
+            {
+                var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                assignment = await context.EdgeCollectionAssignments.SingleAsync(item => item.GatewayId == gatewayId
+                    && item.Status == EdgeCollectionAssignmentStatus.Active, token);
+            }
+
+            var taskId = Guid.NewGuid();
+            using (var dispatch = await client.PostAsJsonAsync("/api/EdgeTask/Dispatch", new EdgeTaskRequestDto
+            {
+                TaskId = taskId,
+                TaskType = EdgeTaskType.ConfigPullRequest,
+                Address = new EdgeTaskAddressDto
+                {
+                    DeviceId = gatewayId,
+                    TargetType = assignment.TargetType,
+                    RuntimeType = assignment.RuntimeType,
+                    InstanceId = assignment.InstanceId,
+                    TargetKey = assignment.TargetKey
+                },
+                Parameters = new Dictionary<string, object>
+                {
+                    ["configurationVersionId"] = assignment.CollectionConfigurationVersionId,
+                    ["configurationVersion"] = assignment.ConfigurationVersion,
+                    ["configurationHash"] = assignment.ConfigurationHash
+                }
+            }, token))
+            {
+                Assert.Equal((int)ApiCode.Success, (await ReadAsync<EdgeTaskRequestDto>(dispatch, token)).Code);
+            }
+
+            using (var scope = _fixture.Services.CreateScope())
+            {
+                var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                await context.EdgeTasks.Where(item => item.Id == taskId)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.ExpireAt, DateTime.UtcNow.AddMinutes(-1)), token);
+            }
+
+            using var save = await client.PutAsJsonAsync($"/api/Edge/{gatewayId}/CollectionConfig",
+                new EdgeCollectionConfigurationUpdateDto(), token);
+            Assert.Equal((int)ApiCode.Success, (await ReadAsync<EdgeCollectionConfigurationDto>(save, token)).Code);
+
+            using var verifyScope = _fixture.Services.CreateScope();
+            var verify = verifyScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var expired = await verify.EdgeTasks.SingleAsync(item => item.Id == taskId, token);
+            Assert.Equal(EdgeTaskStatus.TimedOut, expired.Status);
+            var expiredAssignment = await verify.EdgeCollectionAssignments
+                .SingleAsync(item => item.Id == assignment.Id, token);
+            Assert.Equal(EdgeTaskStatus.TimedOut, expiredAssignment.LastExecutionStatus);
+            Assert.Contains("expired", expiredAssignment.LastExecutionMessage, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>封装 CreateGatewayWithConfigAsync 使用的测试辅助逻辑。</summary>

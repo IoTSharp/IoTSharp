@@ -5,6 +5,20 @@ using System.Text.Json.Serialization;
 namespace IoTSharp.Contracts
 {
     /// <summary>
+    /// 采集配置收敛状态名称。新增名称只表示诊断结果，不改变配置任务状态机。
+    /// </summary>
+    public static class EdgeCollectionSyncStates
+    {
+        public const string NoTarget = "NoTarget";
+        public const string PendingPull = "PendingPull";
+        public const string PendingApply = "PendingApply";
+        public const string HashMismatch = "HashMismatch";
+        public const string TimedOut = "TimedOut";
+        public const string Failed = "Failed";
+        public const string Converged = "Converged";
+    }
+
+    /// <summary>
     /// 采集配置分配状态。枚举值发布后不得重排或复用。
     /// </summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -242,6 +256,41 @@ namespace IoTSharp.Contracts
         /// 最近一次配置发布或拉取请求回执时间。
         /// </summary>
         public DateTime? LastPublishAt { get; init; }
+
+        /// <summary>
+        /// 平台收到最近一次配置任务回执的 UTC 时间。该时间来自服务端，不受执行端时钟影响。
+        /// </summary>
+        public DateTime? LastPublishReceivedAt { get; init; }
+
+        /// <summary>
+        /// 平台收到成功应用目标配置回执的 UTC 时间。缺少回执时为空。
+        /// </summary>
+        public DateTime? CurrentAppliedReceivedAt { get; init; }
+
+        /// <summary>
+        /// 查询时的服务端 UTC 时间，用于解释动态滞后秒数。
+        /// </summary>
+        public DateTime AsOfAt { get; init; }
+
+        /// <summary>
+        /// 当前配置收敛诊断状态。
+        /// </summary>
+        public string SyncStatus { get; init; } = EdgeCollectionSyncStates.NoTarget;
+
+        /// <summary>
+        /// 从目标分配到最近一次拉取的服务端秒数。
+        /// </summary>
+        public long? PullLagSeconds { get; init; }
+
+        /// <summary>
+        /// 从目标分配到平台收到成功应用回执的服务端秒数。
+        /// </summary>
+        public long? ApplyLagSeconds { get; init; }
+
+        /// <summary>
+        /// 未收敛时为截至 AsOfAt 的滞后秒数，收敛时为成功应用回执的滞后秒数。
+        /// </summary>
+        public long? SyncLagSeconds { get; init; }
     }
 
     public sealed record EdgeCollectionConfigurationUpdateDto

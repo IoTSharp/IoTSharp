@@ -142,9 +142,9 @@ namespace IoTSharp.Contracts
         public static IReadOnlyDictionary<EdgeTaskStatus, EdgeTaskStatus[]> AllowedTransitions { get; } =
             new Dictionary<EdgeTaskStatus, EdgeTaskStatus[]>
             {
-                [EdgeTaskStatus.Pending] = [EdgeTaskStatus.Sent],
+                [EdgeTaskStatus.Pending] = [EdgeTaskStatus.Sent, EdgeTaskStatus.TimedOut],
                 [EdgeTaskStatus.Sent] = [EdgeTaskStatus.Accepted, EdgeTaskStatus.TimedOut],
-                [EdgeTaskStatus.Accepted] = [EdgeTaskStatus.Running, EdgeTaskStatus.Cancelled],
+                [EdgeTaskStatus.Accepted] = [EdgeTaskStatus.Running, EdgeTaskStatus.TimedOut, EdgeTaskStatus.Cancelled],
                 [EdgeTaskStatus.Running] = [EdgeTaskStatus.Succeeded, EdgeTaskStatus.Failed, EdgeTaskStatus.TimedOut, EdgeTaskStatus.Cancelled],
                 [EdgeTaskStatus.Succeeded] = [],
                 [EdgeTaskStatus.Failed] = [],

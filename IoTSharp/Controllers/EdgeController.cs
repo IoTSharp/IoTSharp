@@ -215,10 +215,12 @@ namespace IoTSharp.Controllers
 
             var node = await EnsureEdgeNodeAsync(gateway);
             var assignment = await ReadCurrentCollectionAssignmentAsync(gateway.Id);
+            var lastPublishReceivedAt = await ReadConfigurationReceiptReceivedAtAsync(assignment);
+            var appliedReceivedAt = await ReadConfigurationReceiptReceivedAtAsync(assignment, succeededOnly: true);
             return new ApiResult<EdgeCollectionVersionStatusDto>(
                 ApiCode.Success,
                 "OK",
-                ToEdgeCollectionVersionStatusDto(gateway.Id, node?.Id ?? gateway.Id, assignment));
+                ToEdgeCollectionVersionStatusDto(gateway.Id, node?.Id ?? gateway.Id, assignment, appliedReceivedAt, lastPublishReceivedAt));
         }
 
         [HttpGet("CollectionConfigVersions")]
@@ -1171,15 +1173,21 @@ namespace IoTSharp.Controllers
         private static EdgeCollectionVersionStatusDto ToEdgeCollectionVersionStatusDto(
             Guid gatewayId,
             Guid? edgeNodeId,
-            EdgeCollectionAssignment assignment)
+            EdgeCollectionAssignment assignment,
+            DateTime? appliedReceivedAt = null,
+            DateTime? lastPublishReceivedAt = null,
+            DateTime? asOfAt = null)
         {
+            asOfAt ??= DateTime.UtcNow;
             if (assignment == null)
             {
                 return new EdgeCollectionVersionStatusDto
                 {
                     GatewayId = gatewayId,
                     EdgeNodeId = edgeNodeId,
-                    DifferenceSummary = "暂无目标采集配置"
+                    DifferenceSummary = "暂无目标采集配置",
+                    AsOfAt = asOfAt.Value,
+                    SyncStatus = EdgeCollectionSyncStates.NoTarget
                 };
             }
 
@@ -1191,6 +1199,12 @@ namespace IoTSharp.Controllers
             var isTargetApplied = versionMatches && hashMatches;
             var versionDelta = hasCurrentVersion ? assignment.ConfigurationVersion - assignment.AppliedConfigurationVersion.Value : (int?)null;
             var hasDifference = !isTargetApplied;
+            var syncStatus = BuildCollectionSyncStatus(assignment, isTargetApplied, versionMatches, hashMatches);
+            var pullLagSeconds = GetLagSeconds(assignment.AssignedAt, assignment.LastPulledAt);
+            var applyLagSeconds = isTargetApplied ? GetLagSeconds(assignment.AssignedAt, appliedReceivedAt) : null;
+            var syncLagSeconds = isTargetApplied
+                ? applyLagSeconds
+                : GetLagSeconds(assignment.AssignedAt, asOfAt);
 
             return new EdgeCollectionVersionStatusDto
             {
@@ -1209,6 +1223,7 @@ namespace IoTSharp.Controllers
                 CurrentConfigurationVersion = assignment.AppliedConfigurationVersion,
                 CurrentConfigurationHash = currentHash,
                 CurrentAppliedAt = assignment.AppliedAt,
+                CurrentAppliedReceivedAt = appliedReceivedAt,
                 IsTargetApplied = isTargetApplied,
                 HasDifference = hasDifference,
                 VersionDelta = versionDelta,
@@ -1217,8 +1232,58 @@ namespace IoTSharp.Controllers
                 LastPublishStatus = assignment.LastExecutionStatus,
                 LastPublishMessage = assignment.LastExecutionMessage ?? string.Empty,
                 LastPublishProgress = assignment.LastExecutionProgress,
-                LastPublishAt = assignment.LastExecutionAt
+                LastPublishAt = assignment.LastExecutionAt,
+                LastPublishReceivedAt = lastPublishReceivedAt,
+                AsOfAt = asOfAt.Value,
+                SyncStatus = syncStatus,
+                PullLagSeconds = pullLagSeconds,
+                ApplyLagSeconds = applyLagSeconds,
+                SyncLagSeconds = syncLagSeconds
             };
+        }
+
+        private static string BuildCollectionSyncStatus(
+            EdgeCollectionAssignment assignment,
+            bool isTargetApplied,
+            bool versionMatches,
+            bool hashMatches)
+        {
+            if (isTargetApplied)
+            {
+                return EdgeCollectionSyncStates.Converged;
+            }
+
+            if (assignment.LastExecutionStatus == EdgeTaskStatus.TimedOut)
+            {
+                return EdgeCollectionSyncStates.TimedOut;
+            }
+
+            if (assignment.LastExecutionStatus == EdgeTaskStatus.Failed)
+            {
+                return EdgeCollectionSyncStates.Failed;
+            }
+
+            if (!assignment.LastPulledAt.HasValue)
+            {
+                return EdgeCollectionSyncStates.PendingPull;
+            }
+
+            if (versionMatches && !hashMatches)
+            {
+                return EdgeCollectionSyncStates.HashMismatch;
+            }
+
+            return EdgeCollectionSyncStates.PendingApply;
+        }
+
+        private static long? GetLagSeconds(DateTime? from, DateTime? to)
+        {
+            if (!from.HasValue || !to.HasValue)
+            {
+                return null;
+            }
+
+            return Math.Max(0L, (long)Math.Floor((to.Value.ToUniversalTime() - from.Value.ToUniversalTime()).TotalSeconds));
         }
 
         /// <summary>
@@ -1426,6 +1491,32 @@ namespace IoTSharp.Controllers
                     && assignment.Status == EdgeCollectionAssignmentStatus.Active)
                 .OrderByDescending(assignment => assignment.AssignedAt)
                 .ToListAsync();
+            var executionTaskIds = assignments
+                .Where(assignment => assignment.LastExecutionTaskId.HasValue)
+                .Select(assignment => assignment.LastExecutionTaskId!.Value)
+                .Distinct()
+                .ToArray();
+            var receiptRows = executionTaskIds.Length == 0
+                ? []
+                : await _context.EdgeTaskReceipts
+                    .Where(receipt => executionTaskIds.Contains(receipt.TaskId) && !receipt.Deleted)
+                    .Select(receipt => new { receipt.TaskId, receipt.ReceivedAt, receipt.Status })
+                    .ToListAsync();
+            var latestReceivedAtByTask = receiptRows
+                .GroupBy(receipt => receipt.TaskId)
+                .ToDictionary(group => group.Key, group => group.Max(item => item.ReceivedAt));
+            var successfulConfigurationReceipts = await _context.EdgeTaskReceipts
+                .Where(receipt => ids.Contains(receipt.Task.GatewayId)
+                    && !receipt.Deleted
+                    && receipt.Status == EdgeTaskStatus.Succeeded
+                    && receipt.Task.TaskType == EdgeTaskType.ConfigPullRequest)
+                .Select(receipt => new
+                {
+                    GatewayId = receipt.Task.GatewayId,
+                    receipt.Task.Parameters,
+                    receipt.ReceivedAt
+                })
+                .ToListAsync();
 
             return ids.ToDictionary(
                 gatewayId => gatewayId,
@@ -1433,7 +1524,21 @@ namespace IoTSharp.Controllers
                 {
                     var assignment = assignments.FirstOrDefault(item => item.GatewayId == gatewayId);
                     edgeNodeIds.TryGetValue(gatewayId, out var edgeNodeId);
-                    return ToEdgeCollectionVersionStatusDto(gatewayId, assignment?.EdgeNodeId ?? edgeNodeId, assignment);
+                    var lastPublishReceivedAt = assignment?.LastExecutionTaskId is { } taskId
+                        && latestReceivedAtByTask.TryGetValue(taskId, out var latestReceivedAt)
+                        ? latestReceivedAt
+                        : (DateTime?)null;
+                    var appliedReceivedAt = assignment?.AppliedConfigurationVersion is { } appliedVersion
+                        && !string.IsNullOrWhiteSpace(assignment.AppliedConfigurationHash)
+                        ? successfulConfigurationReceipts
+                            .Where(receipt => receipt.GatewayId == gatewayId
+                                && receipt.Parameters.Contains($"\"configurationVersion\":{appliedVersion}")
+                                && receipt.Parameters.Contains(assignment.AppliedConfigurationHash))
+                            .OrderByDescending(receipt => receipt.ReceivedAt)
+                            .Select(receipt => (DateTime?)receipt.ReceivedAt)
+                            .FirstOrDefault()
+                        : (DateTime?)null;
+                    return ToEdgeCollectionVersionStatusDto(gatewayId, assignment?.EdgeNodeId ?? edgeNodeId, assignment, appliedReceivedAt, lastPublishReceivedAt);
                 });
         }
 
@@ -2212,6 +2317,63 @@ namespace IoTSharp.Controllers
                     && !c.Deleted
                     && c.Status == EdgeCollectionAssignmentStatus.Active)
                 .OrderByDescending(c => c.AssignedAt)
+                .FirstOrDefaultAsync();
+        }
+
+        /// <summary>
+        /// 读取配置任务最近一次回执的平台接收时间，用于避免执行端时钟偏差污染时延诊断。
+        /// </summary>
+        /// <param name="assignment">当前配置分配。</param>
+        /// <returns>平台接收回执时间；没有回执时返回 null。</returns>
+        private async Task<DateTime?> ReadConfigurationReceiptReceivedAtAsync(
+            EdgeCollectionAssignment assignment,
+            bool succeededOnly = false)
+        {
+            if (assignment == null)
+            {
+                return null;
+            }
+
+            if (!succeededOnly)
+            {
+                if (assignment.LastExecutionTaskId is not { } taskId)
+                {
+                    return null;
+                }
+
+                return await _context.EdgeTaskReceipts
+                    .Where(receipt => receipt.TaskId == taskId && !receipt.Deleted)
+                    .OrderByDescending(receipt => receipt.ReceivedAt)
+                    .Select(receipt => (DateTime?)receipt.ReceivedAt)
+                    .FirstOrDefaultAsync();
+            }
+
+            if (!assignment.AppliedConfigurationVersion.HasValue
+                || string.IsNullOrWhiteSpace(assignment.AppliedConfigurationHash))
+            {
+                return null;
+            }
+
+            var versionToken = $"\"configurationVersion\":{assignment.AppliedConfigurationVersion.Value}";
+            var taskIds = await _context.EdgeTasks
+                .Where(task => task.GatewayId == assignment.GatewayId
+                    && !task.Deleted
+                    && task.TaskType == EdgeTaskType.ConfigPullRequest
+                    && task.Parameters.Contains(versionToken)
+                    && task.Parameters.Contains(assignment.AppliedConfigurationHash))
+                .Select(task => task.Id)
+                .ToListAsync();
+            if (taskIds.Count == 0)
+            {
+                return null;
+            }
+
+            return await _context.EdgeTaskReceipts
+                .Where(receipt => taskIds.Contains(receipt.TaskId)
+                    && !receipt.Deleted
+                    && receipt.Status == EdgeTaskStatus.Succeeded)
+                .OrderByDescending(receipt => receipt.ReceivedAt)
+                .Select(receipt => (DateTime?)receipt.ReceivedAt)
                 .FirstOrDefaultAsync();
         }
 

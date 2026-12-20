@@ -248,7 +248,8 @@ namespace IoTSharp.Controllers
         [ProducesDefaultResponseType]
         public async System.Threading.Tasks.Task<ActionResult<ApiResult<EdgeTaskReceiptDto>>> Receipt(
             [FromBody] EdgeTaskReceiptDto request,
-            [FromHeader(Name = EdgeAccessTokenHeader)] string edgeAccessToken = null)
+            [FromHeader(Name = EdgeAccessTokenHeader)] string edgeAccessToken = null,
+            CancellationToken cancellationToken = default)
         {
             if (request == null)
             {
@@ -280,6 +281,15 @@ namespace IoTSharp.Controllers
             if (formalTask == null)
             {
                 return Ok(new ApiResult<EdgeTaskReceiptDto>(ApiCode.InValidData, "Task request not found for receipt", null));
+            }
+
+            if (await _configurationLeaseService.ExpireConfigurationTasksAsync(formalTask.GatewayId, DateTime.UtcNow, cancellationToken) > 0)
+            {
+                await _context.SaveChangesAsync(cancellationToken);
+                if (formalTask.Status == EdgeTaskStatus.TimedOut)
+                {
+                    return Ok(new ApiResult<EdgeTaskReceiptDto>(ApiCode.InValidData, "Configuration task expired before receipt", null));
+                }
             }
 
             UserProfile managementProfile = null;
@@ -343,7 +353,8 @@ namespace IoTSharp.Controllers
             request.RuntimeType = string.IsNullOrWhiteSpace(request.RuntimeType) ? formalTask.RuntimeType ?? string.Empty : request.RuntimeType;
             request.InstanceId = string.IsNullOrWhiteSpace(request.InstanceId) ? formalTask.InstanceId ?? string.Empty : request.InstanceId;
 
-            var collectionReceiptError = await ApplyCollectionConfigurationReceiptAsync(formalTask, request);
+            var receivedAt = DateTime.UtcNow;
+            var collectionReceiptError = await ApplyCollectionConfigurationReceiptAsync(formalTask, request, receivedAt);
             if (!string.IsNullOrWhiteSpace(collectionReceiptError))
             {
                 return Ok(new ApiResult<EdgeTaskReceiptDto>(ApiCode.InValidData, collectionReceiptError, null));
@@ -359,7 +370,6 @@ namespace IoTSharp.Controllers
                 managementProfile == null ? RuntimeReceiptSource : ManagementReceiptSource,
                 managementProfile?.Id ?? formalTask.GatewayId);
             var receiptPayload = SerializeOrNull(request) ?? "{}";
-            var receivedAt = DateTime.UtcNow;
             ApplyFormalReceipt(formalTask, request);
             _context.EdgeTaskReceipts.Add(CreateFormalEdgeTaskReceipt(formalTask, request, receiptPayload, receivedAt));
             await ApplyReleaseTaskReceiptAsync(formalTask, request, receiptPayload, receivedAt);
@@ -537,7 +547,10 @@ namespace IoTSharp.Controllers
         [HttpGet("Dispatch/{accessToken}")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesDefaultResponseType]
-        public async System.Threading.Tasks.Task<ApiResult<List<EdgeTaskRequestDto>>> PullPendingDispatch(string accessToken, [FromQuery] int take = 10)
+        public async System.Threading.Tasks.Task<ApiResult<List<EdgeTaskRequestDto>>> PullPendingDispatch(
+            string accessToken,
+            [FromQuery] int take = 10,
+            CancellationToken cancellationToken = default)
         {
             var gateway = GetDispatchDeviceByAccessToken(accessToken);
             if (gateway == null)
@@ -547,6 +560,10 @@ namespace IoTSharp.Controllers
 
             var takeCount = Math.Clamp(take, 1, 50);
             var now = DateTime.UtcNow;
+            if (await _configurationLeaseService.ExpireConfigurationTasksAsync(gateway.Id, now, cancellationToken) > 0)
+            {
+                await _context.SaveChangesAsync(cancellationToken);
+            }
             var isGateway = gateway.DeviceType == DeviceType.Gateway;
             var formalTasks = await _context.EdgeTasks
                 .Where(task => task.GatewayId == gateway.Id
@@ -595,7 +612,10 @@ namespace IoTSharp.Controllers
         [HttpPost("Dispatch/{accessToken}/Accept")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesDefaultResponseType]
-        public async System.Threading.Tasks.Task<ActionResult<ApiResult>> AcceptDispatch(string accessToken, [FromBody] EdgeTaskReceiptDto request)
+        public async System.Threading.Tasks.Task<ActionResult<ApiResult>> AcceptDispatch(
+            string accessToken,
+            [FromBody] EdgeTaskReceiptDto request,
+            CancellationToken cancellationToken = default)
         {
             var gateway = GetDispatchDeviceByAccessToken(accessToken);
             if (gateway == null)
@@ -606,6 +626,11 @@ namespace IoTSharp.Controllers
             if (request == null || request.TaskId == Guid.Empty)
             {
                 return Ok(new ApiResult(ApiCode.InValidData, "taskId is required"));
+            }
+
+            if (await _configurationLeaseService.ExpireConfigurationTasksAsync(gateway.Id, DateTime.UtcNow, cancellationToken) > 0)
+            {
+                await _context.SaveChangesAsync(cancellationToken);
             }
 
             if (!string.IsNullOrWhiteSpace(request.ContractVersion) &&
@@ -655,7 +680,8 @@ namespace IoTSharp.Controllers
             request.ReportedAt = request.ReportedAt == default ? DateTime.UtcNow : request.ReportedAt;
             request.ReportedAt = request.ReportedAt.ToUniversalTime();
 
-            var collectionReceiptError = await ApplyCollectionConfigurationReceiptAsync(formalTask, request);
+            var receivedAt = DateTime.UtcNow;
+            var collectionReceiptError = await ApplyCollectionConfigurationReceiptAsync(formalTask, request, receivedAt);
             if (!string.IsNullOrWhiteSpace(collectionReceiptError))
             {
                 return Ok(new ApiResult(ApiCode.InValidData, collectionReceiptError));
@@ -663,7 +689,6 @@ namespace IoTSharp.Controllers
 
             SetReceiptProvenance(request, RuntimeReceiptSource, gateway.Id);
             var receiptPayload = SerializeOrNull(request) ?? "{}";
-            var receivedAt = DateTime.UtcNow;
             ApplyFormalReceipt(formalTask, request);
             _context.EdgeTaskReceipts.Add(CreateFormalEdgeTaskReceipt(formalTask, request, receiptPayload, receivedAt));
             await ApplyReleaseTaskReceiptAsync(formalTask, request, receiptPayload, receivedAt);
@@ -1597,7 +1622,10 @@ namespace IoTSharp.Controllers
         /// <param name="task">正式 EdgeTask 任务。</param>
         /// <param name="receipt">执行端回执。</param>
         /// <returns>校验失败时返回错误消息；成功或非配置任务返回空字符串。</returns>
-        private async System.Threading.Tasks.Task<string> ApplyCollectionConfigurationReceiptAsync(EdgeTask task, EdgeTaskReceiptDto receipt)
+        private async System.Threading.Tasks.Task<string> ApplyCollectionConfigurationReceiptAsync(
+            EdgeTask task,
+            EdgeTaskReceiptDto receipt,
+            DateTime receivedAt)
         {
             if (task.TaskType != EdgeTaskType.ConfigPullRequest)
             {
@@ -1656,7 +1684,7 @@ namespace IoTSharp.Controllers
                 return "Collection configuration assignment not found for task receipt";
             }
 
-            ApplyCollectionAssignmentReceipt(assignment, task, receipt, expectedVersion.Value, expectedHash);
+            ApplyCollectionAssignmentReceipt(assignment, task, receipt, expectedVersion.Value, expectedHash, receivedAt);
             return string.Empty;
         }
 
@@ -1724,13 +1752,15 @@ namespace IoTSharp.Controllers
             EdgeTask task,
             EdgeTaskReceiptDto receipt,
             int configurationVersion,
-            string configurationHash)
+            string configurationHash,
+            DateTime receivedAt)
         {
-            var reportedAt = receipt.ReportedAt == default ? DateTime.UtcNow : receipt.ReportedAt.ToUniversalTime();
+            var reportedAt = receipt.ReportedAt == default ? receivedAt : receipt.ReportedAt.ToUniversalTime();
             assignment.LastExecutionTaskId = task.Id;
             assignment.LastExecutionStatus = receipt.Status;
             assignment.LastExecutionMessage = receipt.Message ?? string.Empty;
             assignment.LastExecutionProgress = receipt.Progress;
+            // 保留执行端事件时间用于运行时诊断；平台接收时间由 EdgeTaskReceipt.ReceivedAt 关联提供。
             assignment.LastExecutionAt = reportedAt;
             assignment.UpdatedAt = reportedAt;
             assignment.UpdatedBy = AssignmentUpdatedBy;

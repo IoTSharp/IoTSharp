@@ -743,7 +743,14 @@ public sealed class EdgeContractSerializationTests
             LastPublishStatus = EdgeTaskStatus.Running,
             LastPublishMessage = "applying",
             LastPublishProgress = 50,
-            LastPublishAt = DateTime.Parse("2026-07-05T00:04:00Z").ToUniversalTime()
+            LastPublishAt = DateTime.Parse("2026-07-05T00:04:00Z").ToUniversalTime(),
+            LastPublishReceivedAt = DateTime.Parse("2026-07-05T00:04:01Z").ToUniversalTime(),
+            CurrentAppliedReceivedAt = DateTime.Parse("2026-07-05T00:04:01Z").ToUniversalTime(),
+            AsOfAt = DateTime.Parse("2026-07-05T00:04:02Z").ToUniversalTime(),
+            SyncStatus = EdgeCollectionSyncStates.PendingApply,
+            PullLagSeconds = 60,
+            ApplyLagSeconds = null,
+            SyncLagSeconds = 120
         };
 
         var json = JsonSerializer.Serialize(dto, new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -758,6 +765,9 @@ public sealed class EdgeContractSerializationTests
         Assert.False(roundtrip.IsTargetApplied);
         Assert.Equal(1, roundtrip.VersionDelta);
         Assert.Equal(EdgeTaskStatus.Running, roundtrip.LastPublishStatus);
+        Assert.Equal(EdgeCollectionSyncStates.PendingApply, roundtrip.SyncStatus);
+        Assert.Equal(60, roundtrip.PullLagSeconds);
+        Assert.Equal(120, roundtrip.SyncLagSeconds);
     }
 
     /// <summary>验证 EdgeHeartbeatDto_ToleratesFutureFields 对应的测试场景。</summary>
@@ -785,6 +795,8 @@ public sealed class EdgeContractSerializationTests
     public void EdgeTaskStateMachine_RejectsInvalidRollback()
     {
         Assert.True(EdgeTaskStateMachine.IsTransitionAllowed(EdgeTaskStatus.Pending, EdgeTaskStatus.Sent));
+        Assert.True(EdgeTaskStateMachine.IsTransitionAllowed(EdgeTaskStatus.Pending, EdgeTaskStatus.TimedOut));
+        Assert.True(EdgeTaskStateMachine.IsTransitionAllowed(EdgeTaskStatus.Accepted, EdgeTaskStatus.TimedOut));
         Assert.True(EdgeTaskStateMachine.IsTransitionAllowed(EdgeTaskStatus.Running, EdgeTaskStatus.Succeeded));
         Assert.False(EdgeTaskStateMachine.IsTransitionAllowed(EdgeTaskStatus.Succeeded, EdgeTaskStatus.Running));
     }

@@ -671,7 +671,7 @@ const statusTiles = computed(() => [
 	{
 		label: '采集配置',
 		value: formatVersionPair(versionStatusSnapshot.value),
-		hint: versionStatusSnapshot.value.differenceSummary || latestAssignment.value?.targetKey || '--',
+		 hint: formatSyncStatusHint(versionStatusSnapshot.value),
 		tone: !hasTargetConfiguration.value ? 'primary' : versionStatusSnapshot.value.hasDifference ? 'warning' : 'accent',
 	},
 ]);
@@ -703,6 +703,13 @@ function normalizeVersionStatus(source: Partial<EdgeCollectionVersionStatus>): E
 		lastPublishMessage: source.lastPublishMessage || '',
 		lastPublishProgress: source.lastPublishProgress ?? null,
 		lastPublishAt: source.lastPublishAt ?? null,
+		lastPublishReceivedAt: source.lastPublishReceivedAt ?? null,
+		currentAppliedReceivedAt: source.currentAppliedReceivedAt ?? null,
+		asOfAt: source.asOfAt || new Date().toISOString(),
+		syncStatus: source.syncStatus || 'NoTarget',
+		pullLagSeconds: source.pullLagSeconds ?? null,
+		applyLagSeconds: source.applyLagSeconds ?? null,
+		syncLagSeconds: source.syncLagSeconds ?? null,
 	};
 }
 
@@ -782,6 +789,10 @@ function buildDifferenceSummary(
 const formatVersion = (value?: number | null) => (typeof value === 'number' ? `v${value}` : '--');
 
 const formatVersionPair = (status: EdgeCollectionVersionStatus) => `${formatVersion(status.currentConfigurationVersion)} -> ${formatVersion(status.targetConfigurationVersion)}`;
+const formatSyncStatusHint = (status: EdgeCollectionVersionStatus) => {
+	const lag = status.syncLagSeconds === null || status.syncLagSeconds === undefined ? '--' : `${status.syncLagSeconds}s`;
+	return `${status.syncStatus} / 滞后 ${lag} / ${status.differenceSummary || '暂无差异说明'}`;
+};
 
 const shortHash = (value?: string | null) => {
 	if (!value) {
