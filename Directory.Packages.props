@@ -5,7 +5,7 @@
     <UseSonnetDb53Client Condition="'$(UseSonnetDb53Client)' == ''">true</UseSonnetDb53Client>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="AWSSDK.Core" Version="4.0.3.32" />
+    <PackageVersion Include="AWSSDK.Core" Version="4.1.100.2" />
     <PackageVersion Include="Alba" Version="8.5.2" />
     <PackageVersion Include="Apache.IoTDB.Data" Version="2.0.11" />
     <PackageVersion Include="AutoMapper" Version="16.1.1" />
