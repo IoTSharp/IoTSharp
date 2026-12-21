@@ -214,7 +214,8 @@ public sealed class SonnetDbReceiptWriter(
     {
         using var timing = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.ReceiptNoRules);
         _rules.RecordNoRules(messages.Select(m =>
-            (window.Tenants[m.DeviceId]!.Value, m.DeviceId, m.IngestionKey, Fingerprint(m))).ToArray(), token);
+            (window.Tenants[m.DeviceId]!.Value, m.DeviceId, m.IngestionKey, Fingerprint(m))).ToArray(), token,
+            compactAcknowledged ? Environment.GetEnvironmentVariable("IOTSHARP_NO_RULE_REVIEW") : null);
     }
 
     private static string Fingerprint(PlayloadData message)

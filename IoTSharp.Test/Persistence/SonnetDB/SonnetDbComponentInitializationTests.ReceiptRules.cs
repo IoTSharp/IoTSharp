@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics.Metrics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,6 +14,7 @@ using IoTSharp.Data;
 using IoTSharp.EventBus;
 using IoTSharp.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using SonnetDB.Data;
 using Xunit;
 
 namespace IoTSharp.Test.Persistence.SonnetDB;
@@ -90,6 +92,52 @@ public sealed partial class SonnetDbComponentInitializationTests
         Assert.Equal(3, Assert.Single(receipts.Posts).PointCount);
         Assert.Equal(expected.SelectMany(id => new[] { (id, EventType.Telemetry), (id, EventType.TelemetryArray) }), calls);
         Assert.Equal(mode switch { "empty" => Array.Empty<int>(), "partial" => new[] { 1, 3 }, _ => new[] { 1, 2, 3 } }, values);
+    }
+
+    /// <summary>回执已确认但规则预查被数据库拒绝时，保留原批，恢复后仍能取得一次规则执行权。</summary>
+    [Theory]
+    [InlineData("sql_overloaded", true)]
+    [InlineData("sql_admission_timeout", false)]
+    [InlineData(SonnetDbWriteRecovery.Required, true)]
+    public async Task SonnetMQ_ReceiptRules_PrecheckRejected_StopsBeforeClaimingExecution(string code, bool select)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var recovery = SonnetDbWriteRecovery.Enable(timeout.Token);
+        var receipts = new ReceiptHandler();
+        using var client = new HttpClient(receipts) { BaseAddress = new Uri("http://receipts.test/") };
+        using var writer = NewReceiptWriter(client, Path.Combine(_root, "precheck.db"), Guid.NewGuid());
+        var messages = new[] { ReceiptMessage(Guid.NewGuid(), "1", 1) };
+        var failure = new SndbServerException(code, "admission", HttpStatusCode.ServiceUnavailable);
+        var calls = new List<EventType>();
+        int checks = 0;
+        await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0, options =>
+        {
+            EventBusOption.RunRulesEventHander handler = (_, _, kind) =>
+            {
+                calls.Add(kind);
+                return Task.CompletedTask;
+            };
+            if (select)
+                options.ConfigureTelemetryRuleCheck(handler, _ => throw new InvalidOperationException(),
+                    batch => ++checks == 1 ? throw failure : Task.FromResult((batch, "binding")));
+            else
+                options.HasNoTelemetryRulesAsync = _ => ++checks == 1 ? throw failure : Task.FromResult(false);
+            options.RunRules += handler;
+        }, services => services.AddSingleton(writer));
+
+        var subscriber = provider.GetRequiredService<ISubscriber>();
+        var rejection = await Assert.ThrowsAsync<SndbServerException>(() => subscriber.StoreTelemetryDataBatch(messages));
+        Assert.True(SonnetDbWriteRecovery.IsTelemetryRulesRejected(rejection));
+        Assert.Same(failure, rejection.InnerException);
+        Assert.Empty(calls);
+        Assert.Single(receipts.Posts);
+
+        await subscriber.StoreTelemetryDataBatch(messages);
+        await subscriber.StoreTelemetryDataBatch(messages);
+        Assert.Equal(3, checks);
+        Assert.Equal(new[] { EventType.Telemetry, EventType.TelemetryArray }, calls);
+        Assert.Single(receipts.Posts);
+        Assert.Empty(receipts.Gets);
     }
 
     /// <summary>明确拒绝只能完成其前缀，未确认时连规则预查也不能触及该消息。</summary>

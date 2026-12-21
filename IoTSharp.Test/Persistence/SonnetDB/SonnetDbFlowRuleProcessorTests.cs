@@ -180,6 +180,22 @@ public sealed class SonnetDbFlowRuleProcessorTests
         Assert.Equal(attempts, calls);
     }
 
+    /// <summary>逐点回执预查只拦截明确的过载和恢复门禁，普通分发和严格对账仍沿用原判断。</summary>
+    [Theory]
+    [InlineData("sql_overloaded", true)]
+    [InlineData("sql_admission_timeout", true)]
+    [InlineData(SonnetDbWriteRecovery.Required, true)]
+    [InlineData("sql_invalid", false)]
+    public void Lookup_ReceiptPrecheck_OnlyPropagatesDatabaseRejection(string code, bool stop)
+    {
+        using var ordered = SonnetDbWriteRecovery.Enable();
+        var error = new InvalidOperationException("lookup",
+            new SndbServerException(code, "test", HttpStatusCode.ServiceUnavailable));
+        Assert.Equal(stop, FlowRuleProcessor.ShouldStopReceiptPrecheck(true, error));
+        Assert.False(FlowRuleProcessor.ShouldStopReceiptPrecheck(false, error));
+        Assert.False(FlowRuleProcessor.ShouldStopReceiptPrecheck(true, new TimeoutException()));
+    }
+
     /// <summary>停止订阅时中断退避，禁止发起下一次读取。</summary>
     [Fact]
     public async Task Lookup_CancellationDuringBackoff_DoesNotStartAnotherRead()

@@ -92,6 +92,38 @@ public sealed class SonnetDbReceiptJournalRetentionTests : IDisposable
         return (long)command.ExecuteScalar()!;
     }
 
+    /// <summary>审批只能核销已确认且本次全批无需规则的原队首。确认、压缩后仍能追溯人工决定。</summary>
+    [Fact]
+    public async Task ReviewedNoRules_RequiresOriginalProofAndRetainsDecisionAfterAck()
+    {
+        var journal = new SonnetDbReceiptJournal(FilePath, true);
+        var batch = Batch(0, 1);
+        await Submit(journal, batch);
+        var ledger = new SonnetDbRuleLedger(FilePath);
+        var fingerprint = new string('A', 64);
+        var messages = batch.Sources.Select(s => (s.TenantId, s.DeviceId, s.MessageId, fingerprint)).ToArray();
+        await Assert.ThrowsAsync<IOException>(() => ledger.ExecuteOnceAsync(_tenant, _device, messages[0].MessageId,
+            fingerprint, () => throw new IOException(), Token));
+        long started = Scalar("SELECT StartedAtUnixMs FROM RuleExecution");
+        string review = $"{Guid.NewGuid():D}:{batch.BatchId:D}:{batch.PayloadSha256}:{started}:{fingerprint}";
+        Assert.Throws<InvalidOperationException>(() => ledger.RecordNoRules(messages, Token));
+        Assert.Throws<InvalidOperationException>(() => ledger.RecordNoRules(messages[..1], Token, review));
+        Assert.Throws<InvalidOperationException>(() => ledger.RecordNoRules(messages, Token, review[..^1] + "B"));
+        Assert.Throws<InvalidOperationException>(() => ledger.RecordNoRules(messages, Token,
+            review.Replace(batch.PayloadSha256, new string('0', 64))));
+        Assert.Throws<InvalidOperationException>(() => ledger.RecordNoRules(messages, Token,
+            review.Replace(batch.BatchId.ToString("D"), Guid.NewGuid().ToString("D"))));
+        Assert.Equal(1, Scalar("SELECT count(*) FROM RuleExecution WHERE Status='started'"));
+        ledger.RecordNoRules(messages, Token, review);
+        ledger.RecordNoRules(messages, Token, review);
+        Assert.Equal(2, Scalar("SELECT count(*) FROM RuleExecution WHERE Status='completed'"));
+        Assert.Equal(-1, Scalar("SELECT AckThrough FROM ReceiptRetention"));
+        journal.AcknowledgeThrough(Topic, 1, Token);
+        Assert.Equal(0, Scalar("SELECT count(*) FROM RuleExecution"));
+        Assert.Equal(1, Scalar("SELECT count(*) FROM RuleExecutionReview WHERE Disposition='historical_effect_unknown_current_no_rules'"));
+        Assert.Equal(started, Scalar("SELECT StartedAtUnixMs FROM RuleExecutionReview"));
+    }
+
     /// <summary>非连续同租户批次要等末位点确认。压缩后重启、混合新旧重投或换目标都不能再次写入。</summary>
     [Fact]
     public async Task Reopen_PreservesProofAndGuardsAgainstOldOffsetsAndRuleReexecution()

@@ -21,17 +21,18 @@ using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
 var token = deadline.Token;
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; deadline.Cancel(); };
 int requests = 0;
+bool confirmedProof = false;
 var stage = "arguments";
 try
 {
     if (args.Length == 1 && args[0] == "--self-test")
         return SelfTest();
-    if (args.Length is < 4 or > 11 || !File.Exists(args[0])
+    if (args.Length is < 4 or > 12 || !File.Exists(args[0])
         || !long.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out long first)
         || !int.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out int count)
         || count is < 1 or > 640 || first < 0 || first > long.MaxValue - count)
     {
-        Console.Error.WriteLine("InspectUnknownReceipt <ledger> <batch-uuid|auto> <firstOffset> <count> [--ledger-only] [--settings file] [--export newPayloadFile] [--take n]");
+        Console.Error.WriteLine("InspectUnknownReceipt <ledger> <batch-uuid|auto> <firstOffset> <count> [--confirmed-proof] [--ledger-only] [--settings file] [--export newPayloadFile] [--take n]");
         return 2;
     }
     bool ledgerOnly = false;
@@ -43,18 +44,21 @@ try
         switch (args[i])
         {
             case "--ledger-only": ledgerOnly = true; break;
+            case "--confirmed-proof": confirmedProof = true; break;
             case "--settings": settings = args[++i]; break;
             case "--export": export = args[++i]; break;
             case "--take": take = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
             default: return 2;
         }
     }
-    if (take < 1 || take > count)
+    if (take < 1 || take > count || (confirmedProof && (args[1] == "auto" || export != null)))
         return 2;
 
     stage = "ledger";
-    var original = ReadLedger(args[0], args[1], first, count);
+    var original = ReadLedger(args[0], args[1], first, count, confirmedProof);
     Console.WriteLine($"ledger=verified batch={original.Id:D} first={first} count={count} through={original.Through} unknown={original.Unknown} rulesStarted={original.Started} rulesCompleted={original.Completed} digest={Convert.ToHexString(SHA256.HashData(original.Payload))}");
+    if (confirmedProof)
+        Console.WriteLine($"pendingProof=verified rulesAbsent={count - original.Started - original.Completed} ruleFingerprints=notCompared ackAllowed=false");
     if (export != null)
     {
         stage = "export";
@@ -66,6 +70,16 @@ try
 
     stage = "target";
     using var client = OpenClient(original, settings);
+    if (confirmedProof)
+    {
+        stage = "receipt";
+        var path = $"/v1/db/{Uri.EscapeDataString(original.Database)}/points/receipts/{original.Id:D}";
+        using var response = await client.GetAsync(path, token);
+        Require(response.StatusCode == HttpStatusCode.OK);
+        using var receipt = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token), strict);
+        VerifyReceipt(receipt.RootElement, original.Id, Convert.ToHexString(SHA256.HashData(original.Payload)), count);
+        Console.WriteLine($"serverReceipt=verified confirmed={count}");
+    }
     stage = "query";
     var observations = new Observation[count];
     var groups = original.Points.GroupBy(p => (p.Measurement, p.Timestamp)).Where(g => g.First().Index < take).ToArray();
@@ -109,7 +123,7 @@ catch (Exception ex)
 }
 
 /// <summary>在一份只读 SQLite 快照内逐项核对原文、条目、来源索引和记录目标，拒绝跨批、缺项或重排。</summary>
-Batch ReadLedger(string path, string requested, long first, int count)
+Batch ReadLedger(string path, string requested, long first, int count, bool confirmedProof)
 {
     using var db = new SqliteConnection(new SqliteConnectionStringBuilder
     {
@@ -156,7 +170,7 @@ Batch ReadLedger(string path, string requested, long first, int count)
         using var body = JsonDocument.Parse(payload, strict);
         var array = body.RootElement.GetProperty("points");
         Require(body.RootElement.GetProperty("precision").GetString() == "ms" && items.GetArrayLength() == count
-            && array.GetArrayLength() == count && result.GetProperty("Action").GetInt32() == 0);
+            && array.GetArrayLength() == count && result.GetProperty("Action").GetInt32() == (confirmedProof ? 1 : 0));
         for (int i = 0; i < count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -166,7 +180,10 @@ Batch ReadLedger(string path, string requested, long first, int count)
             Guid device = source.GetProperty("DeviceId").GetGuid(), tenant = source.GetProperty("TenantId").GetGuid();
             Require(device != Guid.Empty && tenant != Guid.Empty && (i == 0 || sources[0].Tenant == tenant)
                 && source.GetProperty("OriginalIndex").GetInt32() == 0 && source.GetProperty("MessageId").GetString() == message);
-            if (item.GetProperty("Status").GetInt32() == 0)
+            int status = item.GetProperty("Status").GetInt32();
+            if (confirmedProof)
+                Require(status == 1 && (!item.TryGetProperty("ErrorCode", out var error) || error.ValueKind == JsonValueKind.Null));
+            if (status == 0)
                 unknown++;
             sources[i] = (message, tenant, device);
             var p = array[i];
@@ -178,10 +195,26 @@ Batch ReadLedger(string path, string requested, long first, int count)
                 && fields.GetProperty(Key).GetString() == message && fields.EnumerateObject().Take(513).Count() is >= 2 and <= 512);
             points[i] = new(i, device, name, ts, message, fields.Clone());
         }
-        Require(unknown > 0 && !row.Read());
+        Require((confirmedProof || unknown > 0) && !row.Read());
+    }
+    if (confirmedProof)
+    {
+        Require(through == first - 1);
+        cmd.CommandText = """
+            SELECT p.FirstOffset,p.LastOffset,p.PointCount,p.PayloadSha256
+            FROM ReceiptProof p JOIN ReceiptBatch b ON b.BatchId=p.BatchId
+            WHERE p.BatchId=$id AND p.AckThrough IS NULL AND p.EntrySha256=b.EntrySha256
+            LIMIT 2
+            """;
+        cmd.Parameters.Clear();
+        cmd.Parameters.AddWithValue("$id", id.ToString("D"));
+        using var proof = cmd.ExecuteReader();
+        Require(proof.Read() && proof.GetInt64(0) == first && proof.GetInt64(1) == first + count - 1
+            && proof.GetInt64(2) == count && SHA256.HashData(payload).AsSpan().SequenceEqual((byte[])proof[3])
+            && !proof.Read());
     }
     cmd.CommandText = """
-        SELECT s.PointIndex,s.MessageId,s.OriginalIndex,s.TenantId,s.DeviceId,r.Status
+        SELECT s.PointIndex,s.MessageId,s.OriginalIndex,s.TenantId,s.DeviceId,r.Status,r.CompletedAtUnixMs,r.Fingerprint
         FROM ReceiptSource s LEFT JOIN RuleExecution r ON r.MessageId=s.MessageId AND r.TenantId=s.TenantId AND r.DeviceId=s.DeviceId
         WHERE s.BatchId=$id ORDER BY s.PointIndex LIMIT 641
         """;
@@ -197,13 +230,34 @@ Batch ReadLedger(string path, string requested, long first, int count)
             && rows.GetString(4) == sources[i].Device.ToString("D"));
         if (!rows.IsDBNull(5))
         {
-            if (rows.GetString(5) == "started") started++;
-            else if (rows.GetString(5) == "completed") completed++;
+            Require(rows.GetString(7) is { Length: 64 } hash && hash.All(char.IsAsciiHexDigit));
+            if (rows.GetString(5) == "started" && rows.IsDBNull(6))
+            {
+                if (started++ < 8) Console.WriteLine($"ruleStartedOffset={first + i}");
+            }
+            else if (rows.GetString(5) == "completed" && !rows.IsDBNull(6)) completed++;
             else throw new InvalidDataException();
         }
     }
     Require(!rows.Read());
     return new(id, database, endpoint, through, payload, points, unknown, started, completed);
+}
+
+/// <summary>核对服务端全批回执。索引可以乱序，但不能重缺、带错误码或混入其他请求。</summary>
+static void VerifyReceipt(JsonElement root, Guid id, string digest, int count)
+{
+    var items = root.GetProperty("items");
+    Require(root.GetProperty("batchId").GetGuid() == id
+        && string.Equals(root.GetProperty("payloadSha256").GetString(), digest, StringComparison.OrdinalIgnoreCase)
+        && items.GetArrayLength() == count && count is >= 1 and <= 640);
+    var seen = new bool[count];
+    foreach (var item in items.EnumerateArray())
+    {
+        int index = item.GetProperty("index").GetInt32();
+        Require((uint)index < (uint)count && !seen[index] && item.GetProperty("status").GetString() == "confirmed"
+            && (!item.TryGetProperty("errorCode", out var code) || code.ValueKind == JsonValueKind.Null));
+        seen[index] = true;
+    }
 }
 
 /// <summary>只在受保护的 Linux 目录中新建一份原始请求，拒绝覆盖、跟随文件链接或向控制台输出。</summary>
@@ -371,7 +425,7 @@ void Compare(Point[] group, JsonElement columns, Observation[] all)
         for (int i = 0; i < expected.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            if (!EqualValue(expected[i].Fields.GetProperty(name), values[i], type))
+            if (!EqualValue(expected[i].Fields.GetProperty(name), values[i], type, confirmedProof))
                 mismatches.Add(expected[i].Index);
         }
     }
@@ -383,7 +437,7 @@ void Compare(Point[] group, JsonElement columns, Observation[] all)
     }
 }
 
-static bool EqualValue(JsonElement expected, JsonElement observed, string type)
+static bool EqualValue(JsonElement expected, JsonElement observed, string type, bool strictTypes)
 {
     if (expected.ValueKind != observed.ValueKind)
         return false;
@@ -395,7 +449,7 @@ static bool EqualValue(JsonElement expected, JsonElement observed, string type)
             && observed.TryGetInt64(out var b) && a == b,
         "float64" when expected.ValueKind == JsonValueKind.Number => double.IsFinite(observed.GetDouble())
             && expected.GetDouble() == observed.GetDouble()
-            && (!expected.TryGetInt64(out var n) || (Int128)(double)n == n),
+            && (!expected.TryGetInt64(out var n) || (!strictTypes && (Int128)(double)n == n)),
         _ => false
     };
 }
@@ -407,6 +461,28 @@ static void Require(bool condition)
 
 int SelfTest()
 {
+    var id = Guid.NewGuid();
+    var digest = Convert.ToHexString(SHA256.HashData("sample"u8));
+    JsonElement Receipt(int second = 0, string status = "confirmed", string? errorCode = null) =>
+        JsonSerializer.SerializeToElement(new { batchId = id, payloadSha256 = digest, items = new object[] {
+            new { index = 1, status = "confirmed" }, new { index = second, status, errorCode }
+        } });
+    VerifyReceipt(Receipt(), id, digest.ToLowerInvariant(), 2);
+    static void Reject(Action action)
+    {
+        try { action(); }
+        catch (InvalidDataException) { return; }
+        throw new InvalidDataException();
+    }
+    Reject(() => VerifyReceipt(Receipt(), Guid.Empty, digest, 2));
+    Reject(() => VerifyReceipt(Receipt(), id, "bad", 2));
+    Reject(() => VerifyReceipt(Receipt(), id, digest, 1));
+    Reject(() => VerifyReceipt(Receipt(1), id, digest, 2));
+    Reject(() => VerifyReceipt(Receipt(-1), id, digest, 2));
+    Reject(() => VerifyReceipt(Receipt(status: "unknown"), id, digest, 2));
+    Reject(() => VerifyReceipt(Receipt(errorCode: "bad"), id, digest, 2));
+    var integer = JsonSerializer.SerializeToElement(1L);
+    Require(!EqualValue(integer, integer, "float64", true) && EqualValue(integer, integer, "float64", false));
     var field = JsonSerializer.SerializeToElement(new { x = 1L });
     var sample = new Point(0, Guid.Empty, "synthetic", 100, "test", field);
     var output = new Observation[2];

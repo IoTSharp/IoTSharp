@@ -163,15 +163,22 @@ namespace IoTSharp.FlowRuleEngine
         public async Task<bool> HasNoTelemetryRulesAsync(IReadOnlyCollection<PlayloadData> messages)
             => messages.Count > 0 && (await LookupTelemetryRulesAsync(messages, retryTimeout: false)).Messages.Count == 0;
 
-        /// <summary>普通分发只保留缓存或数据库命中的设备。未完成核验时返回原批次，绝不沿用上批结论。</summary>
+        /// <summary>普通分发只保留缓存或数据库命中的设备。逐点回执在数据库持续拒绝读取时保留原位点。</summary>
         /// <param name="messages">已经持久化的有序消息或连续前缀。</param>
+        /// <param name="pointReceipts">本次订阅是否采用逐点回执和持久化规则凭证。</param>
         /// <returns>待分发的原始消息以及固定诊断原因。</returns>
         internal Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)> SelectTelemetryRuleMessagesAsync(
-            IReadOnlyCollection<PlayloadData> messages) => LookupTelemetryRulesAsync(messages, retryTimeout: true);
+            IReadOnlyCollection<PlayloadData> messages, bool pointReceipts = false)
+            => LookupTelemetryRulesAsync(messages, retryTimeout: true, pointReceipts: pointReceipts);
+
+        /// <summary>只读退避耗尽后，逐点回执须在取得规则执行权之前报告数据库拒绝。普通超时仍允许逐条核验。</summary>
+        internal static bool ShouldStopReceiptPrecheck(bool pointReceipts, Exception error)
+            => pointReceipts && (SonnetDbWriteRecovery.IsTransientDatabaseError(error)
+                || SonnetDbWriteRecovery.WasRejected(error));
 
         /// <summary>只重试规则执行前的预查。普通分发可在首次超时后复查一次，避免短暂抖动引发整批逐条读取。</summary>
         private async Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)> LookupTelemetryRulesAsync(
-            IReadOnlyCollection<PlayloadData> messages, bool retryTimeout)
+            IReadOnlyCollection<PlayloadData> messages, bool retryTimeout, bool pointReceipts = false)
         {
             var stop = SonnetDbWriteRecovery.DispatchToken;
             var started = Stopwatch.GetTimestamp();
@@ -190,7 +197,7 @@ namespace IoTSharp.FlowRuleEngine
                     return await CheckBatchAsync(messages, stop);
                 }, stop);
             }
-            catch (Exception ex) when (!stop.IsCancellationRequested)
+            catch (Exception ex) when (!stop.IsCancellationRequested && !ShouldStopReceiptPrecheck(pointReceipts, ex))
             {
                 _logger.LogDebug(ex, "遥测批次规则检查未完成，恢复逐条查询。");
                 return (messages, "lookup_error");

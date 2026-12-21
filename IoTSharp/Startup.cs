@@ -520,7 +520,9 @@ namespace IoTSharp
                 if (settings.EventBus == EventBusFramework.SonnetMQ
                     && Configuration.GetValue<bool>("SonnetMQ:CheckEmptyRulesByBatch"))
                 {
-                    opt.ConfigureTelemetryRuleCheck(handler, frp.HasNoTelemetryRulesAsync, frp.SelectTelemetryRuleMessagesAsync,
+                    var pointReceipts = opt.services.Any(service => service.ServiceType == typeof(SonnetDbReceiptWriter));
+                    opt.ConfigureTelemetryRuleCheck(handler, frp.HasNoTelemetryRulesAsync,
+                        messages => frp.SelectTelemetryRuleMessagesAsync(messages, pointReceipts),
                         frp.HasNoAttributeRulesAsync);
                 }
                 return handler;

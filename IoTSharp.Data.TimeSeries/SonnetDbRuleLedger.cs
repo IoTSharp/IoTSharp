@@ -34,12 +34,13 @@ internal sealed class SonnetDbRuleLedger
 
     /// <summary>
     /// 将本次已确认无规则绑定的消息在一个事务内记为完成，不为每条消息单独同步日志。
-    /// 同一身份已有未决动作或指纹冲突时，回滚整批新增凭证，保留原始未决状态。
+    /// 未决动作默认拒绝。仅当本次完整批次无需派发且有逐条人工处置凭据时允许留痕核销。
     /// </summary>
     /// <param name="messages">已确认写入且无需派发的消息身份和原始内容摘要。</param>
     /// <param name="cancellationToken">取消时保留队列位点，重投可重新核对已提交凭证。</param>
+    /// <param name="review">运维审批号及批次、请求摘要、原始开始时间和指纹。只用于队首原消息。</param>
     internal void RecordNoRules(IReadOnlyList<(Guid TenantId, Guid DeviceId, string MessageId, string Fingerprint)> messages,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? review = null)
     {
         ArgumentNullException.ThrowIfNull(messages);
         if (messages.Count is < 1 or > 16384)
@@ -75,12 +76,72 @@ internal sealed class SonnetDbRuleLedger
             fingerprint.Value = item.Fingerprint;
             if (command.ExecuteNonQuery() != 1)
             {
+                if (item == messages[0] && !string.IsNullOrEmpty(review))
+                    ReviewPendingRule(command, review, messages.Count);
                 CheckCompleted(command, item.Fingerprint);
                 command.CommandText = insert;
             }
         }
         deadline.Token.ThrowIfCancellationRequested();
         transaction.Commit();
+    }
+
+    /// <summary>
+    /// 仅在无规则批次的同一事务内处理经人工接受的历史不确定性。保留独立处置记录，
+    /// 不把它当作历史外部动作成功的证明。回执压缩不会移除该记录。
+    /// </summary>
+    private static void ReviewPendingRule(SqliteCommand owner, string review, int count)
+    {
+        var parts = review.Split(':', 5);
+        if (parts.Length != 5 || !Guid.TryParseExact(parts[0], "D", out var decision) || decision == Guid.Empty
+            || !Guid.TryParseExact(parts[1], "D", out var batch) || batch == Guid.Empty
+            || parts[2].Length != 64 || !parts[2].All(char.IsAsciiHexDigit)
+            || !long.TryParse(parts[3], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var started) || started <= 0
+            || parts[4].Length != 64 || !parts[4].All(char.IsAsciiHexDigit)
+            || !string.Equals(parts[4], (string?)owner.Parameters["$fingerprint"].Value, StringComparison.Ordinal))
+            return;
+
+        using var cmd = owner.Connection!.CreateCommand();
+        cmd.Transaction = owner.Transaction;
+        cmd.Parameters.AddWithValue("$decision", decision.ToString("D"));
+        cmd.Parameters.AddWithValue("$batch", batch.ToString("D"));
+        cmd.Parameters.AddWithValue("$digest", Convert.FromHexString(parts[2]));
+        cmd.Parameters.AddWithValue("$started", started);
+        cmd.Parameters.AddWithValue("$count", count);
+        foreach (var name in new[] { "$tenant", "$device", "$message", "$fingerprint", "$time" })
+            cmd.Parameters.AddWithValue(name, owner.Parameters[name].Value);
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS RuleExecutionReview(
+                DecisionId TEXT PRIMARY KEY, BatchId TEXT NOT NULL, PayloadSha256 BLOB NOT NULL,
+                TenantId TEXT NOT NULL, DeviceId TEXT NOT NULL, MessageId TEXT NOT NULL, Fingerprint TEXT NOT NULL,
+                StartedAtUnixMs INTEGER NOT NULL, ReviewedAtUnixMs INTEGER NOT NULL, Disposition TEXT NOT NULL
+            ) WITHOUT ROWID;
+            """;
+        cmd.ExecuteNonQuery();
+        cmd.CommandText = """
+            INSERT INTO RuleExecutionReview
+            SELECT $decision,p.BatchId,p.PayloadSha256,r.TenantId,r.DeviceId,r.MessageId,r.Fingerprint,
+                   r.StartedAtUnixMs,$time,'historical_effect_unknown_current_no_rules'
+            FROM ReceiptProof p JOIN ReceiptBatch b ON b.BatchId=p.BatchId AND b.EntrySha256=p.EntrySha256
+            JOIN ReceiptSource s ON s.BatchId=p.BatchId AND s.PointIndex=0 AND s.OriginalIndex=0
+            JOIN RuleExecution r ON s.MessageId=r.MessageId AND s.DeviceId=r.DeviceId AND s.TenantId=r.TenantId
+            JOIN ReceiptRetention a ON a.Id=1 AND a.AckThrough=p.FirstOffset-1
+            WHERE p.BatchId=$batch AND p.PayloadSha256=$digest AND p.AckThrough IS NULL
+              AND p.PointCount=$count AND p.LastOffset=p.FirstOffset+$count-1
+              AND s.MessageId='sonnetmq:telemetry:iotsharp.services.datastream.telemetrydata:' || p.FirstOffset
+              AND r.MessageId=$message AND r.TenantId=$tenant AND r.DeviceId=$device AND r.Fingerprint=$fingerprint
+              AND r.StartedAtUnixMs=$started AND r.Status='started' AND r.CompletedAtUnixMs IS NULL
+            """;
+        if (cmd.ExecuteNonQuery() != 1)
+            return;
+        cmd.CommandText = """
+            UPDATE RuleExecution SET Status='completed',CompletedAtUnixMs=$time
+            WHERE TenantId=$tenant AND DeviceId=$device AND MessageId=$message AND Fingerprint=$fingerprint
+              AND StartedAtUnixMs=$started AND Status='started' AND CompletedAtUnixMs IS NULL
+            """;
+        if (cmd.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("人工处置未能匹配原始规则凭证，已取消整批处理。");
     }
 
     /// <summary>

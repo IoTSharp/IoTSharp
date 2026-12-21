@@ -337,15 +337,16 @@ namespace IoTSharp.EventBus
                         messages = Array.Empty<PlayloadData>();
                     stop.ThrowIfCancellationRequested();
                 }
+                catch (Exception ex) when (SonnetDbWriteRecovery.IsTransientDatabaseError(ex)
+                    || SonnetDbWriteRecovery.WasRejected(ex))
+                {
+                    // 存储已确认。数据库仍不可用时，逐条回调会先提交 started，阻止后续安全重投。
+                    throw SonnetDbWriteRecovery.AfterTelemetryRulesRejected(ex);
+                }
                 catch (Exception ex) when (window != null && !stop.IsCancellationRequested)
                 {
                     _logger.LogDebug(ex, "逐点回执规则预查未完成，保留已确认前缀的逐条回调。");
                     messages = confirmed;
-                }
-                catch (Exception ex) when (SonnetDbWriteRecovery.IsTransientDatabaseError(ex)
-                    || SonnetDbWriteRecovery.WasRejected(ex))
-                {
-                    throw SonnetDbWriteRecovery.AfterTelemetryRulesRejected(ex);
                 }
             }
 
