@@ -11,6 +11,13 @@ namespace IoTSharp.Storage;
 /// <summary>为逐点回执和规则凭证打开本机持久库。禁止使用内存、临时或共享网络路径。</summary>
 internal static class SonnetDbJournalConnection
 {
+    /// <summary>兼容未编入 JSON 表函数的本地 SQLite。仅在当前连接上探测，不跨账本缓存。</summary>
+    internal static bool SupportsJsonEach(SqliteCommand command)
+    {
+        command.CommandText = "SELECT 1 FROM pragma_module_list WHERE name='json_each'";
+        return command.ExecuteScalar() is not null;
+    }
+
     /// <summary>在检查文件存在性或打开连接前排除相对路径和共享网络位置。</summary>
     internal static string LocalPath(string journalPath)
     {
@@ -37,7 +44,7 @@ internal static class SonnetDbJournalConnection
             settings.CommandText = "PRAGMA journal_mode=WAL";
             if (!string.Equals(settings.ExecuteScalar() as string, "wal", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("本地凭证库无法启用 WAL。");
-            settings.CommandText = "PRAGMA synchronous=FULL";
+            settings.CommandText = "PRAGMA synchronous=FULL;";
             settings.ExecuteNonQuery();
             return connection;
         }
@@ -432,6 +439,22 @@ internal sealed class SonnetDbReceiptJournal
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        // 专用账本的消息身份已校验为规范位点。一次展开刚登记的有序来源，不拼接 SQL，也不重新生成位点。
+        if (_compactId != null && batch.Sources.Count >= 16 && SonnetDbJournalConnection.SupportsJsonEach(command))
+        {
+            command.CommandText = """
+                INSERT INTO ReceiptSource(MessageId,OriginalIndex,BatchId,PointIndex,TenantId,DeviceId)
+                SELECT json_extract(j.value,'$.Source.MessageId'), json_extract(j.value,'$.Source.OriginalIndex'),
+                       b.BatchId, j.key, json_extract(j.value,'$.Source.TenantId'), json_extract(j.value,'$.Source.DeviceId')
+                FROM ReceiptBatch b, json_each(CAST(b.Entry AS TEXT), '$.Result.Items') j
+                WHERE b.BatchId=$id
+                """;
+            command.Parameters.AddWithValue("$id", batch.BatchId.ToString("D"));
+            token.ThrowIfCancellationRequested();
+            if (command.ExecuteNonQuery() != batch.Sources.Count)
+                throw new InvalidDataException("回执来源登记数量不符。");
+            return;
+        }
         command.CommandText = "INSERT INTO ReceiptSource(MessageId,OriginalIndex,BatchId,PointIndex) VALUES($message,$point,$id,$index)";
         command.Parameters.AddWithValue("$id", batch.BatchId.ToString("D"));
         var message = command.Parameters.Add("$message", SqliteType.Text);

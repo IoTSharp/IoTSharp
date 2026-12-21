@@ -92,6 +92,57 @@ public sealed class SonnetDbReceiptJournalRetentionTests : IDisposable
         return (long)command.ExecuteScalar()!;
     }
 
+    /// <summary>跨块、非连续位点及不足一块的尾部仍按原序登记，重开后只复用原证明。</summary>
+    [Theory]
+    [InlineData(8)]
+    [InlineData(17)]
+    [InlineData(639)]
+    public async Task BlockInsert_ReopenAndReplayPreservesEveryPosition(int count)
+    {
+        var offsets = Enumerable.Range(0, count).Select(i => 2_000_000_000L + 3 * i).ToArray();
+        var batch = Batch(offsets);
+        await Submit(new SonnetDbReceiptJournal(FilePath, true), batch);
+        var reopened = new SonnetDbReceiptJournal(FilePath, true);
+        using var replies = new Replies(batch, "confirmed");
+        using var client = new HttpClient(replies) { BaseAddress = new Uri("http://receipts.test/") };
+        var result = await reopened.WriteAsync(client, "db", null, Batch(offsets), true, Token);
+        Assert.Equal(0, replies.Posts);
+        Assert.Equal(batch.Sources, result.Items.Select(i => i.Source));
+        Assert.All(result.Items, i => Assert.Equal(SonnetDbPointReceiptStatus.Confirmed, i.Status));
+        Complete(batch);
+        Complete(batch);
+        Assert.Equal(count, Scalar("SELECT count(*) FROM RuleExecution"));
+        reopened.AcknowledgeThrough(Topic, offsets[^1], Token);
+        Assert.Equal(0, Scalar("SELECT count(*) FROM ReceiptSource"));
+        Assert.Equal(0, Scalar("SELECT count(*) FROM RuleExecution"));
+        Assert.Equal(offsets[^1], Scalar("SELECT AckThrough FROM ReceiptProof"));
+    }
+
+    /// <summary>已开始或指纹不符的旧凭证阻止本批其余登记，不能越过冲突行留下新的完成凭证。</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(9, true)]
+    [InlineData(16, false)]
+    [InlineData(639, true)]
+    public async Task BlockInsert_UnresolvedOrConflictingRuleRollsBackAllBlocks(int conflict, bool started)
+    {
+        var batch = Batch(Enumerable.Range(0, 640).Select(i => (long)i).ToArray());
+        await Submit(new SonnetDbReceiptJournal(FilePath, true), batch);
+        var ledger = new SonnetDbRuleLedger(FilePath);
+        var id = batch.Sources[conflict].MessageId;
+        if (started)
+            await Assert.ThrowsAsync<IOException>(() => ledger.ExecuteOnceAsync(_tenant, _device, id,
+                "fingerprint", () => throw new IOException(), Token));
+        else
+            ledger.RecordNoRules([(_tenant, _device, id, "old-fingerprint")], Token);
+
+        Assert.Throws<InvalidOperationException>(() => Complete(batch));
+        Assert.Equal(1, Scalar("SELECT count(*) FROM RuleExecution"));
+        Assert.Equal(started ? 1 : 0, Scalar("SELECT count(*) FROM RuleExecution WHERE Status='started'"));
+        Assert.Equal(640, Scalar("SELECT count(*) FROM ReceiptSource"));
+        Assert.Equal(-1, Scalar("SELECT AckThrough FROM ReceiptRetention"));
+    }
+
     /// <summary>审批只能核销已确认且本次全批无需规则的原队首。确认、压缩后仍能追溯人工决定。</summary>
     [Fact]
     public async Task ReviewedNoRules_RequiresOriginalProofAndRetainsDecisionAfterAck()

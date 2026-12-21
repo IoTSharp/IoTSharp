@@ -132,7 +132,8 @@ namespace IoTSharp.EventBus
             var stop = SonnetDbWriteRecovery.DispatchToken;
             stop.ThrowIfCancellationRequested();
             using var scope = _scopeFactor.CreateScope();
-            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var context = scope.ServiceProvider.GetKeyedService<ApplicationDbContext>(typeof(AttributeLatest))
+                ?? scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             if (context.Database.ProviderName != "SonnetDB.EntityFrameworkCore")
                 return false;
 
@@ -153,14 +154,8 @@ namespace IoTSharp.EventBus
             var started = Stopwatch.GetTimestamp();
             using (SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributePrepare))
             {
-                foreach (var message in messages)
-                {
-                    stop.ThrowIfCancellationRequested();
-                    var values = message.ToDictionary();
-                    if (values.Count == 0 || context.PreparingData<AttributeLatest>(values, message.DeviceId,
-                        message.DataSide, message.ts).Count != 0)
-                        return false;
-                }
+                if (!await context.PrepareQueuedAttributesAsync(messages, stop))
+                    return false;
             }
             using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributeSaveChanges);
             using var commandTiming = SonnetMqProcessingMetrics.BeginAttributeSaveChanges();

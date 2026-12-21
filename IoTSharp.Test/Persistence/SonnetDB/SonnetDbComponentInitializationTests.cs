@@ -42,10 +42,12 @@ namespace IoTSharp.Test.Persistence.SonnetDB;
 public sealed partial class SonnetDbComponentInitializationTests : IDisposable
 {
     private readonly string _root;
+    private readonly Xunit.Abstractions.ITestOutputHelper _output;
 
     /// <summary>验证 SonnetDbComponentInitializationTests 对应的测试场景。</summary>
-    public SonnetDbComponentInitializationTests()
+    public SonnetDbComponentInitializationTests(Xunit.Abstractions.ITestOutputHelper output)
     {
+        _output = output;
         _root = Path.Combine(Path.GetTempPath(), "iotsharp-sonnetdb-components-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
     }

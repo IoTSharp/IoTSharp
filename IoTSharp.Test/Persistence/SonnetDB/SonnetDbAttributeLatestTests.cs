@@ -14,6 +14,7 @@ using IoTSharp.Data.SonnetDB;
 using IoTSharp.EventBus;
 using IoTSharp.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SonnetDB.EntityFrameworkCore.Extensions;
@@ -173,6 +174,115 @@ public sealed class SonnetDbAttributeLatestTests : IDisposable
         Assert.Equal(2, samples);
     }
 
+    /// <summary>
+    /// 同名键按设备隔离。候选行数刚好达到预算时仍合并，超出时重新逐设备预读，始终只保存一次。
+    /// </summary>
+    [Theory]
+    [InlineData(2, 2, false, 1)]
+    [InlineData(8, 4, false, 1)]
+    [InlineData(8, 5, false, 9)]
+    [InlineData(8, 2, true, 2)]
+    public async Task OrderedAttribute_MultiKeyReadIsBoundedAndPreservesDeviceValues(
+        int count, int existingKeys, bool includeSingleKey, int expectedReads)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var services = CreateServices();
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Database.EnsureCreatedAsync(timeout.Token);
+        var tenant = new Tenant { Id = Guid.NewGuid(), Name = "multi-key-tenant" };
+        db.Tenant.Add(tenant);
+        // 最后一台设备只作为对照，不参与本批。
+        var devices = Enumerable.Range(0, count + 1).Select(i => new Device
+            { Id = Guid.NewGuid(), Name = $"multi-key-{i}", TenantId = tenant.Id }).ToArray();
+        db.Device.AddRange(devices);
+        var stamp = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+        db.AttributeLatest.AddRange(devices.SelectMany((device, i) =>
+            Enumerable.Range(0, existingKeys).Select(k => new AttributeLatest
+            {
+                Catalog = DataCatalog.AttributeLatest, DeviceId = device.Id,
+                KeyName = k == 0 ? "shared" : $"keep-{k}", Value_Long = i,
+                DateTime = stamp, DataSide = DataSide.ClientSide, Type = DataType.Long
+            })));
+        await db.SaveChangesAsync(timeout.Token);
+        var options = new EventBusOption { AppSettings = new AppSettings { CachingUseIn = CachingUseIn.InMemory } };
+        EventBusOption.RunRulesEventHander builtin = (_, _, _) => throw new InvalidOperationException();
+        options.ConfigureTelemetryRuleCheck(builtin, _ => Task.FromResult(false),
+            batch => Task.FromResult((batch, "all")), _ => Task.FromResult(true));
+        options.RunRules += builtin;
+        var subscriber = new EventBusSubscriber(NullLogger.Instance, services.GetRequiredService<IServiceScopeFactory>(),
+            null!, services.GetRequiredService<IEasyCachingProviderFactory>(), options);
+        var batch = devices.Take(count).Select((device, i) => new PlayloadData
+        {
+            DeviceId = device.Id, DataCatalog = DataCatalog.AttributeData, DataSide = DataSide.ClientSide,
+            ts = i == 0 ? stamp.AddMinutes(-1) : stamp,
+            MsgBody = new() { ["shared"] = 100 + i, ["backfill"] = 200 + i }
+        }).ToArray();
+        if (includeSingleKey)
+            batch[^1].MsgBody.Remove("backfill");
+
+        using var measurements = new MeterListener();
+        int reads = 0, saves = 0;
+        measurements.InstrumentPublished = (instrument, listener) =>
+        {
+            if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing"
+                && instrument.Name is "attribute.batch.save" or "attribute.pre_read" or "attribute.save_changes")
+                listener.EnableMeasurementEvents(instrument);
+        };
+        measurements.SetMeasurementEventCallback<double>((instrument, _, _, _) =>
+        {
+            if (instrument.Name == "attribute.pre_read")
+                Interlocked.Increment(ref reads);
+            if (instrument.Name == "attribute.save_changes")
+                Interlocked.Increment(ref saves);
+        });
+        measurements.Start();
+        using var ordered = SonnetDbWriteRecovery.Enable(timeout.Token);
+        Assert.True(await subscriber.TryStoreAttributesAsync(batch));
+        Assert.Equal(expectedReads, reads);
+        Assert.Equal(1, saves);
+
+        var rows = (await db.AttributeLatest.AsNoTracking().ToListAsync(timeout.Token))
+            .ToDictionary(row => (row.DeviceId, row.KeyName));
+        Assert.Equal(devices.Length * existingKeys + count - (includeSingleKey ? 1 : 0), rows.Count);
+        Assert.Equal((long)count, rows[(devices[^1].Id, "shared")].Value_Long);
+        for (int i = 0; i < count; i++)
+        {
+            timeout.Token.ThrowIfCancellationRequested();
+            var id = devices[i].Id;
+            Assert.Equal(i == 0 ? 0L : 100L + i, rows[(id, "shared")].Value_Long);
+            Assert.Equal((long)i, rows[(id, "keep-1")].Value_Long);
+            if (includeSingleKey && i == count - 1)
+                continue;
+            Assert.Equal(200L + i, rows[(id, "backfill")].Value_Long);
+            Assert.Equal(batch[i].ts, rows[(id, "backfill")].DateTime);
+        }
+    }
+
+    /// <summary>属性专用上下文不改变常规池的批量和对象身份，保留调用方显式指定的上限。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(32)]
+    public void AttributeBatchContext_UsesSeparateOptionsAndRespectsExplicitLimit(int? configured)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IDataBaseModelBuilderOptions>(new SonnetDbModelBuilderOptions());
+        services.AddDbContextPool<ApplicationDbContext>(options =>
+            options.UseSonnetDB($"Data Source={Path.Combine(_root, "db")}", db =>
+            {
+                if (configured.HasValue)
+                    db.MaxBatchSize(configured.Value);
+            }));
+        services.AddSonnetDbAttributeBatchContext();
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var regular = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var writes = scope.ServiceProvider.GetRequiredKeyedService<ApplicationDbContext>(typeof(AttributeLatest));
+        Assert.NotSame(regular, writes);
+        Assert.Equal(configured ?? 256, RelationalOptionsExtension.Extract(writes.GetService<IDbContextOptions>()).MaxBatchSize);
+        Assert.Equal(configured, RelationalOptionsExtension.Extract(regular.GetService<IDbContextOptions>()).MaxBatchSize);
+    }
+
     /// <summary>建立隔离的嵌入数据库和规则调用所需的本地缓存。</summary>
     private ServiceProvider CreateServices()
     {
@@ -181,6 +291,7 @@ public sealed class SonnetDbAttributeLatestTests : IDisposable
         services.AddEasyCaching(options => options.UseInMemory("CachingUseIn-InMemory"));
         services.AddSingleton<IDataBaseModelBuilderOptions>(new SonnetDbModelBuilderOptions());
         services.AddDbContext<ApplicationDbContext>(options => options.UseSonnetDB($"Data Source={Path.Combine(_root, "db")}"));
+        services.AddSonnetDbAttributeBatchContext();
         return services.BuildServiceProvider(validateScopes: true);
     }
 

@@ -1,11 +1,13 @@
 using IoTSharp.Contracts;
 using IoTSharp.Data;
+using IoTSharp.Data.Extensions;
 using IoTSharp.Extensions;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using Dic = System.Collections.Generic.Dictionary<string, System.Exception>;
 
@@ -107,15 +109,71 @@ namespace IoTSharp.Data
             where L : DataStorage, new()
             => _context.PreparingData<L>(data, deviceId, dataSide, sourceTimestamp: null);
 
+        /// <summary>
+        /// 为已验证同租户、无规则且每设备一条的 SonnetMQ 属性小批准备实体。
+        /// 仅在本批独享的上下文中调用，返回 false 时调用方丢弃上下文，不执行保存。
+        /// </summary>
+        internal static async Task<bool> PrepareQueuedAttributesAsync(this ApplicationDbContext context,
+            IReadOnlyCollection<PlayloadData> messages, CancellationToken stop)
+        {
+            var inputs = new Dictionary<Guid, Dictionary<string, object>>(messages.Count);
+            foreach (var message in messages)
+            {
+                stop.ThrowIfCancellationRequested();
+                var values = message.ToDictionary();
+                if (values.Count == 0 || (message.DataSide != DataSide.ServerSide
+                    && values.Keys.Any(IsReservedCollectionConfigurationKey)))
+                    return false;
+                inputs.Add(message.DeviceId, values);
+            }
+
+            var existing = await ReadQueuedAttributesAsync(context, inputs, stop);
+            foreach (var message in messages)
+            {
+                stop.ThrowIfCancellationRequested();
+                var values = inputs[message.DeviceId];
+                var errors = existing.TryGetValue(message.DeviceId, out var rows)
+                    ? ApplyDeviceValues(context, values, message.DeviceId, message.DataSide, message.ts, rows)
+                    : context.PreparingData<AttributeLatest>(values, message.DeviceId, message.DataSide, message.ts);
+                if (errors.Count != 0)
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 合并多键设备的范围查询。返回的设备即使没有已有行也有空字典，缺席的设备仍走原预读路径。
+        /// </summary>
+        private static async Task<Dictionary<Guid, Dictionary<string, AttributeLatest>>> ReadQueuedAttributesAsync(
+            ApplicationDbContext context, Dictionary<Guid, Dictionary<string, object>> inputs, CancellationToken stop)
+        {
+            // 单键保留完整主键点查，避免为一个键读取整台设备的属性。
+            var devices = inputs.Where(pair => pair.Value.Count > 1).Select(pair => pair.Key).ToArray();
+            if (devices.Length < 2)
+                return new();
+
+            using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributePreRead);
+            // 只按设备过滤，避免按同名键跨设备扫描。多取一行判定是否截断，超限时不跟踪任何候选行。
+            var limit = Math.Min(1024, 2 * devices.Sum(id => inputs[id].Count));
+            var rows = await context.AttributeLatest.AsNoTracking()
+                .Where(row => devices.Contains(row.DeviceId)).Take(limit + 1).ToListAsync(stop);
+            if (rows.Count > limit)
+                return new();
+
+            var existing = devices.ToDictionary(id => id, _ => new Dictionary<string, AttributeLatest>(StringComparer.Ordinal));
+            foreach (var row in rows)
+            {
+                if (inputs[row.DeviceId].ContainsKey(row.KeyName))
+                    existing[row.DeviceId].Add(row.KeyName, context.AttributeLatest.Attach(row).Entity);
+            }
+            return existing;
+        }
+
         /// <summary>按同一字段校验和设备时间顺序准备更新，由调用方决定何时提交。</summary>
         internal static Dic PreparingData<L>(this ApplicationDbContext _context,
             Dictionary<string, object> data, Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp)
             where L : DataStorage, new()
         {
-            if (sourceTimestamp.HasValue)
-                sourceTimestamp = ToAttributeUtc(sourceTimestamp.Value);
-
-            Dic exceptions = new Dic();
             var keyNames = data
                 .Where(kp => kp.Key != null && kp.Value != null)
                 .Where(kp => typeof(L) != typeof(AttributeLatest) || dataSide == DataSide.ServerSide
@@ -155,6 +213,18 @@ namespace IoTSharp.Data
                 }
                 deviceData = matchingRows.ToDictionary(row => row.KeyName);
             }
+            return ApplyDeviceValues(_context, data, deviceId, dataSide, sourceTimestamp, deviceData);
+        }
+
+        /// <summary>单设备与批量预读共用逐键校验、迟到判断及新增和更新逻辑。</summary>
+        private static Dic ApplyDeviceValues<L>(ApplicationDbContext _context, Dictionary<string, object> data,
+            Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp, Dictionary<string, L> deviceData)
+            where L : DataStorage, new()
+        {
+            if (sourceTimestamp.HasValue)
+                sourceTimestamp = ToAttributeUtc(sourceTimestamp.Value);
+
+            Dic exceptions = new Dic();
             var catalog = GetCatalog<L>();
 
             foreach (var kp in data)

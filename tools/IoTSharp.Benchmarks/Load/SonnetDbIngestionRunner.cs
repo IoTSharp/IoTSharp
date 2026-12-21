@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
@@ -13,6 +14,7 @@ using IoTSharp.Data;
 using IoTSharp.Data.SonnetDB;
 using IoTSharp.EventBus;
 using IoTSharp.EventBus.SonnetMQ;
+using IoTSharp.FlowRuleEngine;
 using IoTSharp.Services;
 using IoTSharp.SonnetDb.Contracts;
 using IoTSharp.Storage;
@@ -37,6 +39,7 @@ internal static class SonnetDbIngestionRunner
     {
         if (args.Length != 3 || !ushort.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var port)
             || port < 1024 || args[2] is not ("smoke" or "single" or "batch"
+                or "attribute-smoke" or "attribute-default" or "attribute-batch"
                 or "telemetry-smoke" or "telemetry-ordered" or "telemetry-grouped"
                 or "telemetry-receipt-smoke" or "telemetry-receipt" or "telemetry-receipt-lost" or "telemetry-receipt-resume"
                 or "telemetry-receipt-prefix"
@@ -58,10 +61,13 @@ internal static class SonnetDbIngestionRunner
         var direct = Connection(endpoint);
         if (args[2].StartsWith("telemetry-", StringComparison.Ordinal))
             return await TelemetryCatchupProbe.RunAsync(direct, Telemetry, args[2], token);
+        bool attributes = args[2].StartsWith("attribute-", StringComparison.Ordinal);
+        int devices = args[2] == "attribute-smoke" ? 2 : 8;
         var settings = new AppSettings
         {
             EventBus = EventBusFramework.SonnetMQ, EventBusMQ = EventBusMQ.SonnetMQ,
-            CachingUseIn = CachingUseIn.InMemory, ConsumerThreadCount = 1,
+            CachingUseIn = attributes ? CachingUseIn.SonnetDB : CachingUseIn.InMemory, ConsumerThreadCount = 1,
+            CachingUseSonnetDBKeyspace = "cache", CachingUseSonnetDBNamespace = "probe",
             ConnectionStrings = new Dictionary<string, string>
             {
                 ["TelemetryStorage"] = direct + ";AutoCreate=true;RemoteWriteBatchSize=128;RemoteGroupByDevice=true"
@@ -71,9 +77,23 @@ internal static class SonnetDbIngestionRunner
         await using var proxy = await FaultProxy.StartAsync(endpoint, token);
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddEasyCaching(options => options.UseInMemory("CachingUseIn-InMemory"));
+        if (attributes)
+        {
+            services.AddEasyCaching(options => options.UseSonnetDB(config =>
+            {
+                config.ConnectionString = direct;
+                config.Keyspace = settings.CachingUseSonnetDBKeyspace;
+                config.Namespace = settings.CachingUseSonnetDBNamespace;
+                config.ExpirationScanInterval = TimeSpan.Zero;
+            }, "CachingUseIn-SonnetDB"));
+            services.Configure<SonnetMqEventBusOptions>(o => o.PullBatchSize = o.AttributeWriteBatchSize = devices);
+        }
+        else
+            services.AddEasyCaching(options => options.UseInMemory("CachingUseIn-InMemory"));
         services.AddSingleton<IDataBaseModelBuilderOptions>(new SonnetDbModelBuilderOptions());
         services.AddDbContext<ApplicationDbContext>(options => options.UseSonnetDB(Connection(proxy.BaseUrl)));
+        if (attributes && args[2] != "attribute-default")
+            services.AddSonnetDbAttributeBatchContext();
         services.AddSingleton<IStorage>(storage);
         var health = services.AddHealthChecks();
         var effects = new ConcurrentQueue<EventType>();
@@ -82,13 +102,16 @@ internal static class SonnetDbIngestionRunner
             options.AppSettings = settings;
             options.EventBusMQ = direct;
             options.HealthChecks = health;
-            options.RunRules = (_, _, kind) => { effects.Enqueue(kind); return Task.CompletedTask; };
+            if (!attributes)
+                options.RunRules = (_, _, kind) => { effects.Enqueue(kind); return Task.CompletedTask; };
             options.UseSonnetMQ();
         });
         await using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await db.Database.EnsureCreatedAsync(token);
+        if (attributes)
+            return await VerifyAttributeBatchesAsync(provider, db, settings, proxy, args[2], devices, token);
         var device = new Device { Name = "isolated-ingestion" };
         db.Device.Add(device);
         await db.SaveChangesAsync(token);
@@ -123,8 +146,8 @@ internal static class SonnetDbIngestionRunner
         {
             for (int i = 0; i < 120; i++)
             {
-                var attributes = await mq.GetStatsAsync(Attribute, token);
-                if (attributes.ConsumerOffsets.GetValueOrDefault("iotsharp") == 3
+                var attributeStats = await mq.GetStatsAsync(Attribute, token);
+                if (attributeStats.ConsumerOffsets.GetValueOrDefault("iotsharp") == 3
                     && (await mq.GetStatsAsync(Telemetry, token)).ConsumerOffsets.GetValueOrDefault("iotsharp") == 1)
                 {
                     confirmed = true;
@@ -180,6 +203,101 @@ internal static class SonnetDbIngestionRunner
         if (args[2] == "batch" && (batch != 2 || single != 0)
             || args[2] == "single" && (batch != 0 || single < 2 * keys))
             throw new InvalidOperationException("属性事务请求数量不符。");
+        return 0;
+    }
+
+    /// <summary>在真队列和空规则库中分别确认插入、更新，核对同租户各设备的全部同名键及事务请求。</summary>
+    private static async Task<int> VerifyAttributeBatchesAsync(IServiceProvider provider, ApplicationDbContext db,
+        AppSettings settings, FaultProxy proxy, string mode, int devices, CancellationToken token)
+    {
+        int keys = mode == "attribute-smoke" ? 2 : 43;
+        int maxBatch = mode == "attribute-default" ? 64 : 256;
+        var owner = new Tenant { Id = Guid.NewGuid(), Name = "attribute-probe" };
+        var ids = Enumerable.Range(0, devices).Select(_ => Guid.NewGuid()).ToArray();
+        db.Tenant.Add(owner);
+        db.Device.AddRange(ids.Select(id => new Device { Id = id, Name = $"device-{id:N}", TenantId = owner.Id }));
+        await db.SaveChangesAsync(token);
+
+        var rules = new FlowRuleProcessor(NullLogger<FlowRuleProcessor>.Instance,
+            provider.GetRequiredService<IServiceScopeFactory>(), Options.Create(settings), null!,
+            provider.GetRequiredService<IEasyCachingProviderFactory>());
+        var options = provider.GetRequiredService<EventBusOption>();
+        options.ConfigureTelemetryRuleCheck(rules.RunRules, rules.HasNoTelemetryRulesAsync,
+            messages => rules.SelectTelemetryRuleMessagesAsync(messages), rules.HasNoAttributeRulesAsync);
+        options.RunRules += rules.RunRules;
+        var mq = provider.GetRequiredService<SndbMqClient>();
+        if (await mq.EnsureConsumerGroupAsync(Attribute, "iotsharp", token) != 0)
+            throw new InvalidOperationException("合成属性队列必须从零开始。");
+        var worker = provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>().Single();
+        await worker.StartAsync(token);
+        try
+        {
+            for (int round = 0; round < 2; round++)
+            {
+                token.ThrowIfCancellationRequested();
+                var stamp = new DateTime(2026, 12, 10, 1, 0, round, DateTimeKind.Utc);
+                var entries = ids.Select(id => new SndbMqPublishEntry(JsonSerializer.SerializeToUtf8Bytes(new PlayloadData
+                {
+                    DeviceId = id, ts = stamp, DataSide = DataSide.ClientSide, DataCatalog = DataCatalog.AttributeData,
+                    MsgBody = Enumerable.Range(0, keys).ToDictionary(i => $"key{i}", i => (object)$"{round}-{id:N}-{i}")
+                }))).ToArray();
+                var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var timings = new Dictionary<string, List<double>>
+                {
+                    ["attribute.pre_read"] = [], ["attribute.save_changes"] = [], ["attribute.batch.save"] = []
+                };
+                using var listener = new MeterListener();
+                listener.InstrumentPublished = (instrument, source) =>
+                {
+                    if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing"
+                        && (instrument.Name == "delivery.messages" || timings.ContainsKey(instrument.Name)))
+                        source.EnableMeasurementEvents(instrument);
+                };
+                listener.SetMeasurementEventCallback<double>((instrument, value, _, _) => timings[instrument.Name].Add(value));
+                listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+                {
+                    if (tags.Length != 2 || tags[0].Value is not "attribute-data") return;
+                    if (tags[1].Value is "completed" && count == devices)
+                        done.TrySetResult();
+                    else
+                        done.TrySetException(new InvalidOperationException("属性批未获得整批正常确认。"));
+                });
+                listener.Start();
+                proxy.Events.Clear();
+                var offsets = await mq.PublishManyAsync(Attribute, entries, token);
+                if (offsets.Count != devices || offsets.Where((offset, i) => offset != round * devices + i).Any())
+                    throw new InvalidOperationException("合成属性位点不连续。");
+                await done.Task.WaitAsync(TimeSpan.FromSeconds(30), token);
+
+                // 只统计本轮事务中的真实请求，排除建表、设备准备、预读和确认后的核验查询。
+                var requests = proxy.Events.Where(e => e.Path.Contains("/transactions/", StringComparison.Ordinal)).ToArray();
+                int batches = requests.Count(e => e.Path.EndsWith("/sql/batch", StringComparison.Ordinal));
+                int single = requests.Count(e => e.Path.EndsWith("/sql", StringComparison.Ordinal));
+                int commits = requests.Count(e => e.Path.EndsWith("/commit", StringComparison.Ordinal));
+                var stats = await mq.GetStatsAsync(Attribute, token);
+                var rows = (await db.AttributeLatest.AsNoTracking().ToListAsync(token))
+                    .ToDictionary(row => (row.DeviceId, row.KeyName));
+                if (stats.NextOffset != (round + 1) * devices || stats.ConsumerOffsets["iotsharp"] != stats.NextOffset
+                    || rows.Count != devices * keys || ids.Any(id => Enumerable.Range(0, keys).Any(i =>
+                        !rows.TryGetValue((id, $"key{i}"), out var row) || row.DateTime != stamp
+                        || row.Value_String != $"{round}-{id:N}-{i}")))
+                    throw new InvalidOperationException("属性确认位点或跨设备同名键回读不符。");
+                Console.WriteLine(JsonSerializer.Serialize(new
+                {
+                    mode, round, devices, keys, maxBatch, verified = rows.Count, confirmed = stats.NextOffset,
+                    batches, single, commits, timings
+                }));
+                if (timings.Values.Any(samples => samples.Count != 1) || commits != 1 || single != 0
+                    || batches != (devices * keys + maxBatch - 1) / maxBatch
+                    || requests.Any(e => e.Status is < 200 or >= 300 || e.ResponseDropped))
+                    throw new InvalidOperationException("属性预读、保存或事务批次不符。");
+            }
+        }
+        finally
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await worker.StopAsync(stop.Token);
+        }
         return 0;
     }
 }

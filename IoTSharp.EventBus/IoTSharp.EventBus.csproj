@@ -9,6 +9,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="IoTSharp" />
     <InternalsVisibleTo Include="IoTSharp.Test" />
+    <InternalsVisibleTo Include="IoTSharp.Benchmarks" />
     <InternalsVisibleTo Include="IoTSharp.EventBus.SonnetMQ" />
     <PackageReference Include="EasyCaching.Core" />
   </ItemGroup>

@@ -52,11 +52,22 @@ internal sealed class SonnetDbRuleLedger
         using var transaction = connection.BeginTransaction(deferred: false);
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // 人工处置、旧版 SQLite 和非标准身份仍使用原逐条路径。冲突必须逐条检验，不能以忽略插入代替核对。
+        if (messages.Count is >= 16 and <= SonnetDbPointReceiptBatch.MaxMultiMeasurementPoints
+            && string.IsNullOrEmpty(review) && SonnetDbJournalConnection.SupportsJsonEach(command)
+            && TryInsertCompleted(command, messages, now, deadline.Token))
+        {
+            deadline.Token.ThrowIfCancellationRequested();
+            transaction.Commit();
+            return;
+        }
+        command.Parameters.Clear();
         var tenant = command.Parameters.Add("$tenant", SqliteType.Text);
         var device = command.Parameters.Add("$device", SqliteType.Text);
         var message = command.Parameters.Add("$message", SqliteType.Text);
         var fingerprint = command.Parameters.Add("$fingerprint", SqliteType.Text);
-        command.Parameters.AddWithValue("$time", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("$time", now);
         const string insert = """
             INSERT INTO RuleExecution (TenantId, DeviceId, MessageId, Fingerprint, Status, StartedAtUnixMs, CompletedAtUnixMs)
             VALUES ($tenant, $device, $message, $fingerprint, 'completed', $time, $time)
@@ -66,10 +77,7 @@ internal sealed class SonnetDbRuleLedger
         foreach (var item in messages)
         {
             deadline.Token.ThrowIfCancellationRequested();
-            ArgumentOutOfRangeException.ThrowIfEqual(item.TenantId, Guid.Empty);
-            ArgumentOutOfRangeException.ThrowIfEqual(item.DeviceId, Guid.Empty);
-            ArgumentException.ThrowIfNullOrWhiteSpace(item.MessageId);
-            ArgumentException.ThrowIfNullOrWhiteSpace(item.Fingerprint);
+            ValidateIdentity(item);
             tenant.Value = item.TenantId.ToString("D");
             device.Value = item.DeviceId.ToString("D");
             message.Value = item.MessageId;
@@ -84,6 +92,42 @@ internal sealed class SonnetDbRuleLedger
         }
         deadline.Token.ThrowIfCancellationRequested();
         transaction.Commit();
+    }
+
+
+    /// <summary>仅为全新、已确认无规则的批次批量登记。碰到旧凭证后在同一事务逐项核实，任何冲突均整体回滚。</summary>
+    private static bool TryInsertCompleted(SqliteCommand command,
+        IReadOnlyList<(Guid TenantId, Guid DeviceId, string MessageId, string Fingerprint)> messages,
+        long now, CancellationToken token)
+    {
+        foreach (var item in messages)
+        {
+            token.ThrowIfCancellationRequested();
+            ValidateIdentity(item);
+            if (item.MessageId.Length > 256 || item.Fingerprint.Length > 128
+                || item.MessageId.Contains('\0') || item.Fingerprint.Contains('\0'))
+                return false;
+        }
+        command.CommandText = """
+            INSERT INTO RuleExecution (TenantId,DeviceId,MessageId,Fingerprint,Status,StartedAtUnixMs,CompletedAtUnixMs)
+            SELECT json_extract(value,'$.TenantId'), json_extract(value,'$.DeviceId'),
+                   json_extract(value,'$.MessageId'), json_extract(value,'$.Fingerprint'), 'completed', $time, $time
+            FROM json_each($rows) WHERE true
+            ON CONFLICT (TenantId,DeviceId,MessageId) DO NOTHING
+            """;
+        command.Parameters.AddWithValue("$time", now);
+        command.Parameters.AddWithValue("$rows", System.Text.Json.JsonSerializer.Serialize(
+            messages.Select(m => new { m.TenantId, m.DeviceId, m.MessageId, m.Fingerprint })));
+        token.ThrowIfCancellationRequested();
+        return command.ExecuteNonQuery() == messages.Count;
+    }
+
+    private static void ValidateIdentity((Guid TenantId, Guid DeviceId, string MessageId, string Fingerprint) item)
+    {
+        ArgumentOutOfRangeException.ThrowIfEqual(item.TenantId, Guid.Empty);
+        ArgumentOutOfRangeException.ThrowIfEqual(item.DeviceId, Guid.Empty);
+        ArgumentException.ThrowIfNullOrWhiteSpace(item.MessageId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(item.Fingerprint);
     }
 
     /// <summary>

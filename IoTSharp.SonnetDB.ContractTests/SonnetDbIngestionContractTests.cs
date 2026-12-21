@@ -21,6 +21,14 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
     public async Task RemoteAttributesAndAudit(string mode)
         => await RunIsolatedAsync(mode);
 
+    /// <summary>对比默认与专用 EF 批大小，逐轮核验属性预读、事务请求、确认位点和设备最新值。</summary>
+    [Theory]
+    [InlineData("attribute-smoke")]
+    [InlineData("attribute-default")]
+    [InlineData("attribute-batch")]
+    public async Task RemoteAttributeCatchup(string mode)
+        => await RunIsolatedAsync(mode);
+
     /// <summary>独立实例上比较相同设备交错顺序下的写入路径，合成吞吐只作诊断。</summary>
     [Theory]
     [InlineData("telemetry-smoke")]

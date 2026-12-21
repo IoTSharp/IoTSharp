@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.IO;
@@ -24,6 +25,76 @@ namespace IoTSharp.Test.Persistence.SonnetDB;
 
 public sealed partial class SonnetDbComponentInitializationTests
 {
+    /// <summary>连续满批通过真实本地账本，远程租户与逐点响应使用内存替身。额外轮数只用于单独运行的性能对照。</summary>
+    [Fact]
+    public async Task MultiReceipt_ConsecutiveBatchesLeaveOnlyVerifiedProofs()
+    {
+        const int size = 640;
+        const long start = 2_000_000_000;
+        var batches = int.TryParse(Environment.GetEnvironmentVariable("IOTSHARP_RECEIPT_BENCH_BATCHES"), out int n)
+            ? Math.Clamp(n, 1, 96) : 1;
+        int warmup = batches > 1 ? 8 : 1;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        var tenant = Guid.NewGuid();
+        var devices = Enumerable.Range(0, 124).Select(_ => Guid.NewGuid()).ToArray();
+        var path = Path.Combine(_root, "consecutive.db");
+        var handler = new ReceiptHandler();
+        using var writer = new SonnetDbReceiptWriter(
+            new HttpClient(handler) { BaseAddress = new Uri("http://receipts.test/") },
+            "telemetry", id => $"TelemetryData_{id:N}", path,
+            (ids, _) => Task.FromResult(ids.ToDictionary(id => id, _ => (Guid?)tenant)),
+            1, 1, multiMeasurement: true, compactAcknowledged: true);
+        var stages = new ConcurrentDictionary<string, double>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, source) =>
+        {
+            if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing"
+                && instrument.Name.StartsWith("telemetry.receipt.", StringComparison.Ordinal))
+                source.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<double>((metric, elapsed, _, _) =>
+            stages.AddOrUpdate(metric.Name, elapsed, (_, sum) => sum + elapsed));
+        listener.Start();
+        var elapsedMs = new double[batches];
+        for (int batch = 0; batch < warmup + batches; batch++)
+        {
+            token.ThrowIfCancellationRequested();
+            var first = start + batch * size;
+            var messages = Enumerable.Range(0, size).Select(i => ReceiptMessage(
+                devices[i % devices.Length], (first + i).ToString(CultureInfo.InvariantCulture), i)).ToArray();
+            if (batch == warmup)
+                stages.Clear();
+            long begin = Stopwatch.GetTimestamp();
+            var window = await writer.WriteAsync(messages, true, token);
+            Assert.Equal(size, window.Confirmed);
+            writer.RecordNoRules(window, messages, token);
+            writer.AcknowledgeThrough("iotsharp.services.datastream.telemetrydata", first + size - 1, token);
+            if (batch >= warmup)
+                elapsedMs[batch - warmup] = Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
+        }
+        Assert.Equal(warmup + batches, handler.Posts.Count);
+        Assert.Empty(handler.Gets);
+        using var connection = SonnetDbJournalConnection.Open(path);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT AckThrough, (SELECT count(*) FROM ReceiptProof WHERE AckThrough=LastOffset AND PointCount=640),
+                   (SELECT count(*) FROM ReceiptBatch), (SELECT count(*) FROM ReceiptSource), (SELECT count(*) FROM RuleExecution)
+            FROM ReceiptRetention
+            """;
+        using var row = command.ExecuteReader();
+        Assert.True(row.Read());
+        Assert.Equal(start + (warmup + batches) * size - 1, row.GetInt64(0));
+        Assert.Equal(warmup + batches, row.GetInt32(1));
+        Assert.Equal(0, row.GetInt32(2));
+        Assert.Equal(0, row.GetInt32(3));
+        Assert.Equal(0, row.GetInt32(4));
+        Array.Sort(elapsedMs);
+        _output.WriteLine($"batches={batches} mean_ms={elapsedMs.Average():F3} p95_ms={elapsedMs[(int)Math.Ceiling(batches * 0.95) - 1]:F3}");
+        foreach (var (stage, sum) in stages.OrderBy(pair => pair.Key))
+            _output.WriteLine($"{stage} mean_ms={sum / batches:F3}");
+    }
+
     /// <summary>只读核验从短暂过载中恢复后才登记一次，非准入错误和持续过载不发送请求。</summary>
     [Theory]
     [InlineData("sql_overloaded", 1, 2)]
