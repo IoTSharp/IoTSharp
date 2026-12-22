@@ -3,13 +3,20 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using IoTSharp.EventBus.SonnetMQ;
 
 // 仅读取原生收件箱、原逐点回执和实际物理字段。运行中不写本地凭证，不调用任何确认或修复接口。
 const string Key = "__iotsharp_ingestion_key";
-const string Topic = "iotsharp.services.datastream.telemetrydata";
 var stage = "arguments";
 if (args.Length != 1 || !int.TryParse(args[0], out int limit) || limit is < 1 or > 640)
     return 2;
+if (!SonnetMqPartitionLayout.TryReadAudit(Environment.GetEnvironmentVariable, out var layout))
+{
+    Console.Error.WriteLine("audit-not-verified stage=partition");
+    return 2;
+}
+var topic = layout.TelemetryTopic;
+Console.WriteLine($"topic={topic} dataPartitions={layout.Count} partitionIndex={layout.Index}");
 using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; deadline.Cancel(); };
 var ct = deadline.Token;
@@ -27,7 +34,7 @@ try
         return json.RootElement.Clone();
     }
 
-    var path = $"/v1/db/{mqDatabase}/mq/{Topic}/inbox";
+    var path = $"/v1/db/{mqDatabase}/mq/{topic}/inbox";
     var command = new { consumerGroup = "iotsharp", action = "read" };
     stage = "sample";
     JsonElement batch = default;
@@ -57,8 +64,13 @@ try
     for (int i = 0; i < points.Length; i++)
     {
         long offset = sources[i].GetProperty("offset").GetInt64();
-        Require(identities.Add(offset) && points[i].GetProperty("fields").GetProperty(Key).GetString() ==
-            FormattableString.Invariant($"sonnetmq:telemetry:{Topic}:{offset}"));
+        Require(offset >= 0 && identities.Add(offset) && points[i].GetProperty("fields").GetProperty(Key).GetString() ==
+            FormattableString.Invariant($"sonnetmq:telemetry:{topic}:{offset}"));
+        if (layout.Count > 1)
+        {
+            using var target = JsonDocument.Parse(sources[i].GetProperty("identity").GetString()!, strict);
+            Require(layout.MatchesDevice(target.RootElement.GetProperty("Device").GetGuid()));
+        }
     }
 
     // 只选已实际越过末位点的批次，避免采到刚登记而还未落库的请求。
@@ -68,6 +80,7 @@ try
     {
         await Task.Delay(250 + i * 100, ct);
         var state = await ReadAsync(mq, path, command);
+        Require(state.GetProperty("receiptDatabase").GetString() == database);
         next = state.GetProperty("nextOffset").GetInt64();
     }
     Require(next > through);

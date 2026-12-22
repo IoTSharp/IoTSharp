@@ -126,9 +126,70 @@ public sealed class SonnetDbTelemetryAuditTests
         Assert.Equal(0, endpoint.Calls);
     }
 
-    private sealed class MockEndpoint(string mode) : HttpMessageHandler
+    /// <summary>按受控分区读取位点和对应摄取键，错误分区不能进入设备查询和物理值核验。</summary>
+    [Theory]
+    [InlineData(true, 4, 0, 1)]
+    [InlineData(false, 4, 0, 7)]
+    [InlineData(false, 5, 1, 2)]
+    public async Task PartitionAudit_UsesExactTopicAndChecksDevice(bool stats, int index, int expectedExit, int calls)
     {
-        public readonly Guid Device = Guid.NewGuid();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var output = new StringWriter();
+        var topic = Topic + $".p08.0{index}";
+        using var endpoint = new MockEndpoint("ok", topic, Guid.Parse("00112233-4455-6677-8899-aabbccddeeff"));
+        int result = await TelemetryAudit.RunAsync(stats
+                ? ["--audit-telemetry", "stats"] : ["--audit-telemetry", "41", "2"], output,
+            key => key switch
+            {
+                "IOTSHARP_AUDIT_DATA_PARTITIONS" => "8",
+                "IOTSHARP_AUDIT_PARTITION_INDEX" => index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                _ => Settings(key)
+            }, deadline.Token, endpoint);
+        Assert.Equal(expectedExit, result);
+        Assert.Equal(calls, endpoint.Calls);
+        Assert.True(endpoint.ReadOnly);
+        using var report = JsonDocument.Parse(output.ToString());
+        Assert.Equal(topic, report.RootElement.GetProperty("topic").GetString());
+        Assert.Equal(8, report.RootElement.GetProperty("dataPartitions").GetInt32());
+        Assert.Equal(index, report.RootElement.GetProperty("partitionIndex").GetInt32());
+        if (expectedExit != 0)
+            Assert.Equal("browse", report.RootElement.GetProperty("stage").GetString());
+    }
+
+    /// <summary>缺少分区、错配原部署布局或旧版审批均在任何网络访问之前拒绝。</summary>
+    [Theory]
+    [InlineData("4", null, null, null)]
+    [InlineData(null, null, "8", null)]
+    [InlineData("3", "2", null, null)]
+    [InlineData("2", "2", null, null)]
+    [InlineData("2", "-1", null, null)]
+    [InlineData("2", "1/other", null, null)]
+    [InlineData("4", "2", "2", null)]
+    [InlineData("1", "0", null, null)]
+    [InlineData("2", "0", null, "IOTSHARP_NO_RULE_REVIEW")]
+    [InlineData("2", "1", null, "SonnetMQ__TelemetryReconcileStartOffset")]
+    [InlineData("8", "4", null, "SonnetMQ__TelemetryPreviewOffset")]
+    public async Task PartitionAudit_RejectsAmbiguityBeforeReading(string? count, string? index, string? app, string? legacy)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var output = new StringWriter();
+        using var endpoint = new MockEndpoint("ok");
+        int result = await TelemetryAudit.RunAsync(["--audit-telemetry", "stats"], output,
+            key => key == legacy ? "41" : key switch
+            {
+                "SonnetMQ__DataPartitions" => app,
+                "IOTSHARP_AUDIT_DATA_PARTITIONS" => count,
+                "IOTSHARP_AUDIT_PARTITION_INDEX" => index,
+                _ => Settings(key)
+            }, deadline.Token, endpoint);
+        Assert.Equal(2, result);
+        Assert.Equal(0, endpoint.Calls);
+        Assert.DoesNotContain("backlog", output.ToString());
+    }
+
+    private sealed class MockEndpoint(string mode, string topicName = Topic, Guid? device = null) : HttpMessageHandler
+    {
+        public readonly Guid Device = device ?? Guid.NewGuid();
         public int Calls;
         public bool ReadOnly = true;
         private int _points;
@@ -137,7 +198,7 @@ public sealed class SonnetDbTelemetryAuditTests
         {
             Calls++;
             var path = request.RequestUri!.AbsolutePath;
-            var mq = $"/v1/db/queue/mq/{Topic}/";
+            var mq = $"/v1/db/queue/mq/{topicName}/";
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             ReadOnly &= request.Method == HttpMethod.Post && request.Headers.Authorization?.Parameter == Secret;
             if (mode == "redirect")
@@ -147,14 +208,14 @@ public sealed class SonnetDbTelemetryAuditTests
                 int group = mode == "cursor" || (mode == "moved" && Calls > 1) ? 42 : 41;
                 var consumerOffsets = new Dictionary<string, int>();
                 if (mode != "no-group") consumerOffsets["group"] = group;
-                return Response(JsonSerializer.Serialize(new { topic = Topic, nextOffset = 48, messageCount = mode == "trimmed" ? 6 : 7, consumerOffsets }));
+                return Response(JsonSerializer.Serialize(new { topic = topicName, nextOffset = 48, messageCount = mode == "trimmed" ? 6 : 7, consumerOffsets }));
             }
             if (path == mq + "browse")
             {
                 ReadOnly &= body.RootElement.GetProperty("fromOffset").GetInt64() == 41 && body.RootElement.GetProperty("maxCount").GetInt32() == 2;
                 var messages = new[] { 41, mode == "gap" ? 43 : 42 }.Select(offset => new
                 {
-                    topic = Topic, offset, timestampUtc = DateTimeOffset.UnixEpoch, headers = new { },
+                    topic = topicName, offset, timestampUtc = DateTimeOffset.UnixEpoch, headers = new { },
                     payload = JsonSerializer.SerializeToUtf8Bytes(new
                     {
                         ts = DateTime.UnixEpoch.AddSeconds(1), DeviceId = Device,
@@ -189,19 +250,19 @@ public sealed class SonnetDbTelemetryAuditTests
             {
                 ReadOnly &= sql.Contains("\"temperature_string\"") && !sql.Contains("\"temperature\"")
                     && !sql.Contains("mem_Total") && !sql.Contains("empty");
-                var id = $"sonnetmq:telemetry:{Topic}:{(sql.Contains($"{Topic}:41'") ? 41 : 42)}";
+                var id = $"sonnetmq:telemetry:{topicName}:{(sql.Contains($"{topicName}:41'") ? 41 : 42)}";
                 return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\",\"temperature_string\"]}\n"
                     + $"[1000,\"{id}\",\"offline\"]\n" + End(1));
             }
             if (!sql.Contains("\"temperature\""))
             {
-                string marker = $"sonnetmq:telemetry:{Topic}:42";
+                string marker = $"sonnetmq:telemetry:{topicName}:42";
                 bool exists = mode != "absent" && sql.Contains(marker);
                 return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\"]}\n"
                     + (exists ? $"[1000,\"{marker}\"]\n" + End(1) : End(0)));
             }
             _points++;
-            string key = $"sonnetmq:telemetry:{Topic}:{(sql.Contains($"{Topic}:41'") ? 41 : 42)}";
+            string key = $"sonnetmq:telemetry:{topicName}:{(sql.Contains($"{topicName}:41'") ? 41 : 42)}";
             ReadOnly &= sql.Contains(key) && sql.Contains($"TelemetryData_{Device:N}");
             if (mode == "hole" && _points == 1 || mode == "absent" && _points == 2)
                 return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\",\"temperature\"]}\n" + End(0));

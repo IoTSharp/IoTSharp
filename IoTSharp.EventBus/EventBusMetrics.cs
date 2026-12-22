@@ -35,6 +35,28 @@
         /// </summary>
         public int PendingMessages { get; set; }
 
+        /// <summary>各主题下一生产位点之和。提供方不支持或累计量超过 Int64 时为 null。</summary>
+        public long? PublishedTotal { get; set; }
+
+        /// <summary>配置组下一消费位点之和，包含按策略处理的消息。缺组、位点越界或溢出时为 null。</summary>
+        public long? AcknowledgedTotal { get; set; }
+
+        /// <summary>各主题可核验的积压总量。存在未知积压或溢出时为 null。</summary>
+        public long? PendingTotal { get; set; }
+
+        /// <summary>平台运行明细，仅系统管理员可见。其他提供方可以不提供。</summary>
+        public List<EventBusTopicMetrics>? Topics { get; set; }
+
+        /// <summary>隐藏平台内部订阅状态，保留缓存快照供有权查看明细的用户使用。</summary>
+        internal EventBusMetrics WithoutTopics()
+        {
+            if (Topics is null)
+                return this;
+            var copy = (EventBusMetrics)MemberwiseClone();
+            copy.Topics = null;
+            return copy;
+        }
+
         /// <summary>
         ///时间 列表 
         /// </summary>

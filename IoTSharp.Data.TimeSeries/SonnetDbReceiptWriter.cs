@@ -32,6 +32,42 @@ public sealed class SonnetDbReceiptWriter : IDisposable
     private readonly SonnetDbRuleLedger? _rules;
     private readonly IDisposable? _journalLease;
     private readonly SonnetDbConsumerInbox? _inbox;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SonnetDbConsumerInbox> _partitions =
+        new(StringComparer.Ordinal);
+    private readonly AsyncLocal<Delivery?> _delivery = new();
+
+    private SonnetDbConsumerInbox? InboxFor(string topic) =>
+        _inbox == null || topic == SonnetDbConsumerInbox.Topic
+            ? _inbox : _partitions.GetOrAdd(topic, name => new SonnetDbConsumerInbox(_inbox, name));
+
+    /// <summary>回执写入器为单例。并行分区只共享 HTTP 连接，不共享消费位点或待确认决定。</summary>
+    internal sealed class Delivery : IDisposable
+    {
+        private readonly SonnetDbReceiptWriter _owner;
+        internal SonnetDbConsumerInbox Inbox { get; }
+        internal string Topic { get; }
+        internal long First { get; }
+        internal long Last { get; }
+        internal bool Combine { get; }
+        internal Func<CancellationToken, Task>? Completion { get; set; }
+
+        internal Delivery(SonnetDbReceiptWriter owner, string topic, long first, long last, bool combine)
+        {
+            if (owner._delivery.Value != null || owner.InboxFor(topic) is not { } inbox)
+                throw new InvalidOperationException("原生收件箱交付作用域无效。");
+            _owner = owner;
+            Inbox = inbox;
+            Topic = topic;
+            First = first;
+            Last = last;
+            Combine = combine;
+            owner._delivery.Value = this;
+        }
+
+        public void Dispose() => _owner._delivery.Value = null;
+    }
+
+    private SonnetDbConsumerInbox? CurrentInbox => _delivery.Value?.Inbox ?? _inbox;
     /// <summary>与当前回执目标配套的只读列定义，避免拆批重投时用首条消息猜测既有类型。</summary>
     internal SonnetDBStorage? SchemaSource { get; init; }
 
@@ -69,8 +105,8 @@ public sealed class SonnetDbReceiptWriter : IDisposable
     /// <summary>单消费组窗口串行登记，避免不同租户竞相修改同一版本。</summary>
     internal static SonnetDbReceiptWriter CreateWithInbox(HttpClient client, string database, Func<Guid, string> measurement,
         Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants, string connectionString,
-        SonnetDBStorage? schemaSource = null)
-        => new(client, database, measurement, tenants, new SonnetDbConsumerInbox(connectionString, database))
+        SonnetDBStorage? schemaSource = null, bool enableIngest = false)
+        => new(client, database, measurement, tenants, new SonnetDbConsumerInbox(connectionString, database, enableIngest))
         { SchemaSource = schemaSource };
 
     /// <summary>保留已发布的单设备写入构造入口。</summary>
@@ -88,7 +124,7 @@ public sealed class SonnetDbReceiptWriter : IDisposable
     /// <summary>沿用遥测存储的目标库、设备表命名和访问令牌。禁用重定向，避免改投其他目标。</summary>
     internal static SonnetDbReceiptWriter Create(SonnetDBStorage storage, IServiceScopeFactory scopes,
         string? path, int realtime, int backfill, bool multiMeasurement = false, bool compactAcknowledged = false,
-        string? inboxConnection = null)
+        string? inboxConnection = null, bool enableIngest = false)
     {
         var (address, db, token) = storage.ReceiptTarget();
         var http = new HttpClient(new SocketsHttpHandler
@@ -104,7 +140,7 @@ public sealed class SonnetDbReceiptWriter : IDisposable
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
             if (inboxConnection != null)
                 return CreateWithInbox(http, db, storage.GetMeasurement,
-                    (devices, ct) => ResolveTenantsAsync(scopes, devices, true, ct), inboxConnection, storage);
+                    (devices, ct) => ResolveTenantsAsync(scopes, devices, true, ct), inboxConnection, storage, enableIngest);
             return new(http, db, storage.GetMeasurement, path!, scopes, realtime, backfill, multiMeasurement, compactAcknowledged)
             { SchemaSource = storage };
         }
@@ -234,19 +270,28 @@ public sealed class SonnetDbReceiptWriter : IDisposable
             foreach (var batch in batches)
             {
                 stop.ThrowIfCancellationRequested();
-                var reply = _inbox != null
-                    ? await _inbox.WriteAsync(client, database, table, batch, backfill, stop, replayKeys)
+                var reply = CurrentInbox is { } inbox
+                    ? await inbox.WriteAsync(client, database, table, batch, backfill, stop, replayKeys)
                     : await _journal!.WriteAsync(client, database, table, batch, backfill, stop, replayKeys);
                 if (reply.Action == SonnetDbPointReceiptAction.Conflict)
                     throw new InvalidDataException("原始消息、写入目标或回执身份冲突，需人工对账。");
+                int succeeded = 0, rejected = 0;
                 foreach (var item in reply.Items)
                 {
                     var index = indices[position++];
                     if (item.Status == SonnetDbPointReceiptStatus.Failed)
+                    {
+                        rejected++;
                         failures[index] = new(index, messages[index].DeviceId, "fields", item.ErrorCode!);
+                    }
                     confirmed[index] = item.Status == SonnetDbPointReceiptStatus.Confirmed;
+                    if (confirmed[index])
+                        succeeded++;
                 }
-                if (reply.Items.Any(item => item.Status != SonnetDbPointReceiptStatus.Confirmed))
+                SonnetMqProcessingMetrics.RecordReceiptPoints("confirmed", succeeded);
+                SonnetMqProcessingMetrics.RecordReceiptPoints("failed", rejected);
+                SonnetMqProcessingMetrics.RecordReceiptPoints("unknown", reply.Items.Count - succeeded - rejected);
+                if (succeeded != reply.Items.Count)
                     break;
             }
         });
@@ -256,8 +301,8 @@ public sealed class SonnetDbReceiptWriter : IDisposable
 
     /// <summary>用不含重投标记的原始消息内容核验规则凭证。没有规则也记录本次已完成的决定。</summary>
     internal Task RunRulesOnceAsync(SonnetDbReceiptWindow window, PlayloadData message, Func<Task> run, CancellationToken token)
-        => _inbox != null
-            ? _inbox.ExecuteOnceAsync(window.Tenants[message.DeviceId]!.Value, message.DeviceId, message.IngestionKey,
+        => CurrentInbox is { } inbox
+            ? inbox.ExecuteOnceAsync(window.Tenants[message.DeviceId]!.Value, message.DeviceId, message.IngestionKey,
                 Fingerprint(message), run, token)
             : _rules!.ExecuteOnceAsync(window.Tenants[message.DeviceId]!.Value, message.DeviceId, message.IngestionKey,
                 Fingerprint(message), run, token);
@@ -265,14 +310,23 @@ public sealed class SonnetDbReceiptWriter : IDisposable
     /// <summary>无规则决定写入当前收件箱，必须等待持久化成功才能确认。</summary>
     internal async Task RecordNoRulesAsync(SonnetDbReceiptWindow window, IReadOnlyList<PlayloadData> messages, CancellationToken token)
     {
-        if (_inbox == null)
+        if (CurrentInbox is not { } inbox)
         {
             RecordNoRules(window, messages, token);
             return;
         }
         using var timing = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.ReceiptNoRules);
-        await _inbox.RecordNoRulesAsync(messages.Select(m =>
-            (window.Tenants[m.DeviceId]!.Value, m.DeviceId, m.IngestionKey, Fingerprint(m))).ToArray(), token);
+        var decisions = messages.Select(m =>
+            (window.Tenants[m.DeviceId]!.Value, m.DeviceId, m.IngestionKey, Fingerprint(m))).ToArray();
+        // 仅当整批都无业务动作时，交给调用方在成功退出派发后确认。混合批和失败前缀仍立即落决定。
+        if (_delivery.Value is { Combine: true, Completion: null } delivery && window.Failure == null
+            && window.Confirmed == messages.Count
+            && inbox.PrepareCompletion(delivery.Topic, delivery.First, delivery.Last, decisions) is { } complete)
+        {
+            delivery.Completion = complete;
+            return;
+        }
+        await inbox.RecordNoRulesAsync(decisions, token);
     }
 
     /// <summary>同一事务记录已核实无规则的消息，保留后续重投需要的内容校验。</summary>
@@ -293,17 +347,17 @@ public sealed class SonnetDbReceiptWriter : IDisposable
 
     /// <summary>拉取之前用原消费组对账，补记服务端已接受的 ACK。</summary>
     internal Task ReconcileConsumerAsync(string topic, string consumerGroup, long? nextOffset, CancellationToken token)
-        => _inbox?.ReconcileConsumerAsync(topic, consumerGroup, nextOffset, token) ?? Task.CompletedTask;
+        => InboxFor(topic)?.ReconcileConsumerAsync(topic, consumerGroup, nextOffset, token) ?? Task.CompletedTask;
 
     /// <summary>队列确认前检查持久化完成证明。</summary>
     internal Task VerifyAcknowledgementAsync(string topic, long offset, CancellationToken token)
-        => _inbox?.VerifyAcknowledgementAsync(topic, offset, token) ?? Task.CompletedTask;
+        => InboxFor(topic)?.VerifyAcknowledgementAsync(topic, offset, token) ?? Task.CompletedTask;
 
     /// <summary>确认后按相同位点压缩已完成的整批记录。</summary>
     internal Task AcknowledgeThroughAsync(string topic, long offset, CancellationToken token)
     {
-        if (_inbox != null)
-            return _inbox.AcknowledgeThroughAsync(topic, offset, token);
+        if (InboxFor(topic) is { } inbox)
+            return inbox.AcknowledgeThroughAsync(topic, offset, token);
         AcknowledgeThrough(topic, offset, token);
         return Task.CompletedTask;
     }

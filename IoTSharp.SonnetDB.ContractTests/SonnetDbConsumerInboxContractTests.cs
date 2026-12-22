@@ -151,9 +151,11 @@ public sealed partial class SonnetDbConsumerInboxContractTests
 
     /// <summary>独立实例先拒绝普通 ACK 和缺证明的原生 ACK，再验证单点和 640 点的完整确认路径。</summary>
     [Theory]
-    [InlineData(1)]
-    [InlineData(640)]
-    public async Task NativeAck_RequiresStoredResultsAndDecisions_AndCommitsWholePrefix(int count)
+    [InlineData(1, false)]
+    [InlineData(640, false)]
+    [InlineData(1, true)]
+    [InlineData(640, true)]
+    public async Task NativeAck_RequiresStoredResultsAndDecisions_AndCommitsWholePrefix(int count, bool combined)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var token = deadline.Token;
@@ -184,8 +186,9 @@ public sealed partial class SonnetDbConsumerInboxContractTests
                 await AssertRejectedAsync(http, InboxPath, unproven, HttpStatusCode.Conflict, token);
                 Assert.Equal(0, await NextAsync(mq, token));
 
-                using var inbox = new SonnetDbConsumerInbox(connection, Database);
+                using var inbox = new SonnetDbConsumerInbox(connection, Database, combined);
                 await inbox.ReconcileConsumerAsync(Topic, Group, await NextAsync(mq, token), token);
+                Assert.Equal(combined, inbox.UsesNativeIngest);
                 var result = await inbox.WriteAsync(http, Database, null, Batch(0, sources), false, token);
                 Assert.Equal(SonnetDbPointReceiptAction.Complete, result.Action);
                 Assert.Equal(sources, result.Items.Select(item => item.Source));
@@ -193,11 +196,26 @@ public sealed partial class SonnetDbConsumerInboxContractTests
                 await AssertRejectedAsync(http, InboxPath, unproven, HttpStatusCode.Conflict, token);
                 Assert.Equal(0, await NextAsync(mq, token));
 
-                await inbox.RecordNoRulesAsync(delivery.Select((m, i) =>
-                    (tenant, device, sources[i].MessageId, Convert.ToHexStringLower(SHA256.HashData(m.Payload)))).ToArray(), token);
-                await inbox.VerifyAcknowledgementAsync(Topic, count - 1, token);
-                Assert.Equal(0, await NextAsync(mq, token));
-                await inbox.AcknowledgeThroughAsync(Topic, count - 1, token);
+                var skips = delivery.Select((m, i) =>
+                    (tenant, device, sources[i].MessageId, Convert.ToHexStringLower(SHA256.HashData(m.Payload)))).ToArray();
+                if (combined)
+                {
+                    Assert.Null(inbox.PrepareCompletion(Topic, 0, count, skips));
+                    Assert.Null(inbox.PrepareCompletion(Topic + ".other", 0, count - 1, skips));
+                    if (count > 1)
+                        Assert.Null(inbox.PrepareCompletion(Topic, 0, count - 1, skips.Reverse().ToArray()));
+                    var completion = inbox.PrepareCompletion(Topic, 0, count - 1, skips);
+                    Assert.NotNull(completion);
+                    Assert.Equal(0, await NextAsync(mq, token));
+                    await completion(token);
+                }
+                else
+                {
+                    await inbox.RecordNoRulesAsync(skips, token);
+                    await inbox.VerifyAcknowledgementAsync(Topic, count - 1, token);
+                    Assert.Equal(0, await NextAsync(mq, token));
+                    await inbox.AcknowledgeThroughAsync(Topic, count - 1, token);
+                }
                 Assert.Equal(count, await NextAsync(mq, token));
                 await AssertProofAsync(http, count, token);
                 Assert.Empty(await mq.PullAsync(Topic, Group, 1, token));
@@ -208,7 +226,7 @@ public sealed partial class SonnetDbConsumerInboxContractTests
                 Assert.Equal(sources.Select(s => s.MessageId), keys.Select(p => p.Value.AsString()));
                 var values = db.Query.Execute(new PointQuery(series.Id, "value", TimeRange.All, count + 1));
                 Assert.Equal(Enumerable.Range(0, count).Select(i => 1.5 + i), values.Select(p => p.Value.AsDouble()));
-            }, token);
+            }, token, combined);
         }
         finally
         {
@@ -308,13 +326,14 @@ public sealed partial class SonnetDbConsumerInboxContractTests
 
     /// <summary>复用真实主机的生命周期和目录，只允许在回环地址执行。</summary>
     private static async Task<Uri> HostAsync(DirectoryInfo root, string admin, string writer, Uri? previous,
-        Func<Uri, IServiceProvider, string, Task> verify, CancellationToken token)
+        Func<Uri, IServiceProvider, string, Task> verify, CancellationToken token, bool enableIngest = false)
     {
         await using var app = global::SonnetDB.Program.BuildApp([
             "--contentRoot", root.FullName, "--hostBuilder:reloadConfigOnChange=false",
             $"--Kestrel:Endpoints:Http:Url=http://127.0.0.1:{previous?.Port ?? 0}",
             "--SonnetDBServer:DataRoot", Path.Combine(root.FullName, "data"),
             "--SonnetDBServer:AutoLoadExistingDatabases=true", "--SonnetDBServer:MqSyncOnPublish=true",
+            $"--SonnetDBServer:EnableMqInboxIngest={enableIngest}",
             $"--SonnetDBServer:Tokens:{admin}={ServerRoles.Admin}",
             $"--SonnetDBServer:Tokens:{writer}={ServerRoles.ReadWrite}",
             "--Logging:LogLevel:Default=Warning"

@@ -9,7 +9,7 @@ using System.Threading;
 namespace IoTSharp.Data;
 
 /// <summary>定义 SonnetMQ 处理链路的固定耗时指标。</summary>
-internal static class SonnetMqProcessingMetrics
+internal static partial class SonnetMqProcessingMetrics
 {
     internal const string MeterName = "IoTSharp.SonnetMQ.Processing";
     private static readonly Meter Meter = new(MeterName);
@@ -60,6 +60,44 @@ internal static class SonnetMqProcessingMetrics
     internal static readonly Histogram<double> TelemetryBatchDecode = Create("telemetry.batch.decode");
     internal static readonly Histogram<double> TelemetrySingleDispatch = Create("telemetry.single.dispatch");
     internal static readonly Histogram<double> TelemetryAck = Create("telemetry.ack");
+    private static readonly Histogram<double> InboxRead = Create("telemetry.inbox.read");
+    private static readonly Histogram<double> InboxIngest = Create("telemetry.inbox.ingest");
+    private static readonly Histogram<double> InboxRegister = Create("telemetry.inbox.register");
+    private static readonly Histogram<double> InboxResult = Create("telemetry.inbox.result");
+    private static readonly Histogram<double> InboxDecide = Create("telemetry.inbox.decide");
+    private static readonly Histogram<double> InboxVerify = Create("telemetry.inbox.verify");
+    private static readonly Histogram<double> InboxDecideAck = Create("telemetry.inbox.decide_ack");
+    private static readonly Histogram<double> InboxAck = Create("telemetry.inbox.ack");
+    private static readonly Counter<long> TelemetryPoints = Meter.CreateCounter<long>("telemetry.points", "{point}");
+    private static readonly Counter<long> TelemetryFields = Meter.CreateCounter<long>("telemetry.fields", "{field}");
+
+    /// <summary>单次原生收件箱往返，包含响应读取和验证。与批次阶段重叠，不能叠加。</summary>
+    internal static Duration MeasureInbox(string action) => Measure(action switch
+    {
+        "read" => InboxRead,
+        "ingest" => InboxIngest,
+        "register" => InboxRegister,
+        "result" => InboxResult,
+        "decide" => InboxDecide,
+        "verify" => InboxVerify,
+        "decide_ack" => InboxDecideAck,
+        "ack" => InboxAck,
+        _ => null
+    });
+
+    /// <summary>逐点回执观察量包含重投。只有位点确认才是实际消费进度。</summary>
+    internal static void RecordReceiptPoints(string outcome, int count)
+    {
+        if (count > 0 && TelemetryPoints.Enabled)
+            TelemetryPoints.Add(count, new KeyValuePair<string, object?>("outcome", outcome));
+    }
+
+    /// <summary>编码的有效业务字段数，不含系统摄取键或被过滤的空值。</summary>
+    internal static void RecordTelemetryFields(int count)
+    {
+        if (count > 0 && TelemetryFields.Enabled)
+            TelemetryFields.Add(count);
+    }
     internal static readonly Histogram<double> TelemetryStore = Create("telemetry.store");
     internal static readonly Histogram<double> ReceiptTenant = Create("telemetry.receipt.tenant");
     internal static readonly Histogram<double> ReceiptEncode = Create("telemetry.receipt.encode");

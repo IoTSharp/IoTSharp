@@ -35,11 +35,12 @@ namespace IoTSharp.Controllers
             _caching = factory.GetCachingProvider(_hc_Caching);
         }
         /// <summary>
-        /// 返回事件总线的统计信息
+        /// 返回事件总线的统计信息。按管理员身份投影缓存结果，匿名及租户用户只查看汇总。
         /// </summary>
         /// <returns></returns>
         [AllowAnonymous]
         [HttpGet]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [ProducesDefaultResponseType]
@@ -48,11 +49,14 @@ namespace IoTSharp.Controllers
             try
             {
                 var data = await _caching.GetAsync(nameof(EventBusMetrics), async () => await _queue.GetMetrics(), TimeSpan.FromMinutes(1));
-                return new ApiResult<EventBusMetrics>(ApiCode.Success, "Ok", data.Value);
+                var visible = User?.Identity?.IsAuthenticated == true && User.IsInRole(nameof(UserRole.SystemAdmin))
+                    ? data.Value : data.Value?.WithoutTopics();
+                return new ApiResult<EventBusMetrics>(ApiCode.Success, "Ok", visible);
             }
             catch (Exception ex)
             {
-                return new ApiResult<EventBusMetrics>(ApiCode.Exception, ex.Message, null);
+                _logger.LogWarning("读取事件总线统计失败。ErrorType={ErrorType}", ex.GetType().Name);
+                return new ApiResult<EventBusMetrics>(ApiCode.Exception, "事件总线统计暂不可用", null);
             }
         }
 

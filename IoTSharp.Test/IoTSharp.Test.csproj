@@ -30,6 +30,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\IoTSharp.SDKs\IoTSharp.Sdk.MQTT\AttributeDeltaReporter.cs" Link="Transport\Mqtt\AttributeDeltaReporter.cs" />
     <ProjectReference Include="..\IoTSharp\IoTSharp.csproj" />
     <ProjectReference Include="..\IoTSharp.Interpreter\IoTSharp.Interpreter.csproj" />
     <PackageReference Include="SonnetDB.Caching.EasyCaching" />

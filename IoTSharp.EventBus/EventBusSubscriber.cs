@@ -152,17 +152,51 @@ namespace IoTSharp.EventBus
 
             using var storage = SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.AttributeBatchSave);
             var started = Stopwatch.GetTimestamp();
+            // SonnetDB 对可串行化读集按表核验版本，避免把无关设备的心跳写入纳入冲突范围。
+            var watermarkWriter = scope.ServiceProvider.GetService<IQueuedAttributeWatermarkWriter>();
+            using var deadline = watermarkWriter == null ? null : System.Threading.CancellationTokenSource.CreateLinkedTokenSource(stop);
+            if (deadline != null)
+            {
+                deadline.CancelAfter(TimeSpan.FromSeconds(150));
+                stop = deadline.Token;
+            }
+            await using var transaction = watermarkWriter == null ? null : await BeginAttributeTransactionAsync(context, stop);
+            var changes = new QueuedAttributeChanges(watermarkWriter != null);
             using (SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributePrepare))
             {
-                if (!await context.PrepareQueuedAttributesAsync(messages, stop))
+                if (!await context.PrepareQueuedAttributesAsync(messages, changes, stop))
                     return false;
             }
             using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributeSaveChanges);
             using var commandTiming = SonnetMqProcessingMetrics.BeginAttributeSaveChanges();
-            await SonnetDbWriteRecovery.SaveQueuedAttributesAsync(context.SaveChangesAsync, _logger, stop);
+            if (transaction == null)
+                await SonnetDbWriteRecovery.SaveQueuedAttributesAsync(context.SaveChangesAsync, _logger, stop);
+            else
+            {
+                // 水位行在跟踪器中未标脏。先执行条件更新，再保存其他字段，任一失败均不提交。
+                if (changes.Watermarks is { Count: > 0 } rows
+                    && await watermarkWriter!.UpdateAsync(context, rows, stop) != rows.Count)
+                    throw new DbUpdateConcurrencyException("同值属性水位更新行数不符，保留原消费位点。");
+                await context.SaveChangesAsync(stop);
+                await transaction.CommitAsync(stop);
+            }
+            changes.RecordSaved();
             // 只计真正合并完成的保存，准备阶段退回逐条处理的尝试不进入小批样本。
             SonnetMqProcessingMetrics.AttributeBatchSave.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             return true;
+        }
+
+        /// <summary>只在创建事务会话时允许准入重试，写入或提交结果未知时禁止重新执行。</summary>
+        private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginAttributeTransactionAsync(
+            ApplicationDbContext context, System.Threading.CancellationToken stop)
+        {
+            Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = null;
+            await SonnetDbWriteRecovery.SaveQueuedAttributesAsync(async token =>
+            {
+                transaction = await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, token);
+                return 0;
+            }, _logger, stop);
+            return transaction!;
         }
 
         public async Task RunRules(Guid deviceId, object obj, EventType attribute)

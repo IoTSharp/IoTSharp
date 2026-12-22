@@ -99,6 +99,9 @@ namespace IoTSharp.Contracts
         public int SucceedMessageExpiredAfter { get; set; } = 3600 * 6;
         public DataBaseType DataBase { get; set; } = DataBaseType.PostgreSql;
         public int RuleCachingExpiration { get; set; } = 60;
+
+        /// <summary>显式启用 SonnetMQ 绑定预查的并行只读。保留逐批核实，不跨批缓存无规则结论。</summary>
+        public bool ParallelRulePrecheck { get; set; }
         public ShardingByDateMode ShardingByDateMode { get; set; } = ShardingByDateMode.PerMonth;
 
         private DateTime shardingBeginTime;

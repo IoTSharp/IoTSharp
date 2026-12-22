@@ -251,6 +251,33 @@ namespace IoTSharp.EdgeSdk.MQTT
             return Client.PublishAsync(new MqttApplicationMessageBuilder().WithTopic($"devices/{_devicename}/attributes").WithPayload(System.Text.Json.JsonSerializer.Serialize(obj)).Build());
         }
 
+        /// <summary>
+        /// 为直连设备或指定子设备建立可复用的差量上报器。每台设备独立保存基线，
+        /// 使用原属性主题和 JSON 格式，等待 QoS 1 发布确认。该确认不代表业务落库。
+        /// </summary>
+        /// <param name="fullInterval">两次完整校准的最大间隔，在下次主动上报时检查。</param>
+        /// <param name="deviceName">设备主题段，直连使用 me，子设备保留原始大小写。</param>
+        /// <returns>请长期复用同一实例并串行调用 ReportAsync。</returns>
+        public AttributeDeltaReporter CreateAttributeDeltaReporter(TimeSpan fullInterval, string deviceName = "me")
+        {
+            if (string.IsNullOrWhiteSpace(deviceName) || deviceName.IndexOfAny(['/', '+', '#', '\0']) >= 0)
+                throw new ArgumentException("设备名必须是有效的单个 MQTT 主题段。", nameof(deviceName));
+            var topic = $"devices/{deviceName}/attributes";
+            // ConnectAsync 每次都创建新的 IMqttClient，连接切换后不能沿用旧基线。
+            return new AttributeDeltaReporter(
+                () => Client is { IsConnected: true } connected ? connected : null,
+                async (session, payload, token) =>
+                {
+                    var message = new MqttApplicationMessageBuilder()
+                        .WithTopic(topic)
+                        .WithPayload(payload)
+                        .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
+                        .Build();
+                    var result = await ((IMqttClient)session).PublishAsync(message, token).ConfigureAwait(false);
+                    return result.IsSuccess;
+                }, fullInterval, TimeProvider.System);
+        }
+
         public Task UploadTelemetryDataAsync(object obj) => UploadTelemetryDataAsync("me", obj);
 
         public Task UploadTelemetryDataAsync(string _devicename, object obj)

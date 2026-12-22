@@ -7,6 +7,7 @@
   </PropertyGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="IoTSharp.Test" />
+    <InternalsVisibleTo Include="IoTSharp.Benchmarks" />
 		<InternalsVisibleTo Include="IoTSharp.EventBus" />
 		<InternalsVisibleTo Include="IoTSharp.EventBus.SonnetMQ" />
 		<InternalsVisibleTo Include="IoTSharp" />

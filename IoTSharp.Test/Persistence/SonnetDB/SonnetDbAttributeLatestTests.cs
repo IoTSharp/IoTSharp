@@ -283,15 +283,146 @@ public sealed class SonnetDbAttributeLatestTests : IDisposable
         Assert.Equal(configured, RelationalOptionsExtension.Extract(regular.GetService<IDbContextOptions>()).MaxBatchSize);
     }
 
+    /// <summary>覆盖真实嵌入库上的条件更新、设备隔离、同值上报时间、变更类型和晚到保护。</summary>
+    [Theory]
+    [InlineData(false, 2, 3, false)]
+    [InlineData(true, 2, 3, false)]
+    [InlineData(true, 8, 43, false)]
+    [InlineData(true, 2, 3, true)]
+    public async Task OrderedAttribute_WatermarksPreservePerKeyTimestamps(bool enabled, int count, int keyCount, bool miss)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        await using var services = CreateServices(enabled, miss);
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Database.EnsureCreatedAsync(timeout.Token);
+        var tenant = new Tenant { Id = Guid.NewGuid(), Name = "attribute-watermarks" };
+        db.Tenant.Add(tenant);
+        var devices = Enumerable.Range(0, count).Select(i => new Device
+            { Id = Guid.NewGuid(), Name = $"device-{i}", TenantId = tenant.Id }).ToArray();
+        db.Device.AddRange(devices);
+        await db.SaveChangesAsync(timeout.Token);
+
+        var options = new EventBusOption { AppSettings = new AppSettings { CachingUseIn = CachingUseIn.InMemory } };
+        EventBusOption.RunRulesEventHander builtin = (_, _, _) => throw new InvalidOperationException();
+        options.ConfigureTelemetryRuleCheck(builtin, _ => Task.FromResult(false),
+            batch => Task.FromResult((batch, "all")), _ => Task.FromResult(true));
+        options.RunRules += builtin;
+        var subscriber = new EventBusSubscriber(NullLogger.Instance, services.GetRequiredService<IServiceScopeFactory>(),
+            null!, services.GetRequiredService<IEasyCachingProviderFactory>(), options);
+        var stamp = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+        const string specialKey = "ver'\":{0}";
+        PlayloadData[] Batch(int minute) => devices.Select((device, i) => new PlayloadData
+        {
+            DeviceId = device.Id, DataCatalog = DataCatalog.AttributeData, DataSide = DataSide.ClientSide,
+            ts = stamp.AddMinutes(minute).AddMilliseconds(i),
+            MsgBody = Enumerable.Range(0, keyCount).ToDictionary(k => k == 0 ? specialKey : $"key-{k}", k => (object)$"same-{i}-{k}")
+        }).ToArray();
+
+        var totals = new Dictionary<string, long>();
+        using var listener = new MeterListener();
+        var local = new AsyncLocal<bool> { Value = true };
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing"
+                && instrument.Name is "attribute.fields" or "attribute.watermark.fields")
+                meter.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            if (!local.Value)
+                return;
+            var key = instrument.Name == "attribute.fields" ? (string)tags[0].Value! : "watermarks";
+            totals[key] = totals.GetValueOrDefault(key) + value;
+        });
+        listener.Start();
+        using var ordered = SonnetDbWriteRecovery.Enable(timeout.Token);
+        Assert.True(await subscriber.TryStoreAttributesAsync(Batch(0)));
+        var report = Batch(2);
+        report[0].MsgBody.Remove("key-1");
+        report[1].MsgBody["key-2"] = 123;
+        if (miss)
+        {
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => subscriber.TryStoreAttributesAsync(report));
+            var untouched = await db.AttributeLatest.AsNoTracking().ToListAsync(timeout.Token);
+            Assert.Equal(count * keyCount, untouched.Count);
+            Assert.All(untouched, row =>
+            {
+                Assert.Equal(stamp.AddMilliseconds(row.DeviceId == devices[0].Id ? 0 : 1), row.DateTime);
+                Assert.Equal(DataType.String, row.Type);
+            });
+            Assert.Single(totals);
+            Assert.Equal((long)count * keyCount, totals["inserted"]);
+            return;
+        }
+        Assert.True(await subscriber.TryStoreAttributesAsync(report));
+        Assert.Equal((long)count * keyCount, totals["inserted"]);
+        Assert.Equal(1L, totals["changed"]);
+        Assert.Equal((long)count * keyCount - 2, totals["unchanged"]);
+        Assert.Equal(enabled ? totals["unchanged"] : 0L, totals.GetValueOrDefault("watermarks"));
+
+        var old = Batch(1);
+        old[0].MsgBody[specialKey] = "late";
+        old[0].MsgBody["key-1"] = "missing-on-last-report";
+        Assert.True(await subscriber.TryStoreAttributesAsync(old));
+        Assert.Equal((long)count * keyCount - 1, totals["older"]);
+        var rows = (await db.AttributeLatest.AsNoTracking().ToListAsync(timeout.Token))
+            .ToDictionary(row => (row.DeviceId, row.KeyName));
+        Assert.Equal(count * keyCount, rows.Count);
+        Assert.Equal("same-0-0", rows[(devices[0].Id, specialKey)].Value_String);
+        Assert.Equal(report[0].ts, rows[(devices[0].Id, specialKey)].DateTime);
+        Assert.Equal(report[1].ts, rows[(devices[1].Id, specialKey)].DateTime);
+        Assert.Equal("missing-on-last-report", rows[(devices[0].Id, "key-1")].Value_String);
+        Assert.Equal(old[0].ts, rows[(devices[0].Id, "key-1")].DateTime);
+        Assert.Equal(DataType.Long, rows[(devices[1].Id, "key-2")].Type);
+        Assert.Equal(123L, rows[(devices[1].Id, "key-2")].Value_Long);
+    }
+
+    /// <summary>批量参数损坏时拒绝启动，属性专用上限不改变主业务上下文。</summary>
+    [Theory]
+    [InlineData(64)]
+    [InlineData(128)]
+    [InlineData(256)]
+    public void AttributeBatchContext_ConfiguredCapacityIsIsolated(int size)
+    {
+        var services = new ServiceCollection();
+        services.AddDbContext<ApplicationDbContext>(options => options.UseSonnetDB($"Data Source={Path.Combine(_root, "db")}"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => services.AddSonnetDbAttributeBatchContext(257, true));
+        services.AddSonnetDbAttributeBatchContext(size, false);
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var regular = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var writes = scope.ServiceProvider.GetRequiredKeyedService<ApplicationDbContext>(typeof(AttributeLatest));
+        Assert.Equal(size, RelationalOptionsExtension.Extract(writes.GetService<IDbContextOptions>()).MaxBatchSize);
+        Assert.Null(RelationalOptionsExtension.Extract(regular.GetService<IDbContextOptions>()).MaxBatchSize);
+        Assert.Null(scope.ServiceProvider.GetService<IQueuedAttributeWatermarkWriter>());
+    }
+
+    /// <summary>模拟已写一部分行，随后发现预读和更新行数不符，检查调用方回滚整个事务。</summary>
+    private sealed class PartialWatermarkWriter : IQueuedAttributeWatermarkWriter
+    {
+        public async Task<int> UpdateAsync(ApplicationDbContext context, IReadOnlyList<QueuedAttributeWatermark> rows,
+            CancellationToken token)
+        {
+            var first = rows[0];
+            var row = await context.AttributeLatest.SingleAsync(x => x.DeviceId == first.DeviceId && x.KeyName == first.KeyName, token);
+            row.DateTime = first.ReportedUtc;
+            Assert.True(await context.SaveChangesAsync(token) > 0);
+            return 1;
+        }
+    }
+
     /// <summary>建立隔离的嵌入数据库和规则调用所需的本地缓存。</summary>
-    private ServiceProvider CreateServices()
+    private ServiceProvider CreateServices(bool watermarkBatchEnabled = false, bool miss = false)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddEasyCaching(options => options.UseInMemory("CachingUseIn-InMemory"));
         services.AddSingleton<IDataBaseModelBuilderOptions>(new SonnetDbModelBuilderOptions());
         services.AddDbContext<ApplicationDbContext>(options => options.UseSonnetDB($"Data Source={Path.Combine(_root, "db")}"));
-        services.AddSonnetDbAttributeBatchContext();
+        services.AddSonnetDbAttributeBatchContext(256, watermarkBatchEnabled);
+        if (miss)
+            services.AddSingleton<IQueuedAttributeWatermarkWriter>(new PartialWatermarkWriter());
         return services.BuildServiceProvider(validateScopes: true);
     }
 

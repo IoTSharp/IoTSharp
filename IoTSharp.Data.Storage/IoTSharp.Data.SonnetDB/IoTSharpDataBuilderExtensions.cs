@@ -45,7 +45,22 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <param name="services">已注册 SonnetDB 应用上下文的服务集合。</param>
         /// <returns>原服务集合。普通应用作用域仍使用原上下文。</returns>
         public static IServiceCollection AddSonnetDbAttributeBatchContext(this IServiceCollection services)
+            => services.AddSonnetDbAttributeBatchContext(256, false);
+
+        /// <summary>
+        /// 限定无规则属性批次的单次 DML 容量，可选启用同值属性的集合水位更新。
+        /// 已显式配置批量大小的应用上下文优先，其他业务仍使用原来的上下文池。
+        /// </summary>
+        /// <param name="services">已注册 SonnetDB 应用上下文的服务集合。</param>
+        /// <param name="dmlBatchSize">单次合并的最大 DML 数，允许 64、128、256。</param>
+        /// <param name="watermarkBatchEnabled">是否在可串行化事务内批量保存未变化的属性上报时间。</param>
+        public static IServiceCollection AddSonnetDbAttributeBatchContext(this IServiceCollection services,
+            int dmlBatchSize, bool watermarkBatchEnabled)
         {
+            if (dmlBatchSize is not (64 or 128 or 256))
+                throw new ArgumentOutOfRangeException(nameof(dmlBatchSize), "属性 DML 批量大小只能为 64、128、256。");
+            if (watermarkBatchEnabled)
+                services.AddSingleton<IQueuedAttributeWatermarkWriter, SonnetDbAttributeWatermarkWriter>();
             return services.AddKeyedScoped<ApplicationDbContext>(typeof(AttributeLatest), (provider, _) =>
             {
                 var defaults = provider.GetRequiredService<DbContextOptions<ApplicationDbContext>>();
@@ -54,7 +69,7 @@ namespace Microsoft.Extensions.DependencyInjection
                     return new ApplicationDbContext(defaults);
 
                 var options = new DbContextOptionsBuilder<ApplicationDbContext>(defaults);
-                options.UseSonnetDB(settings.ConnectionString, db => db.MaxBatchSize(256));
+                options.UseSonnetDB(settings.ConnectionString, db => db.MaxBatchSize(dmlBatchSize));
                 return new ApplicationDbContext(options.Options);
             });
         }

@@ -131,6 +131,12 @@ namespace IoTSharp
                     break;
                 case DataBaseType.SonnetDB:
                     services.ConfigureSonnetDB(GetConnectionString(settings, "IoTSharp"), settings.DbContextPoolSize, healthChecks, healthChecksUI);
+                    if (settings.EventBus == EventBusFramework.SonnetMQ
+                        && (Configuration["SonnetMQ:AttributeDmlBatchSize"] != null
+                            || Configuration.GetValue<bool>("SonnetMQ:AttributeWatermarkBatchEnabled")))
+                        services.AddSonnetDbAttributeBatchContext(
+                            Configuration.GetValue<int>("SonnetMQ:AttributeDmlBatchSize", 64),
+                            Configuration.GetValue<bool>("SonnetMQ:AttributeWatermarkBatchEnabled"));
                     break;
                 case DataBaseType.PostgreSql:
                 default:
@@ -349,7 +355,8 @@ namespace IoTSharp
                         journalPath,
                         Math.Clamp(Configuration.GetValue<int>("SonnetDB:ReceiptRealtimeConcurrency", 1), 1, 16),
                         Math.Clamp(Configuration.GetValue<int>("SonnetDB:ReceiptBackfillConcurrency", 1), 1, 16),
-                        multiMeasurement, compactAcknowledged, inboxConnection);
+                        multiMeasurement, compactAcknowledged, inboxConnection,
+                        Configuration.GetValue<bool>("SonnetDB:NativeInboxIngest"));
                 });
             }
             services.AddSingleton<DashboardTrendCounters>();
@@ -369,6 +376,11 @@ namespace IoTSharp
                         services.Configure<SonnetMqEventBusOptions>(options =>
                         {
                             options.ProcessingDiagnosticsSeconds = Configuration.GetValue<int>("SonnetMQ:ProcessingDiagnosticsSeconds");
+                            options.ContinuousDiagnosticsHours = Math.Clamp(Configuration.GetValue<int>("SonnetMQ:ContinuousDiagnosticsHours"), 0, 720);
+                            options.QueueStallWarningSeconds = Math.Clamp(Configuration.GetValue<int>("SonnetMQ:QueueStallWarningSeconds", 120), 0, 86400);
+                            options.DataPartitions = Configuration.GetValue<int>("SonnetMQ:DataPartitions", 1);
+                            options.PreviousDataPartitions = Configuration.GetValue<int>("SonnetMQ:PreviousDataPartitions", 1);
+                            options.CombineNoRulesAck = Configuration.GetValue<bool>("SonnetMQ:CombineNoRulesAck");
                             options.TelemetryBatchMaxBytes = Configuration.GetValue<int>("SonnetMQ:TelemetryBatchMaxBytes");
                             options.TelemetryPullBatchSize = Math.Clamp(Configuration.GetValue<int>("SonnetMQ:TelemetryPullBatchSize"), 0, 1000);
                             options.AttributeWriteBatchSize = Math.Clamp(Configuration.GetValue<int>("SonnetMQ:AttributeWriteBatchSize"), 0, 16);

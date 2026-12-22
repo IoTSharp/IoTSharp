@@ -1,5 +1,7 @@
 # SonnetMQ 遥测接收与恢复
 
+吞吐监控、联合摄取、独立分区切换及回退见[性能与可靠摄取](sonnetmq-throughput.md)。属性更新、时间水位和 MQTT SDK 差量上报见[属性批处理](sonnetmq-attributes.md)。
+
 ## 原生收件箱模式
 
 `SonnetDB:ConsumerInboxEnabled=true` 时，由 SonnetMQ 自身持久化主遥测来源映射、原始请求、逐项结果、业务执行权、完成决定、水位与归档摘要。IoTSharp 提供租户归属、设备测点转换、适用规则和处理结果。启动时需要 `PointReceiptEnabled`、`MultiMeasurementReceiptEnabled`、远程 SonnetMQ 和同实例 SonnetDB 逐点库。此模式无需 `ReceiptJournalPath` 或本机持久卷，也不会自动回退。旧模式和平台可选的 SQLite 数据库提供程序保留独立入口。

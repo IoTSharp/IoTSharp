@@ -1,3 +1,4 @@
+using IoTSharp.Data;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -13,7 +14,14 @@ namespace IoTSharp.Storage;
 internal sealed class SonnetDbConsumerInbox : IDisposable
 {
     internal const string Topic = "iotsharp.services.datastream.telemetrydata";
-    private const string Prefix = "sonnetmq:telemetry:" + Topic + ":";
+    private readonly string _topic;
+    private readonly string _prefix;
+    private readonly bool _ownsClient;
+    private bool _supportsDecideAck;
+    private readonly bool _enableIngest;
+    private bool _supportsIngest;
+    internal bool UsesNativeIngest => _enableIngest && _supportsIngest;
+    private long _emptyAt = -1;
     private readonly string _database;
     private readonly HttpClient _mq;
     private readonly string _path;
@@ -21,12 +29,13 @@ internal sealed class SonnetDbConsumerInbox : IDisposable
 
     private sealed record Source(long Offset, string Identity);
     private sealed record Batch(Guid BatchId, byte[] Payload, Source[] Sources, byte[] Results);
-    private sealed record Reply(long NextOffset, bool Acquired, Batch[] Batches, string? ReceiptDatabase);
+    private sealed record Reply(long NextOffset, bool Acquired, Batch[] Batches, string? ReceiptDatabase,
+        bool SupportsDecideAck = false, bool? HasPendingBatches = null, bool SupportsIngest = false);
     private sealed record Decision(long Offset, string Fingerprint, string Status, Guid ClaimId);
     private sealed record Target(string Endpoint, string Database, bool Backfill, Guid Tenant, Guid Device);
 
     /// <summary>连接实际的消息库。遥测库只用于核对原请求的写入目标，两个库可以处于不同实例。</summary>
-    internal SonnetDbConsumerInbox(string connectionString, string database)
+    internal SonnetDbConsumerInbox(string connectionString, string database, bool enableIngest = false)
     {
         var builder = new SndbConnectionStringBuilder(connectionString);
         var db = builder.ResolveDatabase();
@@ -34,6 +43,10 @@ internal sealed class SonnetDbConsumerInbox : IDisposable
             || string.IsNullOrWhiteSpace(builder.Token) || !string.IsNullOrWhiteSpace(builder.Username))
             throw new InvalidOperationException("原生收件箱需要带 Bearer 凭据的远程 SonnetMQ 连接。");
         _database = database;
+        _topic = Topic;
+        _prefix = "sonnetmq:telemetry:" + Topic + ":";
+        _ownsClient = true;
+        _enableIngest = enableIngest;
         _path = $"/v1/db/{Uri.EscapeDataString(db)}/mq/{Topic}/inbox";
         _mq = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
         {
@@ -43,12 +56,31 @@ internal sealed class SonnetDbConsumerInbox : IDisposable
         _mq.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", builder.Token);
     }
 
+    /// <summary>分区共享同一连接池，各自保留组位点、回执能力和消息身份前缀。</summary>
+    internal SonnetDbConsumerInbox(SonnetDbConsumerInbox parent, string topic)
+    {
+        if (parent._topic != Topic || !topic.StartsWith(Topic + ".p", StringComparison.Ordinal)
+            || topic.Length != Topic.Length + 7 || topic[^3] != '.'
+            || !int.TryParse(topic.AsSpan(Topic.Length + 2, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+            || count is not (2 or 4 or 8)
+            || !int.TryParse(topic.AsSpan(topic.Length - 2), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+            || index >= count)
+            throw new ArgumentException("无效的遥测分区主题。", nameof(topic));
+        _mq = parent._mq;
+        _database = parent._database;
+        _enableIngest = parent._enableIngest;
+        _topic = topic;
+        _prefix = "sonnetmq:telemetry:" + topic + ":";
+        _path = parent._path.Replace("/mq/" + Topic + "/", "/mq/" + topic + "/", StringComparison.Ordinal);
+    }
+
     private async Task<Reply> CallAsync(string action, CancellationToken token, long offset = 0,
         Guid batchId = default, byte[]? payload = null, Source[]? sources = null, byte[]? results = null,
         Decision[]? decisions = null)
     {
         if (_group == null)
             throw new InvalidOperationException("原消费组尚未核实。");
+        using var timing = SonnetMqProcessingMetrics.MeasureInbox(action);
         using var response = await _mq.PostAsJsonAsync(_path, new
         {
             consumerGroup = _group, action, offset, batchId, payload = payload ?? [], sources = sources ?? [],
@@ -67,19 +99,25 @@ internal sealed class SonnetDbConsumerInbox : IDisposable
     /// <summary>服务端按队列自身的控制记录恢复，订阅只检查返回位点。</summary>
     internal async Task ReconcileConsumerAsync(string topic, string consumerGroup, long? nextOffset, CancellationToken token)
     {
-        if (topic != Topic || string.IsNullOrWhiteSpace(consumerGroup) || nextOffset is null or < 0
+        if (topic != _topic || string.IsNullOrWhiteSpace(consumerGroup) || nextOffset is null or < 0
             || _group != null && _group != consumerGroup)
             throw new InvalidDataException("主队列或原消费组位点缺失。");
         _group = consumerGroup;
-        if ((await CallAsync("read", token)).NextOffset != nextOffset)
+        _emptyAt = -1;
+        var snapshot = await CallAsync("read", token);
+        if (snapshot.NextOffset != nextOffset)
             throw new InvalidDataException("原消费组位点与收件箱不一致。");
+        _supportsDecideAck = snapshot.SupportsDecideAck;
+        _supportsIngest = snapshot.SupportsIngest;
+        if (snapshot.HasPendingBatches == false && snapshot.Batches.Length == 0)
+            _emptyAt = snapshot.NextOffset;
     }
 
-    private static long Offset(string id)
+    private long Offset(string id)
     {
-        if (!id.StartsWith(Prefix, StringComparison.Ordinal)
-            || !long.TryParse(id.AsSpan(Prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
-            || id != Prefix + offset.ToString(CultureInfo.InvariantCulture) || offset == long.MaxValue)
+        if (!id.StartsWith(_prefix, StringComparison.Ordinal)
+            || !long.TryParse(id.AsSpan(_prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
+            || id != _prefix + offset.ToString(CultureInfo.InvariantCulture) || offset == long.MaxValue)
             throw new InvalidDataException("主队列消息身份无效。");
         return offset;
     }
@@ -92,7 +130,12 @@ internal sealed class SonnetDbConsumerInbox : IDisposable
             || client.BaseAddress is not { Scheme: "http" or "https", UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 } address)
             throw new InvalidDataException("原生收件箱只接受原始多表目标。");
         var endpoint = address.AbsoluteUri.TrimEnd('/');
-        var active = await CallAsync("read", token);
+        // 只有服务端明确证明没有保留后缀且位点正好相同，才省去一次读取。
+        // 在登记前消费这份证明，失败、重投、第二个租户或拆批均重新读取原窗口。
+        var emptyAt = Interlocked.Exchange(ref _emptyAt, -1);
+        var active = emptyAt >= 0 && Offset(input.Sources[0].MessageId) == emptyAt
+            ? new Reply(emptyAt, false, [], _database)
+            : await CallAsync("read", token);
         var output = input.Reconcile(null, default).Items.ToArray();
         var positions = input.Sources.Select((s, i) => (s, i)).ToDictionary(pair => Offset(pair.s.MessageId), pair => pair.i);
         if (input.Sources.Any(s => s.OriginalIndex != 0) || positions.Keys.Min() < active.NextOffset)
@@ -109,7 +152,7 @@ internal sealed class SonnetDbConsumerInbox : IDisposable
                 var owner = JsonSerializer.Deserialize<Target>(s.Identity) ?? throw new InvalidDataException("原始目标缺失。");
                 if (owner.Endpoint != endpoint || owner.Database != database || owner.Backfill != backfill)
                     throw new InvalidDataException("原始写入目标发生变化。");
-                return new SonnetDbPointReceiptSource(owner.Tenant, owner.Device, Prefix + s.Offset.ToString(CultureInfo.InvariantCulture), 0);
+                return new SonnetDbPointReceiptSource(owner.Tenant, owner.Device, _prefix + s.Offset.ToString(CultureInfo.InvariantCulture), 0);
             }).ToArray();
             var saved = SonnetDbPointReceiptBatch.Prepare(database, null, prior.BatchId, sources, prior.Payload);
             using var original = JsonDocument.Parse(prior.Payload);
@@ -155,16 +198,95 @@ internal sealed class SonnetDbConsumerInbox : IDisposable
                     string.Join(",", remaining.Select(i => incoming!.RootElement.GetProperty("points")[i].GetRawText())) + "]}"));
             var origins = request.Sources.Select(s => new Source(Offset(s.MessageId),
                 JsonSerializer.Serialize(new Target(endpoint, database, backfill, s.TenantId, s.DeviceId)))).ToArray();
-            var registration = await CallAsync("register", token, batchId: request.BatchId, payload: request.Payload.ToArray(), sources: origins);
-            if (!registration.Acquired)
-                throw new InvalidOperationException("没有取得首次提交权。");
-            var posted = await request.SubmitOnceAsync(client, backfill, token);
-            await ReportAsync(request.BatchId, posted, token);
+            SonnetDbPointReceiptResult posted;
+            if (UsesNativeIngest && _mq.BaseAddress!.AbsoluteUri.TrimEnd('/') == endpoint)
+            {
+                posted = await IngestAsync(client, request, origins, active.NextOffset, backfill, token);
+            }
+            else
+            {
+                var registration = await CallAsync("register", token, batchId: request.BatchId, payload: request.Payload.ToArray(), sources: origins);
+                if (!registration.Acquired)
+                    throw new InvalidOperationException("没有取得首次提交权。");
+                posted = await request.SubmitOnceAsync(client, backfill, token);
+                await ReportAsync(request.BatchId, posted, token);
+            }
             for (int i = 0; i < remaining.Length; i++)
                 output[remaining[i]] = posted.Items[i];
         }
         return new(output.Any(x => x.Status == SonnetDbPointReceiptStatus.Unknown)
             ? SonnetDbPointReceiptAction.Query : SonnetDbPointReceiptAction.Complete, output);
+    }
+
+    /// <summary>每次尝试使用相同 UUID、原始字节和来源。只承认服务端在登记前明确返回的两种限流。</summary>
+    private async Task<(SonnetDbPointReceiptResult Result, int RetryAfterMs)> TryIngestAsync(
+        SonnetDbPointReceiptBatch batch, Source[] sources, bool backfill, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, _path)
+        {
+            Content = JsonContent.Create(new
+            {
+                consumerGroup = _group, action = "ingest", receiptDatabase = _database,
+                batchId = batch.BatchId, payload = batch.Payload, sources
+            })
+        };
+        request.Headers.Add("X-SonnetDB-Workload", backfill ? "backfill" : "realtime");
+        try
+        {
+            using var timing = SonnetMqProcessingMetrics.MeasureInbox("ingest");
+            using var response = await _mq.SendAsync(request, token);
+            var body = await response.Content.ReadAsByteArrayAsync(token);
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests && body.Length is > 0 and <= 4096)
+            {
+                using var json = JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
+                if (json.RootElement.ValueKind == JsonValueKind.Object
+                    && json.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
+                    && error.GetString() is "receipt_busy" or "backfill_rate_limited")
+                    return (batch.Reconcile(null, default), error.GetString() == "receipt_busy" ? 250 : 1000);
+            }
+            return (batch.Reconcile(response.StatusCode, body), 0);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException or JsonException)
+        {
+            return (batch.Reconcile(null, default), 0);
+        }
+    }
+
+    /// <summary>已登记的批次只查原 UUID。限流且明确尚未登记时才能有界退避，断链绝不重投。</summary>
+    private async Task<SonnetDbPointReceiptResult> IngestAsync(HttpClient client, SonnetDbPointReceiptBatch batch,
+        Source[] sources, long expectedNext, bool backfill, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        var stop = deadline.Token;
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            stop.ThrowIfCancellationRequested();
+            var (reply, delay) = await TryIngestAsync(batch, sources, backfill, stop);
+            if (reply.Action == SonnetDbPointReceiptAction.Conflict)
+                throw new InvalidDataException("联合摄取身份或逐点回执冲突。");
+            if (reply.Action != SonnetDbPointReceiptAction.Query)
+                return reply;
+            var snapshot = await CallAsync("read", stop);
+            if (snapshot.NextOffset != expectedNext)
+                throw new InvalidDataException("联合摄取对账时原组位点已变化。");
+            var original = snapshot.Batches.SingleOrDefault(b => b.BatchId == batch.BatchId);
+            if (original != null)
+            {
+                if (!original.Sources.SequenceEqual(sources) || !original.Payload.AsSpan().SequenceEqual(batch.Payload.Span))
+                    throw new InvalidDataException("联合摄取原始来源或请求不匹配。");
+                var result = SonnetDbPointReceiptBatch.Merge(reply, await batch.QueryAsync(client, stop));
+                await ReportAsync(batch.BatchId, result, stop);
+                return result;
+            }
+            if (delay == 0 || attempt == 3 || snapshot.HasPendingBatches == true && snapshot.Batches.Length == 0)
+                break;
+            var positions = sources.Select(s => s.Offset).ToHashSet();
+            if (snapshot.Batches.Any(b => b.Sources.Any(s => positions.Contains(s.Offset))))
+                break;
+            await Task.Delay(TimeSpan.FromMilliseconds(delay << attempt), stop);
+        }
+        throw new InvalidDataException("联合摄取未能核实原登记，保留未决位点。");
     }
 
     private async Task ReportAsync(Guid id, SonnetDbPointReceiptResult reply, CancellationToken token)
@@ -181,7 +303,7 @@ internal sealed class SonnetDbConsumerInbox : IDisposable
             throw new InvalidDataException("原批次回执冲突。");
     }
 
-    private static Decision Rule(Guid tenant, Guid device, string id, string fingerprint, string status, Guid claim)
+    private Decision Rule(Guid tenant, Guid device, string id, string fingerprint, string status, Guid claim)
         => new(Offset(id), $"{tenant:N}/{device:N}/{fingerprint}", status, claim);
 
     /// <summary>平台给出明确的无适用规则决定，消费组执行权由服务端判定。</summary>
@@ -207,28 +329,56 @@ internal sealed class SonnetDbConsumerInbox : IDisposable
 
     internal async Task VerifyAcknowledgementAsync(string topic, long offset, CancellationToken token)
     {
-        if (topic != Topic)
+        if (topic != _topic)
             throw new InvalidDataException("主题不匹配。");
         await CallAsync("verify", token, offset);
     }
 
     /// <summary>由服务端一次校验和确认，响应未知时仅回读同组。不会回退到公开 ACK 入口。</summary>
     internal async Task AcknowledgeThroughAsync(string topic, long offset, CancellationToken token)
+        => await CompleteAsync(topic, offset, null, token);
+
+    /// <summary>仅完整、连续的无规则交付可合并决定与 ACK。调用方必须在派发成功后才执行返回的操作。</summary>
+    internal Func<CancellationToken, Task>? PrepareCompletion(string topic, long first, long last,
+        IReadOnlyList<(Guid TenantId, Guid DeviceId, string MessageId, string Fingerprint)> messages)
     {
-        if (topic != Topic)
+        if (!_supportsDecideAck || topic != _topic || first < 0 || last < first || last == long.MaxValue
+            || messages.Count == 0 || last - first != messages.Count - 1)
+            return null;
+        var decisions = new Decision[messages.Count];
+        for (int i = 0; i < messages.Count; i++)
+        {
+            var m = messages[i];
+            var decision = Rule(m.TenantId, m.DeviceId, m.MessageId, m.Fingerprint, "skipped", Guid.Empty);
+            if (decision.Offset != first + i)
+                return null;
+            decisions[i] = decision;
+        }
+        return token => CompleteAsync(topic, last, decisions, token);
+    }
+
+    private async Task CompleteAsync(string topic, long offset, Decision[]? decisions, CancellationToken token)
+    {
+        if (topic != _topic)
             throw new InvalidDataException("主题不匹配。");
         Reply reply;
         try
         {
-            reply = await CallAsync("ack", token, offset);
+            reply = await CallAsync(decisions == null ? "ack" : "decide_ack", token, offset, decisions: decisions);
         }
-        catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException)
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or OperationCanceledException or JsonException)
         {
             reply = await CallAsync("read", token);
         }
         if (reply.NextOffset != checked(offset + 1))
             throw new InvalidDataException("SonnetMQ 可靠消费确认未能核实。");
+        if (reply.HasPendingBatches == false && reply.Batches.Length == 0)
+            _emptyAt = reply.NextOffset;
     }
 
-    public void Dispose() => _mq.Dispose();
+    public void Dispose()
+    {
+        if (_ownsClient)
+            _mq.Dispose();
+    }
 }

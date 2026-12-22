@@ -11,6 +11,25 @@
 | `IOTSHARP_AUDIT_CONTROL_DATABASE` | 业务关系库 |
 | `IOTSHARP_AUDIT_TOKEN` | 只读 Bearer 令牌。也可以单独使用 `IOTSHARP_AUDIT_USER` 和 `IOTSHARP_AUDIT_PASSWORD` |
 | `IOTSHARP_AUDIT_MEASUREMENT_PREFIX` | 可选，缺省 TelemetryData |
+| `IOTSHARP_AUDIT_DATA_PARTITIONS` | 目标布局的分区数，允许 1、2、4、8。若同时注入了宿主的 `SonnetMQ__DataPartitions`，两者必须一致 |
+| `IOTSHARP_AUDIT_PARTITION_INDEX` | 多分区必填，从 0 开始且小于分区数。单主题必须省略 |
+
+## 选择单个分区
+
+两个审计入口共用[生产端分区规则](../../IoTSharp.EventBus.SonnetMQ/SonnetMqPartitionLayout.cs)。单独启动的工具不会读宿主配置文件。先从部署清单核实当前分区数，显式提供审计布局或宿主的环境变量。两者都未提供时沿用单主题。输出的 `topic`、`dataPartitions` 和 `partitionIndex` 仅标识本次检查的一个主题。单主题结果不能证明其他分区已追平。
+
+例如要核验八分区布局中的第 4 号分区，给当前审计进程提供以下环境变量。
+
+```text
+IOTSHARP_AUDIT_DATA_PARTITIONS=8
+IOTSHARP_AUDIT_PARTITION_INDEX=4
+```
+
+此时目标主题是 `iotsharp.services.datastream.telemetrydata.p08.04`。统计、浏览、摄取键和逐点核验都使用此主题，设备哈希必须落入所选分区。对全部分区逐一取样时要为各自记录下一消费位点与时间。不允许把不同分区的相同位点视为同一条消息。
+
+布局冲突、分区缺失或越界时，在网络访问前返回退出码 2。多分区同时携带 `IOTSHARP_NO_RULE_REVIEW`、`SonnetMQ__TelemetryReconcileStartOffset` 或 `SonnetMQ__TelemetryPreviewOffset` 也会被拒绝。既有单主题审批、启动对账和预览参数不能套用于分区。审计结果只供核对，不授予移动位点的权限。
+
+## 独立遥测核验
 
 只查询主队列时设置端点、消费组、消息库和只读认证即可。该模式只读一次 stats，无需时序库和业务库权限，不浏览消息体。若消费组缺失、位点早于保留范围或超出生产端，命令返回非零并省略积压量。
 
@@ -41,3 +60,13 @@ dotnet IoTSharp.dll --audit-telemetry 1415517483 1
 结果只包含汇总。`matchedPrefix` 表示从起点连续匹配的数量，`firstUnverifiedOffset` 表示第一个未核实位置。UNKNOWN 可能由缺少权限、连接失败、格式不兼容或核验时限耗尽引起。核验前后检查消费组，但各次读取没有共享事务快照。
 
 退出码 2 表示参数错误，1 表示核验失败、不完整或当前有规则绑定，0 表示所选范围全部匹配、消费位点未变且查询未发现当前遥测规则绑定。所有结果的历史规则副作用均为 UNKNOWN。即使退出码为 0，也需要单独核查历史规则变更、缓存和外部调用记录。本命令不授权重放、跳过数据或设置启动对账区间。
+
+## 原生收件箱抽查
+
+[InboxAudit](../../tools/IoTSharp.InboxAudit/Program.cs) 另用受控环境提供的 `ConnectionStrings__EventBusMQ` 和 `ConnectionStrings__TelemetryStorage`，仅检查原 `iotsharp` 组。它读取指定分区的活动批次、该分区已推进的位点、原批次回执和物理点，不能使用上文独立遥测核验的只读凭据替代需要权限的收件箱连接。收件箱的 `read` 可能触发服务端按既有控制记录补齐归档，工具不会提交消费确认。
+
+```text
+dotnet IoTSharp.InboxAudit.dll 1
+```
+
+参数为从同一批次中检查的设备毫秒组数，允许 1 至 640。抽不到活动批次、来源设备分区不符、消费位点尚未越过该批、原始回执或物理字段不符时均无法通过。空闲主题也可能没有可抽查的批次。以[审计测试](../../IoTSharp.Test/Persistence/SonnetDB/SonnetDbTelemetryAuditTests.cs)核对分区选择、消息路由与旧审批拒绝，以[分区测试](../../IoTSharp.Test/Persistence/SonnetDB/SonnetMqPartitionTests.cs)核对固定路由向量和订阅清单。

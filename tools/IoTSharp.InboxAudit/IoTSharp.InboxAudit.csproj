@@ -6,4 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../IoTSharp.EventBus.SonnetMQ/SonnetMqPartitionLayout.cs" Link="SonnetMqPartitionLayout.cs" />
+  </ItemGroup>
 </Project>

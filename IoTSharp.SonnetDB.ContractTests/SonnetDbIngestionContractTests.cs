@@ -29,6 +29,73 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
     public async Task RemoteAttributeCatchup(string mode)
         => await RunIsolatedAsync(mode);
 
+    /// <summary>最小输入先验证水位更新、稀疏及多字段的原生可靠消费。</summary>
+    [Theory]
+    [InlineData("attribute-profile-smoke")]
+    [InlineData("telemetry-1-smoke")]
+    [InlineData("telemetry-28-smoke")]
+    [InlineData("telemetry-1-combined-smoke")]
+    public async Task RemoteShapeSmoke(string mode)
+        => await RunIsolatedAsync(mode);
+
+    /// <summary>检查仅客户端请求联合摄取时的兼容路径，以及双方均支持时的实际命中。</summary>
+    [Theory]
+    [InlineData("telemetry-1-ingest-fallback-smoke")]
+    [InlineData("telemetry-1-combined-ingest-smoke")]
+    public async Task RemoteIngestSmoke(string mode)
+        => await RunIsolatedAsync(mode);
+
+    /// <summary>先在空窗口上切换格式，验证首次写入、完成后回读和实际能力命中。</summary>
+    [Fact]
+    public async Task RemoteIncrementalSmoke()
+        => await RunIsolatedAsync("telemetry-1-combined-ingest-incremental-smoke");
+
+    /// <summary>载荷、批次数与联合摄取组一致，仅将活动窗口切换为增量保存。</summary>
+    [Theory]
+    [InlineData("telemetry-1-combined-ingest-incremental")]
+    [InlineData("telemetry-28-combined-ingest-incremental")]
+    public async Task RemoteIncrementalProfiles(string mode)
+        => await RunIsolatedAsync(mode);
+
+    /// <summary>两组设备分别进入两条真实的受保护分区。微测先检查独立位点及完整批次。</summary>
+    [Fact]
+    public async Task RemotePartitionThroughputSmoke()
+        => await RunIsolatedAsync("telemetry-1-combined-ingest-incremental-2p-smoke");
+
+    /// <summary>与单分区保持总消息量、设备数、字段宽度和 640 条的确认批大小相同。</summary>
+    [Theory]
+    [InlineData("telemetry-1-combined-ingest-incremental-2p")]
+    [InlineData("telemetry-28-combined-ingest-incremental-2p")]
+    public async Task RemotePartitionThroughputProfiles(string mode)
+        => await RunIsolatedAsync(mode);
+
+    /// <summary>单独分区发生字段冲突时，另一分区须继续产生可回读的摄取凭证和消费进度。</summary>
+    [Fact]
+    public async Task RemotePartitionIsolationSmoke()
+        => await RunIsolatedAsync("telemetry-partitions-smoke");
+
+    /// <summary>在同一组 43 字段上比较全量、同值及一键变化的真实事务成本。</summary>
+    [Theory]
+    [InlineData("attribute-profile-64")]
+    [InlineData("attribute-profile-128")]
+    [InlineData("attribute-profile-256")]
+    [InlineData("attribute-profile-256-watermark")]
+    [InlineData("attribute-profile-256-16")]
+    [InlineData("attribute-profile-256-16-watermark")]
+    public async Task RemoteAttributeProfiles(string mode)
+        => await RunIsolatedAsync(mode);
+
+    /// <summary>逐项回读 1 与 28 个字段的真实时序数据，比较原生确认与合并确认。</summary>
+    [Theory]
+    [InlineData("telemetry-1")]
+    [InlineData("telemetry-28")]
+    [InlineData("telemetry-1-combined")]
+    [InlineData("telemetry-28-combined")]
+    [InlineData("telemetry-1-combined-ingest")]
+    [InlineData("telemetry-28-combined-ingest")]
+    public async Task RemoteTelemetryProfiles(string mode)
+        => await RunIsolatedAsync(mode);
+
     /// <summary>独立实例上比较相同设备交错顺序下的写入路径，合成吞吐只作诊断。</summary>
     [Theory]
     [InlineData("telemetry-smoke")]
@@ -62,10 +129,12 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
         var readOnly = Guid.NewGuid().ToString("N");
         try
         {
+            bool enableIngest = mode.Contains("-combined-ingest", StringComparison.Ordinal);
             await using var app = global::SonnetDB.Program.BuildApp([
                 "--contentRoot", root.FullName, "--hostBuilder:reloadConfigOnChange=false",
                 "--Kestrel:Endpoints:Http:Url=http://127.0.0.1:0",
                 "--SonnetDBServer:DataRoot", Path.Combine(root.FullName, "db"),
+                "--SonnetDBServer:EnableMqInboxIngest", enableIngest ? "true" : "false",
                 $"--SonnetDBServer:Tokens:{secret}={ServerRoles.Admin}",
                 $"--SonnetDBServer:Tokens:{readOnly}={ServerRoles.ReadOnly}",
                 "--Logging:LogLevel:Default=Warning"
@@ -106,12 +175,18 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
         }
     }
 
-    /// <summary>固定使用同一工作区、同一配置的独立客户端。凭据仅在子进程环境传递。</summary>
+    /// <summary>默认使用同一工作区、同一配置的客户端，允许指定隔离构建的绝对路径。凭据仅在子进程环境传递。</summary>
     private async Task RunClientAsync(int port, string secret, string readOnly, string mode, string root, Guid runId, CancellationToken token)
     {
         var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
-        var executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "tools",
-            "IoTSharp.Benchmarks", "bin", configuration, "net10.0", OperatingSystem.IsWindows() ? "IoTSharp.Benchmarks.exe" : "IoTSharp.Benchmarks"));
+        var filename = OperatingSystem.IsWindows() ? "IoTSharp.Benchmarks.exe" : "IoTSharp.Benchmarks";
+        var overridePath = Environment.GetEnvironmentVariable("IOTSHARP_INGEST_CLIENT_EXE");
+        if (!string.IsNullOrWhiteSpace(overridePath) && (!Path.IsPathFullyQualified(overridePath)
+            || Path.GetFileName(overridePath) != filename || new FileInfo(overridePath).LinkTarget != null))
+            throw new InvalidOperationException("隔离构建必须指定实际基准程序的绝对路径。");
+        var executable = !string.IsNullOrWhiteSpace(overridePath) ? Path.GetFullPath(overridePath)
+            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "tools",
+                "IoTSharp.Benchmarks", "bin", configuration, "net10.0", filename));
         Assert.True(File.Exists(executable), "请先使用同一配置构建 tools/IoTSharp.Benchmarks。");
         var start = new ProcessStartInfo(executable)
         {

@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Dynamic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -29,6 +30,9 @@ namespace IoTSharp.FlowRuleEngine
     public class FlowRuleProcessor
     {
         private sealed record CachedFlowRule(FlowRule Rule, List<Flow> Flows);
+        private sealed record RuleKeys(Guid DeviceId, bool Attribute, string First, string Second);
+        private const int RuleKeySlots = 2048;
+        private RuleKeys[] _ruleKeyNames;
         private static readonly TimeSpan RuleLookupLimit = TimeSpan.FromSeconds(30);
 
         private readonly IServiceScopeFactory _scopeFactor;
@@ -59,33 +63,46 @@ namespace IoTSharp.FlowRuleEngine
                 {
                     using var scope = _scopeFactor.CreateScope();
                     var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                    if (ordered && _setting.ParallelRulePrecheck && _caching is SonnetDbEasyCachingProvider)
+                        return await context.DeviceRules
+                            .Where(binding => binding.Device.Id == devid && binding.FlowRule.MountType == mountType)
+                            .Select(binding => binding.FlowRule.RuleId).ToArrayAsync(SonnetDbWriteRecovery.DispatchToken);
                     return await context.GerDeviceRulesIdList(devid, mountType);
                 }
 
-                var cacheKey = $"ruleid_{devid}_{Enum.GetName(mountType)}";
-                var expiration = TimeSpan.FromSeconds(_setting.RuleCachingExpiration);
                 CacheValue<Guid[]> rules;
-                if (_caching is SonnetDbEasyCachingProvider)
+                if (ordered && _setting.ParallelRulePrecheck && _caching is SonnetDbEasyCachingProvider)
                 {
-                    rules = ordered
-                        ? await ReadRuleLookupAsync(() => _caching.GetAsync<Guid[]>(cacheKey), SonnetDbWriteRecovery.DispatchToken)
-                        : await _caching.GetAsync<Guid[]>(cacheKey);
-                    // 未找到绑定时不写负缓存，允许下一批读取新增规则。
-                    if (!rules.HasValue)
-                    {
-                        var ruleIds = ordered
-                            ? await ReadRuleLookupAsync(LoadRuleIdsAsync, SonnetDbWriteRecovery.DispatchToken)
-                            : await LoadRuleIdsAsync();
-                        if (ruleIds != null)
-                        {
-                            await _caching.SetAsync(cacheKey, ruleIds, expiration);
-                            rules = new CacheValue<Guid[]>(ruleIds, true);
-                        }
-                    }
+                    // 旧的 ID 列表可能仍有命中但缺少新绑定。命中只让消息进入分发，执行前重查绑定。
+                    var ids = await ReadRuleLookupAsync(LoadRuleIdsAsync, SonnetDbWriteRecovery.DispatchToken);
+                    rules = new CacheValue<Guid[]>(ids, ids.Length != 0);
                 }
                 else
                 {
-                    rules = await _caching.GetAsync(cacheKey, LoadRuleIdsAsync, expiration);
+                    var cacheKey = $"ruleid_{devid}_{Enum.GetName(mountType)}";
+                    var expiration = TimeSpan.FromSeconds(_setting.RuleCachingExpiration);
+                    if (_caching is SonnetDbEasyCachingProvider)
+                    {
+                        rules = ordered
+                            ? await ReadRuleLookupAsync(() => _caching.GetAsync<Guid[]>(cacheKey), SonnetDbWriteRecovery.DispatchToken)
+                            : await _caching.GetAsync<Guid[]>(cacheKey);
+                        // 未找到绑定时不写负缓存，允许下一批读取新增规则。
+                        if (!rules.HasValue)
+                        {
+                            var ruleIds = ordered
+                                ? await ReadRuleLookupAsync(LoadRuleIdsAsync, SonnetDbWriteRecovery.DispatchToken)
+                                : await LoadRuleIdsAsync();
+                            if (ruleIds != null)
+                            {
+                                await _caching.SetAsync(cacheKey, ruleIds, expiration);
+                                rules = new CacheValue<Guid[]>(ruleIds, true);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        rules = await _caching.GetAsync(cacheKey, LoadRuleIdsAsync, expiration);
+                    }
                 }
                 if (rules.HasValue && rules.Value != null)
                 {
@@ -242,6 +259,66 @@ namespace IoTSharp.FlowRuleEngine
             }
         }
 
+        /// <summary>固定容量仅复用键名。槽位冲突或不同来源时替换，不缓存任何绑定或设备归属结论。</summary>
+        private RuleKeys NamesFor(Guid device, bool attributes)
+        {
+            var names = LazyInitializer.EnsureInitialized(ref _ruleKeyNames, static () => new RuleKeys[RuleKeySlots]);
+            int slot = (device.GetHashCode() ^ (attributes ? 1 : 0)) & (RuleKeySlots - 1);
+            var hit = Volatile.Read(ref names[slot]);
+            if (hit != null && hit.DeviceId == device && hit.Attribute == attributes)
+                return hit;
+            var result = attributes
+                ? new RuleKeys(device, true, $"ruleid_{device}_{nameof(EventType.Attribute)}", string.Empty)
+                : new RuleKeys(device, false, $"ruleid_{device}_{nameof(EventType.Telemetry)}",
+                    $"ruleid_{device}_{nameof(EventType.TelemetryArray)}");
+            Volatile.Write(ref names[slot], result);
+            return result;
+        }
+
+        /// <summary>
+        /// 只并行两个相互独立的只读入口。EF 查询始终在单一上下文上按顺序执行。
+        /// 无绑定版本水位时，提前结束的空查询必须在缓存完成后重查。任一分支失败仍等另一分支退出。
+        /// </summary>
+        internal static async Task<(bool Complete, bool HasBindings)> ReadParallelRuleSourcesAsync(
+            Func<CancellationToken, Task<bool>> cache, Func<CancellationToken, Task<bool>> anyBindings,
+            CancellationToken stop, CancellationToken deadline)
+        {
+            deadline.ThrowIfCancellationRequested();
+            // 用异步包装接住调用端同步抛出的异常，避免留下无人观察的另一条读操作。
+            async Task<bool> ReadCache() => await cache(deadline);
+            var cached = ReadCache();
+            async Task<bool> ReadBindings()
+            {
+                bool any = await anyBindings(deadline);
+                if (!any && !cached.IsCompleted)
+                {
+                    if (!await cached)
+                        return false;
+                    deadline.ThrowIfCancellationRequested();
+                    any = await anyBindings(deadline);
+                }
+                return any;
+            }
+
+            var bindings = ReadBindings();
+            var both = Task.WhenAll(cached, bindings);
+            try
+            {
+                await both;
+            }
+            catch
+            {
+                stop.ThrowIfCancellationRequested();
+                // 两侧同时失败时，保留准入拒绝供上层只读退避及逐点回执保护判断。
+                var rejection = both.Exception?.InnerExceptions.FirstOrDefault(error => ShouldStopReceiptPrecheck(true, error));
+                if (rejection != null)
+                    ExceptionDispatchInfo.Throw(rejection);
+                throw;
+            }
+            deadline.ThrowIfCancellationRequested();
+            return (await cached, await bindings);
+        }
+
         /// <summary>一轮共用一秒期限。属性只看属性事件，遥测任一事件命中都保留该设备的两类调用。</summary>
         private async Task<(IReadOnlyCollection<PlayloadData> Messages, string Reason)> CheckBatchAsync(
             IReadOnlyCollection<PlayloadData> messages, CancellationToken stop, bool attributes = false)
@@ -266,48 +343,68 @@ namespace IoTSharp.FlowRuleEngine
                 // 单次读取最多 1024 个键。所有分块共用一个检查时限，不跨批保留无绑定结论。
                 var matched = new HashSet<Guid>();
                 const int devicesPerRead = 512;
-                foreach (var group in System.Linq.Enumerable.Chunk(devices, devicesPerRead))
+                Guid[][] groups = devices.Length <= devicesPerRead ? [devices]
+                    : System.Linq.Enumerable.Chunk(devices, devicesPerRead).ToArray();
+                async Task<bool> ReadCacheAsync(CancellationToken token)
                 {
-                    deadline.Token.ThrowIfCancellationRequested();
-                    var keys = new string[attributes ? group.Length : group.Length * 2];
-                    for (int i = 0; i < group.Length; i++)
+                    foreach (var group in groups)
                     {
-                        if (attributes)
+                        token.ThrowIfCancellationRequested();
+                        int stride = attributes ? 1 : 2;
+                        var keys = new string[group.Length * stride];
+                        for (int i = 0; i < group.Length; i++)
                         {
-                            keys[i] = $"ruleid_{group[i]}_{nameof(EventType.Attribute)}";
-                            continue;
+                            if (_setting.ParallelRulePrecheck)
+                            {
+                                var names = NamesFor(group[i], attributes);
+                                keys[stride * i] = names.First;
+                                if (!attributes)
+                                    keys[stride * i + 1] = names.Second;
+                            }
+                            else if (attributes)
+                                keys[i] = $"ruleid_{group[i]}_{nameof(EventType.Attribute)}";
+                            else
+                            {
+                                keys[2 * i] = $"ruleid_{group[i]}_{nameof(EventType.Telemetry)}";
+                                keys[2 * i + 1] = $"ruleid_{group[i]}_{nameof(EventType.TelemetryArray)}";
+                            }
                         }
-                        keys[2 * i] = $"ruleid_{group[i]}_{nameof(EventType.Telemetry)}";
-                        keys[2 * i + 1] = $"ruleid_{group[i]}_{nameof(EventType.TelemetryArray)}";
-                    }
-                    var cachedRules = await cache.GetManyAsync(
-                        _setting.CachingUseSonnetDBKeyspace, _setting.CachingUseSonnetDBNamespace, keys, deadline.Token);
-                    if (cachedRules.Count != keys.Length)
-                        return (messages, "incomplete_cache");
-                    for (int i = 0; i < group.Length; i++)
-                    {
-                        if (!cachedRules.TryGetValue(keys[attributes ? i : 2 * i], out var obj))
-                            return (messages, "incomplete_cache");
-                        if (obj != null)
-                            matched.Add(group[i]);
-                        if (!attributes)
+                        var cachedRules = await cache.GetManyAsync(
+                            _setting.CachingUseSonnetDBKeyspace, _setting.CachingUseSonnetDBNamespace, keys, token);
+                        if (cachedRules.Count != keys.Length)
+                            return false;
+                        for (int i = 0; i < keys.Length; i++)
                         {
-                            if (!cachedRules.TryGetValue(keys[2 * i + 1], out var array))
-                                return (messages, "incomplete_cache");
-                            if (array != null)
-                                matched.Add(group[i]);
+                            if (!cachedRules.TryGetValue(keys[i], out var value))
+                                return false;
+                            if (value != null)
+                                matched.Add(group[i / stride]);
                         }
                     }
+                    return true;
                 }
 
+                if (!_setting.ParallelRulePrecheck && !await ReadCacheAsync(deadline.Token))
+                    return (messages, "incomplete_cache");
                 deadline.Token.ThrowIfCancellationRequested();
-                bool cacheHit = matched.Count > 0, bindingHit = false;
                 using var scope = _scopeFactor.CreateScope();
                 var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                // 空绑定表只需一次查询。存在其他设备的绑定时，按本批设备进一步确认。
-                if (await context.DeviceRules.AnyAsync(deadline.Token))
+                bool any;
+                if (_setting.ParallelRulePrecheck)
                 {
-                    foreach (var group in System.Linq.Enumerable.Chunk(devices, devicesPerRead))
+                    var sources = await ReadParallelRuleSourcesAsync(ReadCacheAsync,
+                        token => context.DeviceRules.AnyAsync(token), stop, deadline.Token);
+                    if (!sources.Complete)
+                        return (messages, "incomplete_cache");
+                    any = sources.HasBindings;
+                }
+                else
+                    any = await context.DeviceRules.AnyAsync(deadline.Token);
+                bool cacheHit = matched.Count > 0, bindingHit = false;
+                // 命中任意绑定后仍须按本批设备和本次事件类型读取，不能从缓存推断实时绑定。
+                if (any)
+                {
+                    foreach (var group in groups)
                     {
                         deadline.Token.ThrowIfCancellationRequested();
                         var candidates = context.DeviceRules.Where(rule => group.Contains(rule.Device.Id));

@@ -22,8 +22,6 @@ namespace IoTSharp.Services;
 /// <summary>独立进程只读核验主遥测未确认窗口。只接受显式指定的远程审计账号，不装载宿主配置。</summary>
 internal static class TelemetryAudit
 {
-    private const string Topic = SonnetMqEventBusTopics.TelemetryData;
-
     /// <summary>统计模式只读一次位点。窗口模式在核验前后检查位点，仅完整匹配且当前无绑定时返回 0。</summary>
     internal static async Task<int> RunAsync(string[] args, TextWriter output, Func<string, string?> environment,
         CancellationToken cancellationToken, HttpMessageHandler? transport = null)
@@ -42,6 +40,12 @@ internal static class TelemetryAudit
             return 2;
         }
 
+        if (!SonnetMqPartitionLayout.TryReadAudit(environment, out var layout))
+        {
+            output.WriteLine("{\"stage\":\"partition\",\"status\":\"UNKNOWN\"}");
+            return 2;
+        }
+        string topic = layout.TelemetryTopic;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(90));
         var token = deadline.Token;
@@ -64,7 +68,7 @@ internal static class TelemetryAudit
                 || endpoint.Fragment.Length != 0)
                 throw new InvalidDataException();
             var group = Required("GROUP");
-            var mq = $"v1/db/{Name(Required("MQ_DATABASE"))}/mq/{Topic}/";
+            var mq = $"v1/db/{Name(Required("MQ_DATABASE"))}/mq/{topic}/";
             // 5.2.0 远程 ADO 默认允许自动重定向，审计命令仅向已指定的源发送固定的只读请求。
             using var client = new HttpClient(transport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
             {
@@ -81,7 +85,7 @@ internal static class TelemetryAudit
             {
                 using var stats = JsonDocument.Parse(await PostAsync(client, mq + "stats", new { }, token));
                 var root = stats.RootElement;
-                if (root.GetProperty("topic").GetString() != Topic)
+                if (root.GetProperty("topic").GetString() != topic)
                     throw new InvalidDataException();
                 var next = root.GetProperty("nextOffset").GetInt64();
                 var retained = root.GetProperty("messageCount").GetInt64();
@@ -103,7 +107,8 @@ internal static class TelemetryAudit
                 // 计数取自同一个 stats 响应。位点推进还可能来自死信或对账，不能作为业务完成率。
                 output.WriteLine(JsonSerializer.Serialize(new
                 {
-                    stage, sampledAtUtc = DateTimeOffset.UtcNow, earliestOffset, nextOffset, consumerOffset,
+                    stage, topic, dataPartitions = layout.Count, partitionIndex = layout.Index,
+                    sampledAtUtc = DateTimeOffset.UtcNow, earliestOffset, nextOffset, consumerOffset,
                     backlog = nextOffset - consumerOffset, historicalRuleEffects = "UNKNOWN"
                 }));
                 return 0;
@@ -118,13 +123,13 @@ internal static class TelemetryAudit
             var messages = batch.RootElement.GetProperty("messages");
             if (messages.GetArrayLength() != count)
                 throw new InvalidDataException();
-            var subscription = new SonnetMqSubscription(Topic, SonnetMqEventKinds.TelemetryData);
+            var subscription = new SonnetMqSubscription(topic, SonnetMqEventKinds.TelemetryData);
             var data = new PlayloadData[count];
             for (int i = 0; i < count; i++)
             {
                 token.ThrowIfCancellationRequested();
                 var item = messages[i].Deserialize<SndbMqMessage>(JsonSerializerOptions.Web) ?? throw new InvalidDataException();
-                if (item.Offset != start + i || item.Topic != Topic || item.TimestampUtc == default
+                if (item.Offset != start + i || item.Topic != topic || item.TimestampUtc == default
                     || item.Headers is null || item.Payload is not { Length: > 0 and <= 1048576 })
                     throw new InvalidDataException();
                 // PlayloadData 缺省 ts 会取当前时间，缺失的原始时间不能成为对账证据。
@@ -132,6 +137,8 @@ internal static class TelemetryAudit
                 if (!payload.RootElement.TryGetProperty("ts", out var ts) || !ts.TryGetDateTime(out _))
                     throw new InvalidDataException();
                 data[i] = SonnetMqEventBusWorker.ReadTelemetryData(subscription, item);
+                if (!layout.MatchesDevice(data[i].DeviceId))
+                    throw new InvalidDataException();
             }
 
             stage = "bindings";
@@ -218,14 +225,18 @@ internal static class TelemetryAudit
             // HTTP、SQL 和解码异常可能含凭据或原始数据，永远只输出阶段与已核验数量。
             if (statsOnly)
             {
-                output.WriteLine(JsonSerializer.Serialize(new { stage, nextOffset, consumerOffset, status = "UNKNOWN" }));
+                output.WriteLine(JsonSerializer.Serialize(new
+                {
+                    stage, topic, dataPartitions = layout.Count, partitionIndex = layout.Index, nextOffset, consumerOffset, status = "UNKNOWN"
+                }));
                 return 1;
             }
         }
         bool complete = stage == "complete";
         output.WriteLine(JsonSerializer.Serialize(new
         {
-            stage, start, count, nextOffset, consumerOffset, matchedPrefix = matched,
+            stage, topic, dataPartitions = layout.Count, partitionIndex = layout.Index,
+            start, count, nextOffset, consumerOffset, matchedPrefix = matched,
             firstUnverifiedOffset = matched < count ? start + matched : (long?)null,
             suffixChecked, suffixPresent, firstStoredInSuffix,
             suffixValuesMatched, suffixSameMillisecond, suffixEmpty, missing, different,

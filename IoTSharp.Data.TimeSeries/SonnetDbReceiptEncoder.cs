@@ -162,6 +162,7 @@ internal static class SonnetDbReceiptEncoder
         writer.WriteString(SonnetDBStorage.IngestionKeyField, message.IngestionKey);
         writer.WriteEndObject();
         writer.WriteEndObject();
+        SonnetMqProcessingMetrics.RecordTelemetryFields(fields.Count);
 
         TelemetryFieldConflictException Conflict(string name, string reason) => new(index, message.DeviceId, name, reason);
     }

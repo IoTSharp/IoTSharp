@@ -23,6 +23,7 @@ using IoTSharp.FlowRuleEngine;
 using IoTSharp.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -42,8 +43,16 @@ internal static class TelemetryCatchupProbe
         bool line = mode.StartsWith("telemetry-line", StringComparison.Ordinal);
         bool receipt = mode.StartsWith("telemetry-receipt", StringComparison.Ordinal);
         bool recovery = mode is "telemetry-receipt-lost" or "telemetry-receipt-resume";
-        int signals = line || receipt || mode.StartsWith("telemetry-changing", StringComparison.Ordinal) ? (smoke ? 2 : 14) : 0;
-        int batch = smoke ? 4 : 640, rounds = smoke ? 1 : 24, devices = smoke ? 2 : 124;
+        bool partitioned = mode == "telemetry-partitions-smoke";
+        bool paired = mode.Contains("-2p", StringComparison.Ordinal);
+        int width = partitioned || mode.StartsWith("telemetry-1", StringComparison.Ordinal) ? 1
+            : mode.StartsWith("telemetry-28", StringComparison.Ordinal) ? 28 : 0;
+        bool native = width != 0, combine = mode.Contains("-combined", StringComparison.Ordinal);
+        bool requestIngest = mode.Contains("-ingest", StringComparison.Ordinal);
+        bool expectIngest = requestIngest && !mode.Contains("-fallback", StringComparison.Ordinal);
+        bool incremental = mode.Contains("-incremental", StringComparison.Ordinal);
+        int signals = native ? width : line || receipt || mode.StartsWith("telemetry-changing", StringComparison.Ordinal) ? (smoke ? 2 : 14) : 0;
+        int batch = smoke ? 4 : 640, rounds = smoke ? paired ? 2 : 1 : 24, devices = smoke ? 2 : 124;
         int warmup = prefix ? 0 : 2;
         int total = (rounds + warmup) * batch;
         var settings = new AppSettings
@@ -72,10 +81,20 @@ internal static class TelemetryCatchupProbe
         services.AddSingleton<IStorage>(storage);
         Guid[] ids = recovery
             ? [Guid.Parse("465a6474-3125-4170-b0d8-fb34401ed45d"), Guid.Parse("579a97e1-a30c-498f-9a36-2bd960ac5c02")]
+            : partitioned
+            ? [Guid.Parse("00000003-0000-0000-0000-000000000000"), Guid.Parse("00000001-0000-0000-0000-000000000000")]
+            : paired
+            ? Enumerable.Range(0, 2).SelectMany(p => Enumerable.Range(1, 512).Select(n => new Guid(n, 0, 0, new byte[8]))
+                .Where(id => SonnetMqEventBusTopics.Partition(id, 2) == p).Take(devices / 2)).ToArray()
             : Enumerable.Range(0, devices).Select(_ => Guid.NewGuid()).ToArray();
+        if (paired && ids.Length != devices)
+            throw new InvalidOperationException("未得到等量分区设备。");
         using var receipts = receipt ? new ReceiptProbe(connection, mode, rounds + warmup, token) : null;
         if (receipts != null)
             services.AddSingleton(sp => receipts.CreateWriter(sp.GetRequiredService<IServiceScopeFactory>()));
+        if (native)
+            services.AddSingleton(sp => SonnetDbReceiptWriter.Create(storage, sp.GetRequiredService<IServiceScopeFactory>(),
+                null, 1, 1, multiMeasurement: true, inboxConnection: connection, enableIngest: requestIngest));
         var health = services.AddHealthChecks();
         services.AddEventBus(o =>
         {
@@ -85,14 +104,19 @@ internal static class TelemetryCatchupProbe
             o.RunRules = (_, _, _) => throw new InvalidOperationException("合成空规则预查未能确认。");
             o.UseSonnetMQ();
         });
-        services.Configure<SonnetMqEventBusOptions>(o => o.TelemetryPullBatchSize = batch);
+        services.Configure<SonnetMqEventBusOptions>(o =>
+        {
+            o.TelemetryPullBatchSize = batch;
+            o.CombineNoRulesAck = combine;
+            o.DataPartitions = partitioned || paired ? 2 : 1;
+        });
         await using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await db.Database.EnsureCreatedAsync(token);
-        if (receipts != null && mode != "telemetry-receipt-resume")
+        if (native || receipts != null && mode != "telemetry-receipt-resume")
         {
-            var owner = new Tenant { Id = receipts.TenantId, Name = "receipt-probe" };
+            var owner = new Tenant { Id = receipts?.TenantId ?? Guid.NewGuid(), Name = "receipt-probe" };
             db.Tenant.Add(owner);
             db.Device.AddRange(ids.Select(id => new Device { Id = id, Name = $"device-{id:N}", TenantId = owner.Id }));
             await db.SaveChangesAsync(token);
@@ -120,6 +144,14 @@ internal static class TelemetryCatchupProbe
         }
         if (await mq.EnsureConsumerGroupAsync(topic, "iotsharp", token) != 0)
             throw new InvalidOperationException("合成队列必须从零开始。");
+        if (native)
+            await CheckInboxAsync(connection, topic, 0, token, incremental && !paired);
+        if (paired || partitioned)
+            await PreparePartitionsAsync(provider, connection, mq, incremental, token);
+        if (paired)
+            return await MeasurePartitionsAsync(provider, connection, mq, ids, start, width, batch, rounds, mode, token);
+        if (partitioned)
+            return await VerifyPartitionIsolationAsync(provider, connection, mq, ids, start, token);
         for (int first = 0; first < total; first += batch)
         {
             token.ThrowIfCancellationRequested();
@@ -131,7 +163,9 @@ internal static class TelemetryCatchupProbe
                 {
                     DeviceId = ids[index % devices], ts = start.AddMilliseconds(index),
                     DataCatalog = DataCatalog.TelemetryData, DataSide = DataSide.ClientSide,
-                    MsgBody = signals == 0
+                    MsgBody = native
+                        ? Enumerable.Range(0, width).ToDictionary(i => $"signal{i}", i => (object)(index + i + 0.5))
+                        : signals == 0
                         ? new() { ["temperature"] = index + 0.5, ["online"] = index % 2 == 0, ["sensor"] = "probe'01" }
                         : new() { [$"signal{index / devices % signals}"] = index + 0.5 }
                 }));
@@ -155,21 +189,43 @@ internal static class TelemetryCatchupProbe
         long confirmed = 0, begin = 0;
         double elapsed = 0;
         var stores = new List<double>(rounds);
+        var periods = new List<double>(rounds);
+        var inbox = new Dictionary<string, List<double>>(StringComparer.Ordinal);
+        long previous = 0, fieldCount = 0, points = 0;
         int sql = 0;
         listener.InstrumentPublished = (instrument, source) =>
         {
             if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing"
-                && instrument.Name is "delivery.messages" or "telemetry.store" or "telemetry.sql")
+                && (instrument.Name is "delivery.messages" or "telemetry.store" or "telemetry.sql"
+                    || native && (instrument.Name.StartsWith("telemetry.inbox.", StringComparison.Ordinal)
+                        || instrument.Name is "telemetry.fields" or "telemetry.points")))
                 source.EnableMeasurementEvents(instrument);
         };
         listener.SetMeasurementEventCallback<double>((instrument, value, _, _) =>
         {
             if (begin == 0) return;
             if (instrument.Name == "telemetry.sql") sql++;
-            else stores.Add(value);
+            else if (instrument.Name == "telemetry.store") stores.Add(value);
+            else
+            {
+                if (!inbox.TryGetValue(instrument.Name, out var samples))
+                    inbox.Add(instrument.Name, samples = []);
+                samples.Add(value);
+            }
         });
-        listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+        listener.SetMeasurementEventCallback<long>((instrument, count, tags, _) =>
         {
+            if (instrument.Name != "delivery.messages")
+            {
+                if (begin == 0) return;
+                if (instrument.Name == "telemetry.fields")
+                    fieldCount += count;
+                else if (tags.Length == 1 && tags[0].Value is "confirmed")
+                    points += count;
+                else
+                    done.TrySetException(new InvalidOperationException("回环遥测出现非成功的写入结果。"));
+                return;
+            }
             if (tags.Length != 2 || tags[0].Value is not "telemetry-data") return;
             if (tags[1].Value is not "completed" || count != batch)
             {
@@ -182,10 +238,13 @@ internal static class TelemetryCatchupProbe
                 done.TrySetException(new InvalidOperationException("每批必须只提交一次多设备写入且无需补查。"));
                 return;
             }
-            if (confirmed == warmup * batch) begin = Stopwatch.GetTimestamp();
+            long now = Stopwatch.GetTimestamp();
+            if (confirmed == warmup * batch) begin = now;
+            else if (begin != 0) periods.Add(Stopwatch.GetElapsedTime(previous, now).TotalMilliseconds);
+            previous = now;
             if (confirmed == total)
             {
-                elapsed = Stopwatch.GetElapsedTime(begin).TotalSeconds;
+                elapsed = Stopwatch.GetElapsedTime(begin, now).TotalSeconds;
                 done.TrySetResult();
             }
         });
@@ -194,7 +253,31 @@ internal static class TelemetryCatchupProbe
         var stats = await mq.GetStatsAsync(topic, token);
         if (stats.NextOffset != total || stats.ConsumerOffsets["iotsharp"] != total || stores.Count != rounds)
             throw new InvalidOperationException("消费位点或批次数不符。");
-        await VerifyAsync(connection, topic, ids, total, start, signals, token);
+        await VerifyAsync(connection, topic, ids, total, start, signals, token, native);
+        if (native)
+        {
+            await CheckInboxAsync(connection, topic, total, token, incremental);
+            int acknowledgements = rounds * batch;
+            int Calls(string name) => inbox.GetValueOrDefault("telemetry.inbox." + name)?.Count ?? 0;
+            if (points != acknowledgements || fieldCount != acknowledgements * width || periods.Count != rounds
+                || elapsed <= 0 || Calls("decide_ack") != (combine ? rounds : 0)
+                || Calls("ingest") != (expectIngest ? rounds : 0)
+                || Calls("register") != (expectIngest ? 0 : rounds) || Calls("result") != (expectIngest ? 0 : rounds)
+                || Calls("ack") != (combine ? 0 : rounds) || Calls("decide") != (combine ? 0 : rounds))
+                throw new InvalidOperationException($"回执、业务决定或字段计数不符。points={points}, fields={fieldCount}, "
+                    + $"ingest={Calls("ingest")}, register={Calls("register")}, result={Calls("result")}, "
+                    + $"decide_ack={Calls("decide_ack")}, decide={Calls("decide")}, ack={Calls("ack")}");
+            periods.Sort();
+            double Percentile(double p) => periods[(int)Math.Ceiling(periods.Count * p) - 1];
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                mode, width, devices, warmup, batch, rounds, incremental, verified = total, confirmed = acknowledgements,
+                points, fieldCount, elapsed, messagesPerSecond = acknowledgements / elapsed, fieldsPerSecond = fieldCount / elapsed,
+                p50AckCycleMs = Percentile(.5), p95AckCycleMs = Percentile(.95), p99AckCycleMs = Percentile(.99),
+                stages = inbox.ToDictionary(p => p.Key, p => new { calls = p.Value.Count, meanMs = p.Value.Average() })
+            }));
+            return 0;
+        }
         int lineWrites = line ? lineStorage.Writes - warmup : 0;
         int receiptWrites = receipt ? receipts.Posts - warmup : 0;
         if (line && (lineWrites != rounds || sql != 0) || receipt && (receiptWrites != rounds || sql != 0)
@@ -204,6 +287,227 @@ internal static class TelemetryCatchupProbe
         Console.WriteLine(FormattableString.Invariant(
             $"catchup grouped={grouped} signals={signals} devices={devices} rounds={rounds} batch={batch} verified={total} sql={sql} line={lineWrites} receipt={receiptWrites} storeMs={stores.Average():F2} p95StoreMs={stores[(int)Math.Ceiling(rounds * .95) - 1]:F2} completedPerSecond={rounds * batch / elapsed:F2} journalBytes={receipts?.JournalBytes ?? 0}"));
         return 0;
+    }
+
+    /// <summary>空旧布局与两个新分区仅在本轮空库中初始化。</summary>
+    private static async Task PreparePartitionsAsync(IServiceProvider provider, string connection, SndbMqClient mq,
+        bool incremental, CancellationToken token)
+    {
+        var options = provider.GetRequiredService<IOptions<SonnetMqEventBusOptions>>().Value;
+        const string group = "iotsharp";
+        if (await mq.EnsureConsumerGroupAsync(SonnetMqEventBusTopics.AttributeData, group, token) != 0)
+            throw new InvalidOperationException("旧属性布局必须为空。");
+        foreach (var source in SonnetMqEventBusTopics.GetSubscriptions(options))
+        {
+            token.ThrowIfCancellationRequested();
+            if (source.Kind is not (SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.AttributeData))
+                continue;
+            if (await mq.EnsureConsumerGroupAsync(source.Topic, group, token) != 0)
+                throw new InvalidOperationException("新分区必须为空。");
+            if (source.Kind == SonnetMqEventKinds.TelemetryData)
+                await CheckInboxAsync(connection, source.Topic, 0, token, incremental);
+        }
+    }
+
+    /// <summary>分区独立拉取和确认，计时跨两路最先完成的两个批次至所有批次完成。每路单独核验物理点。</summary>
+    private static async Task<int> MeasurePartitionsAsync(IServiceProvider provider, string connection, SndbMqClient mq,
+        Guid[] ids, DateTime start, int width, int batch, int rounds, string mode, CancellationToken token)
+    {
+        const int warmup = 2;
+        var options = provider.GetRequiredService<IOptions<SonnetMqEventBusOptions>>().Value;
+        var partitions = ids.GroupBy(id => SonnetMqEventBusTopics.Route(SonnetMqEventBusTopics.TelemetryData, id, options))
+            .ToDictionary(g => g.Key, g => g.ToArray());
+        int total = (rounds + warmup) * batch, perTopic = total / 2;
+        if (partitions.Count != 2 || partitions.Values.Any(group => group.Length != ids.Length / 2) || perTopic % batch != 0)
+            throw new InvalidOperationException("双分区负载必须等量、整批。");
+        foreach (var (topic, group) in partitions)
+        {
+            for (int first = 0; first < perTopic; first += batch)
+            {
+                token.ThrowIfCancellationRequested();
+                var entries = Enumerable.Range(first, batch).Select(index => new SndbMqPublishEntry(
+                    JsonSerializer.SerializeToUtf8Bytes(new PlayloadData
+                    {
+                        DeviceId = group[index % group.Length], ts = start.AddMilliseconds(index),
+                        DataCatalog = DataCatalog.TelemetryData, DataSide = DataSide.ClientSide,
+                        MsgBody = Enumerable.Range(0, width).ToDictionary(i => $"signal{i}", i => (object)(index + i + 0.5))
+                    }))).ToArray();
+                var offsets = await mq.PublishManyAsync(topic, entries, token);
+                if (offsets.Count != batch || offsets.Where((value, i) => value != first + i).Any())
+                    throw new InvalidOperationException("双分区预置位点不连续。");
+            }
+        }
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var periods = new List<double>(rounds);
+        var gate = new object();
+        long begin = 0, previous = 0, confirmed = 0;
+        int ingests = 0, completions = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, source) =>
+        {
+            if (instrument.Meter.Name == "IoTSharp.SonnetMQ.Processing"
+                && instrument.Name is "delivery.messages" or "telemetry.inbox.ingest" or "telemetry.inbox.decide_ack")
+                source.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<double>((instrument, _, _, _) =>
+        {
+            if (instrument.Name == "telemetry.inbox.ingest") Interlocked.Increment(ref ingests);
+            else Interlocked.Increment(ref completions);
+        });
+        listener.SetMeasurementEventCallback<long>((_, count, tags, _) =>
+        {
+            if (tags.Length != 2 || tags[0].Value is not "telemetry-data") return;
+            if (tags[1].Value is not "completed" || count != batch)
+            {
+                done.TrySetException(new InvalidOperationException("双分区发生重试、非完整批次或异常交付。"));
+                return;
+            }
+            lock (gate)
+            {
+                long now = Stopwatch.GetTimestamp();
+                confirmed += count;
+                if (confirmed == warmup * batch) begin = now;
+                else if (begin != 0) periods.Add(Stopwatch.GetElapsedTime(previous, now).TotalMilliseconds);
+                previous = now;
+                if (confirmed == total) done.TrySetResult();
+            }
+        });
+        listener.Start();
+        await ConsumeAsync(provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>().Single(), done.Task, token);
+        if (confirmed != total || periods.Count != rounds || ingests != rounds + warmup || completions != rounds + warmup)
+            throw new InvalidOperationException($"联合摄取或确认批次不符。confirmed={confirmed} ingests={ingests} completions={completions}");
+        foreach (var (topic, group) in partitions)
+        {
+            var stats = await mq.GetStatsAsync(topic, token);
+            if (stats.NextOffset != perTopic || stats.ConsumerOffsets["iotsharp"] != perTopic)
+                throw new InvalidOperationException("双分区独立消费位点不符。");
+            await CheckInboxAsync(connection, topic, perTopic, token, true);
+            await VerifyAsync(connection, topic, group, perTopic, start, width, token, true);
+        }
+        periods.Sort();
+        double elapsed = Stopwatch.GetElapsedTime(begin, previous).TotalSeconds;
+        double Percentile(double p) => periods[(int)Math.Ceiling(periods.Count * p) - 1];
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            mode, width, devices = ids.Length, partitions = partitions.Count, warmup, batch, rounds,
+            verified = total, perTopic, confirmed = rounds * batch, fieldCount = rounds * batch * width, elapsed,
+            messagesPerSecond = rounds * batch / elapsed, fieldsPerSecond = rounds * batch * width / elapsed,
+            p50AckCycleMs = Percentile(.5), p95AckCycleMs = Percentile(.95), p99AckCycleMs = Percentile(.99)
+        }));
+        return 0;
+    }
+
+    /// <summary>真实双分区隔离检查。冲突消息和后缀不得确认。</summary>
+    private static async Task<int> VerifyPartitionIsolationAsync(IServiceProvider provider, string connection, SndbMqClient mq,
+        Guid[] ids, DateTime start, CancellationToken token)
+    {
+        var options = provider.GetRequiredService<IOptions<SonnetMqEventBusOptions>>().Value;
+        var publisher = provider.GetRequiredService<IPublisher>();
+        var worker = provider.GetServices<IHostedService>().OfType<SonnetMqEventBusWorker>().Single();
+        const string group = "iotsharp";
+        var blocked = SonnetMqEventBusTopics.Route(SonnetMqEventBusTopics.TelemetryData, ids[0], options);
+        var healthy = SonnetMqEventBusTopics.Route(SonnetMqEventBusTopics.TelemetryData, ids[1], options);
+        if (blocked == healthy)
+            throw new InvalidOperationException("分区设备落到相同主题。");
+
+        Task PublishAsync(Guid id, int index, bool conflict = false)
+            => publisher.PublishTelemetryData(new PlayloadData
+            {
+                DeviceId = id, ts = start.AddMilliseconds(index), DataCatalog = DataCatalog.TelemetryData,
+                DataSide = DataSide.ClientSide,
+                MsgBody = new() { [conflict ? SonnetDBStorage.IngestionKeyField : "signal0"] = index + 0.5 }
+            }).WaitAsync(token);
+
+        async Task WaitForProgressAsync(int expected, bool halted)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
+            var check = new HealthCheckContext();
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                var left = await mq.GetStatsAsync(blocked, deadline.Token);
+                var right = await mq.GetStatsAsync(healthy, deadline.Token);
+                var health = await options.Health.CheckHealthAsync(check, deadline.Token);
+                if (left.ConsumerOffsets[group] > 1)
+                    throw new InvalidOperationException("冲突消息被越过。");
+                if (left.ConsumerOffsets[group] == 1 && right.ConsumerOffsets[group] == expected
+                    && (halted ? health.Status == HealthStatus.Unhealthy && health.Description!.Contains(blocked, StringComparison.Ordinal)
+                        : health.Status == HealthStatus.Healthy))
+                    return;
+                if (attempt % 20 == 0)
+                    Console.WriteLine($"partition sample blocked={left.ConsumerOffsets[group]} healthy={right.ConsumerOffsets[group]} status={health.Status}");
+                await Task.Delay(180, deadline.Token);
+            }
+            throw new TimeoutException("未观察到预期的分区进度与独立故障状态。");
+        }
+
+        await PublishAsync(ids[0], 0);
+        await PublishAsync(ids[1], 0);
+        await worker.StartAsync(token);
+        try
+        {
+            await WaitForProgressAsync(1, false);
+            await PublishAsync(ids[0], 1, conflict: true);
+            await WaitForProgressAsync(1, true);
+            await PublishAsync(ids[0], 2);
+            await PublishAsync(ids[1], 1);
+            await WaitForProgressAsync(2, true);
+            var metrics = await publisher.GetMetrics().WaitAsync(token);
+            var data = metrics.Topics!.Where(t => t.Kind == SonnetMqEventKinds.TelemetryData).ToArray();
+            if (data.Length != 2 || data.Count(t => t.PendingTotal == 2 && t.AcknowledgedTotal == 1) != 1
+                || data.Count(t => t.PendingTotal == 0 && t.AcknowledgedTotal == 2) != 1)
+                throw new InvalidOperationException("分区可观察位点与实际进度不符。");
+        }
+        finally
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await worker.StopAsync(stop.Token);
+        }
+        await CheckInboxAsync(connection, blocked, 1, token);
+        await CheckInboxAsync(connection, healthy, 2, token);
+        await VerifyAsync(connection, blocked, [ids[0]], 1, start, 1, token, true);
+        await VerifyAsync(connection, healthy, [ids[1]], 2, start, 1, token, true);
+        Console.WriteLine("partition verified blocked=1 pending=2 healthy=2 pending=0 physical=3");
+        return 0;
+    }
+
+    /// <summary>只对当前独立回环测试库启用保护。最后核实归档证明、实际消费位点和清空的活动窗口。</summary>
+    private static async Task CheckInboxAsync(string connection, string topic, int through, CancellationToken token,
+        bool incremental = false)
+    {
+        var builder = new SndbConnectionStringBuilder(connection);
+        var url = new Uri(builder.ResolveBaseUrl());
+        var database = builder.ResolveDatabase();
+        if (!url.IsLoopback || url.Host != "127.0.0.1" || !database.StartsWith("ingest_", StringComparison.Ordinal)
+            || !Guid.TryParseExact(database[7..], "N", out _) || !Guid.TryParseExact(builder.Token, "N", out _))
+            throw new InvalidOperationException("原生消费联调必须使用独立回环库。");
+        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
+        {
+            BaseAddress = url, Timeout = TimeSpan.FromSeconds(10)
+        };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", builder.Token);
+        async Task VerifyActionAsync(string action)
+        {
+            using var response = await http.PostAsJsonAsync($"/v1/db/{database}/mq/{topic}/inbox",
+                new { consumerGroup = "iotsharp", action, offset = through, receiptDatabase = database }, token);
+            response.EnsureSuccessStatusCode();
+            using var result = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+            var state = result.RootElement;
+            bool actualIncremental = state.TryGetProperty("incremental", out var flag) && flag.GetBoolean();
+            if (state.GetProperty("nextOffset").GetInt64() != through
+                || state.GetProperty("receiptDatabase").GetString() != database || state.GetProperty("batches").GetArrayLength() != 0
+                || action == "read" && actualIncremental != incremental
+                || through > 0 && Convert.FromHexString(state.GetProperty("lastProof").GetString()!).Length != 32)
+                throw new InvalidOperationException($"合成收件箱 {action} 的确认位点、格式、凭证或批次状态不符。");
+        }
+        if (through == 0)
+        {
+            await VerifyActionAsync("enable");
+            if (incremental)
+                await VerifyActionAsync("enable_incremental");
+        }
+        await VerifyActionAsync("read");
     }
 
     /// <summary>监听器收到预期的最后一次确认后停止拉取。失败或超时也关闭后台订阅。</summary>
@@ -223,7 +527,7 @@ internal static class TelemetryCatchupProbe
 
     /// <summary>每个设备只查一次，逐行比对设备内顺序、时间、原始位点摄取键和全部业务字段。</summary>
     private static async Task VerifyAsync(string connection, string topic, Guid[] ids, int total, DateTime start,
-        int signals, CancellationToken token)
+        int signals, CancellationToken token, bool dense = false)
     {
         await using var db = new SndbConnection(connection);
         await db.OpenAsync(token);
@@ -246,7 +550,8 @@ internal static class TelemetryCatchupProbe
                     throw new InvalidOperationException($"遥测回读不符，合成位点 {row}。");
                 for (int i = 0; i < signals; i++)
                 {
-                    if (i == row / ids.Length % signals ? reader.IsDBNull(i + 2) || reader.GetDouble(i + 2) != row + 0.5
+                    if (dense ? reader.IsDBNull(i + 2) || reader.GetDouble(i + 2) != row + i + 0.5
+                        : i == row / ids.Length % signals ? reader.IsDBNull(i + 2) || reader.GetDouble(i + 2) != row + 0.5
                         : !reader.IsDBNull(i + 2))
                         throw new InvalidOperationException($"稀疏点回读不符，合成位点 {row}，字段 {i}。");
                 }

@@ -22,6 +22,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
     private readonly IHostApplicationLifetime? _lifetime;
     private readonly CancellationTokenSource _drainDeadline = new();
     private int _draining;
+    private readonly Dictionary<string, long> _retired = new(StringComparer.Ordinal);
+    private long _nextLayoutProbe;
 
     public SonnetMqEventBusWorker(
         SndbMqClient client,
@@ -34,6 +36,11 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         _lifetime = lifetime;
         _scopeFactory = scopeFactory;
         _options = options.Value;
+        SonnetMqEventBusTopics.ValidateCount(_options.DataPartitions);
+        SonnetMqEventBusTopics.ValidateCount(_options.PreviousDataPartitions);
+        if (_options.DataPartitions > 1 && (_options.TelemetryPreviewOffset != null
+            || _options.TelemetryReconcileStartOffset != null))
+            throw new InvalidOperationException("单主题预览和对账不能用于分区主题。");
         if (_options.TelemetryPreviewOffset is long preview
             ? !_options.PauseTelemetryConsumption || preview < 0 || _options.TelemetryPreviewCount is < 1 or > 1000
                 || preview > long.MaxValue - _options.TelemetryPreviewCount
@@ -49,6 +56,74 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         if (_options.PauseTelemetryConsumption)
             _options.Health.PauseTelemetry();
         _logger = logger;
+    }
+
+    /// <summary>切换到新布局前验证旧组已排空、新组已显式建立、每个遥测组均启用了收件箱。
+    /// 管理员必须先停止旧发布者。这里只读取状态，绝不自动设置位点、建组或复制积压。</summary>
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (_options.DataPartitions > 1 || _options.PreviousDataPartitions > 1)
+        {
+            using var time = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            time.CancelAfter(TimeSpan.FromSeconds(30));
+            using var scope = _scopeFactory.CreateScope();
+            var writer = scope.ServiceProvider.GetService<SonnetDbReceiptWriter>();
+            if (writer?.UsesServerInbox != true || scope.ServiceProvider.GetService<ISubscriber>() is not SonnetMqSubscriber)
+                throw new InvalidOperationException("独立主题需要原生收件箱和内置订阅处理器。");
+            await VerifyRecoveryQueueEmptyAsync(time.Token);
+            if (_options.PreviousDataPartitions != _options.DataPartitions)
+                await ValidateLayoutAsync(new SonnetMqEventBusOptions { DataPartitions = _options.PreviousDataPartitions },
+                    writer, true, time.Token);
+            await ValidateLayoutAsync(_options, writer, false, time.Token);
+            _nextLayoutProbe = Environment.TickCount64 + 30_000;
+        }
+        await base.StartAsync(cancellationToken);
+    }
+
+    private async Task ValidateLayoutAsync(SonnetMqEventBusOptions layout, SonnetDbReceiptWriter writer,
+        bool requireDrained, CancellationToken token)
+    {
+        foreach (var source in SonnetMqEventBusTopics.GetSubscriptions(layout))
+        {
+            if (source.Kind is not (SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.AttributeData))
+                continue;
+            token.ThrowIfCancellationRequested();
+            var stats = await _client.GetStatsAsync(source.Topic, token).WaitAsync(token);
+            if (!stats.ConsumerOffsets.TryGetValue(_options.ConsumerGroup, out long next)
+                || stats.MessageCount < 0 || stats.MessageCount > stats.NextOffset
+                || next < stats.NextOffset - stats.MessageCount || next > stats.NextOffset
+                || requireDrained && next != stats.NextOffset)
+                throw new InvalidOperationException($"主题 {source.Topic} 原组缺失、位点越界或旧布局没有排空。");
+            if (source.Kind == SonnetMqEventKinds.TelemetryData)
+                await writer.ReconcileConsumerAsync(source.Topic, _options.ConsumerGroup, next, token);
+            if (requireDrained)
+                _retired.Add(source.Topic, next);
+        }
+    }
+
+    /// <summary>每 30 秒由一个活跃消费分区复核原组，最多 16 个主题。旧端重新写入后停止新数据流，保留双方位点。</summary>
+    private async Task<bool> LayoutStillActiveAsync(CancellationToken token)
+    {
+        if (_options.RetiredLayoutChanged)
+            return false;
+        long due = Interlocked.Read(ref _nextLayoutProbe);
+        var now = Environment.TickCount64;
+        if (_retired.Count == 0 || now < due || Interlocked.CompareExchange(ref _nextLayoutProbe, now + 30_000, due) != due)
+            return true;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        foreach (var (topic, expected) in _retired)
+        {
+            var stats = await _client.GetStatsAsync(topic, deadline.Token).WaitAsync(deadline.Token);
+            if (stats.NextOffset == expected && stats.ConsumerOffsets.TryGetValue(_options.ConsumerGroup, out long next)
+                && next == expected)
+                continue;
+            _options.RetiredLayoutChanged = true;
+            _logger.LogCritical("旧布局位点变化，停止新布局接入与拉取。Topic={Topic}, expected={Expected}, actual={Actual}",
+                topic, expected, stats.NextOffset);
+            return false;
+        }
+        return true;
     }
 
     /// <summary>宿主通知和服务停止共用首个停止时间，后续信号不能延长排空期限。</summary>
@@ -87,10 +162,11 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             using var registration = lifetime.ApplicationStarted.Register(() => started.TrySetResult());
             await started.Task.WaitAsync(TimeSpan.FromMinutes(5), stopPull.Token);
         }
-        using var writes = _options.ProcessingDiagnosticsSeconds > 0 && _logger.IsEnabled(LogLevel.Information)
+        using var writes = (_options.ProcessingDiagnosticsSeconds > 0 || _options.ContinuousDiagnosticsHours > 0)
+            && _logger.IsEnabled(LogLevel.Information)
             ? new SonnetDbWriteWindow() : null;
         var diagnostics = SonnetMqProcessingLog.RunAsync(_logger, _options, _client, stopPull.Token, writes);
-        var workers = SonnetMqEventBusTopics.Subscriptions
+        var workers = SonnetMqEventBusTopics.GetSubscriptions(_options)
             .Select(subscription => ObserveSubscriptionAsync(subscription, stopPull.Token))
             .ToArray();
 
@@ -121,7 +197,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         finally
         {
             if (!stoppingToken.IsCancellationRequested)
-                _options.Health.Halt(subscription.Kind);
+                _options.Health.Halt(_options.DataPartitions > 1 ? subscription.Topic : subscription.Kind);
         }
     }
 
@@ -212,7 +288,12 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                     if (receipts?.UsesServerInbox == true)
                     {
                         // 收件箱在同一个服务端调用内校验连续处理证明、持久化 MQ 位点并归档。
-                        await receipts.AcknowledgeThroughAsync(subscription.Topic, offset, stoppingToken);
+                        using var timing = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryAck);
+                        if (progress.Completion is { } complete)
+                            await complete(stoppingToken);
+                        else
+                            await receipts.AcknowledgeThroughAsync(subscription.Topic, offset, stoppingToken);
+                        progress.Completion = null;
                         next = checked(offset + 1);
                     }
                     else
@@ -247,6 +328,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 }
 
                 if (progress.Halted || stopPull.IsCancellationRequested)
+                    return;
+                if (subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.AttributeData
+                    && _retired.Count != 0 && !await LayoutStillActiveAsync(stopPull))
                     return;
 
                 if (progress.NextOffset is null)
@@ -482,6 +566,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             SonnetMqEventKinds.AttributeData => SonnetMqProcessingMetrics.AttributeQueueAge,
             _ => null
         };
+        if (age != null)
+            _options.QueueMonitor.RecordHead(subscription.Topic, messages[0].Offset, messages[0].TimestampUtc);
         if (age?.Enabled == true)
             age.Record(Math.Max(0, (DateTimeOffset.UtcNow - messages[0].TimestampUtc).TotalMilliseconds));
 
@@ -567,9 +653,14 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             {
                 using var timing = SonnetMqProcessingMetrics.Measure(isData ? SonnetMqProcessingMetrics.AttributeDispatch : null);
                 using var recovery = SonnetDbWriteRecovery.Enable(cancellationToken);
+                if (attribute != null && _options.DataPartitions > 1)
+                    CheckPartition(subscription, message, attribute);
                 if (attribute is not null && batchLimit > 1 && i >= fallbackUntil && i + 1 < messages.Count)
                 {
                     var batch = ReadAttributePrefix(messages, i, attribute, batchLimit);
+                    if (_options.DataPartitions > 1)
+                        for (int j = 1; j < batch.Count; j++)
+                            CheckPartition(subscription, messages[i + j], batch[j]);
                     if (batch.Count > 1 && await ((SonnetMqSubscriber)subscriber).TryStoreAttributeBatchAsync(batch))
                     {
                         i += batch.Count - 1;
@@ -630,6 +721,16 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         return batch;
     }
 
+    /// <summary>错路由时保留原位点，禁止同一设备在另一个分区越序写入。</summary>
+    private void CheckPartition(SonnetMqSubscription subscription, SndbMqMessage message, PlayloadData data)
+    {
+        string canonical = subscription.Kind == SonnetMqEventKinds.TelemetryData
+            ? SonnetMqEventBusTopics.TelemetryData : SonnetMqEventBusTopics.AttributeData;
+        if (message.Topic != subscription.Topic
+            || SonnetMqEventBusTopics.Route(canonical, data.DeviceId, _options) != subscription.Topic)
+            throw new InvalidDataException("消息设备与消费分区不一致。");
+    }
+
     private async Task DispatchTelemetryBatchAsync(
         SonnetMqSubscription subscription,
         IReadOnlyList<SndbMqMessage> messages,
@@ -646,7 +747,11 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             try
             {
                 for (; decoded < payloads.Length; decoded++)
+                {
                     payloads[decoded] = ReadTelemetryData(subscription, messages[decoded]);
+                    if (_options.DataPartitions > 1)
+                        CheckPartition(subscription, messages[decoded], payloads[decoded]);
+                }
             }
             catch (Exception ex) when (ex is JsonException or InvalidDataException)
             {
@@ -695,7 +800,13 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 using var recovery = SonnetDbWriteRecovery.Enable(cancellationToken);
                 using var scope = _scopeFactory.CreateScope();
                 var subscriber = scope.ServiceProvider.GetRequiredService<ISubscriber>();
+                using var delivery = progress.UsesServerInbox && subscription.Kind == SonnetMqEventKinds.TelemetryData
+                    ? new SonnetDbReceiptWriter.Delivery(scope.ServiceProvider.GetRequiredService<SonnetDbReceiptWriter>(),
+                        subscription.Topic, messages[0].Offset, messages[decoded - 1].Offset,
+                        _options.CombineNoRulesAck && subscriber is SonnetMqSubscriber && decoded == messages.Count)
+                    : null;
                 await subscriber.StoreTelemetryDataBatch(new ArraySegment<PlayloadData>(payloads, 0, decoded));
+                progress.Completion = delivery?.Completion;
             }
             catch (Exception ex) when (ex.InnerException is SonnetDbReceiptPendingException pending
                 && SonnetDbWriteRecovery.IsTelemetryStoragePartial(ex) && pending.Confirmed > 0 && pending.Confirmed < decoded)
@@ -977,6 +1088,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         public bool GroupObserved { get; set; }
         public int PullLimit { get; set; } = int.MaxValue;
         public long? PendingAck { get; set; }
+        public Func<CancellationToken, Task>? Completion { get; set; }
         public long? NextOffset { get; set; }
         public long DispatchOffset { get; set; }
         public long? ConflictOffset { get; set; }
@@ -1070,7 +1182,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             throw new InvalidDataException("SonnetMQ telemetry recovery requires the original telemetry topic and offset.");
         }
 
-        data.IngestionKey = BuildTelemetryIngestionKey(SonnetMqEventBusTopics.TelemetryData, sourceOffset);
+        data.IngestionKey = BuildTelemetryIngestionKey(isRecovery ? SonnetMqEventBusTopics.TelemetryData : subscription.Topic, sourceOffset);
         data.IsRecoveryReplay = isRecovery || (message.Headers.TryGetValue("x-delivery-attempt", out var attempt)
             && int.TryParse(attempt, out var deliveryAttempt)
             && deliveryAttempt > 0);

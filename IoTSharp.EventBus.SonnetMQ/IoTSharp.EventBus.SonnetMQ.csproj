@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="IoTSharp" />
+    <InternalsVisibleTo Include="IoTSharp.Test" />
+    <InternalsVisibleTo Include="IoTSharp.Benchmarks" />
     <PackageReference Include="EasyCaching.Core" />
   </ItemGroup>
 

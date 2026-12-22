@@ -3,6 +3,23 @@ namespace IoTSharp.EventBus.SonnetMQ;
 public sealed class SonnetMqEventBusOptions
 {
     internal SonnetMqSubscriptionHealth Health { get; set; } = new();
+    internal SonnetMqQueueMonitor QueueMonitor { get; } = new();
+    internal volatile bool RetiredLayoutChanged;
+
+    /// <summary>积压且位点停止推进的告警阈值，秒。零关闭告警。</summary>
+    public int QueueStallWarningSeconds { get; set; } = 120;
+
+    /// <summary>扩展诊断时长，最多 720 小时。零沿用启动诊断秒数。</summary>
+    public int ContinuousDiagnosticsHours { get; set; }
+
+    /// <summary>遥测与属性各自的独立主题数。默认单主题，改变布局前须排空旧组并完成预检。</summary>
+    public int DataPartitions { get; set; } = 1;
+
+    /// <summary>切换或回退时检查指定旧布局的所有原组均已追平。默认从单主题切换。</summary>
+    public int PreviousDataPartitions { get; set; } = 1;
+
+    /// <summary>仅对服务端声明能力且整批均无需规则的原生收件箱启用合并确认。</summary>
+    public bool CombineNoRulesAck { get; set; }
 
     /// <summary>主遥测每次拉取的最大条数。零沿用全局设置，远程服务端最多返回 1000 条。</summary>
     public int TelemetryPullBatchSize { get; set; }

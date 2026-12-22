@@ -75,9 +75,11 @@ namespace IoTSharp.Data
             if (data.Any())
             {
                 Dic exceptions;
+                var changes = typeof(L) == typeof(AttributeLatest) && sourceTimestamp.HasValue
+                    ? new QueuedAttributeChanges() : null;
                 using (SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributePrepare))
                 {
-                    exceptions = _context.PreparingData<L>(data, deviceId, dataSide, sourceTimestamp);
+                    exceptions = _context.PreparingData<L>(data, deviceId, dataSide, sourceTimestamp, changes);
                 }
                 if (sourceTimestamp.HasValue && exceptions.Count != 0)
                     throw new AggregateException("属性消息存在无法保存的字段。", exceptions.Values);
@@ -85,6 +87,7 @@ namespace IoTSharp.Data
                 using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributeSaveChanges);
                 using var commandTiming = SonnetMqProcessingMetrics.BeginAttributeSaveChanges();
                 int ret = saveChanges == null ? await _context.SaveChangesAsync() : await saveChanges(_context);
+                changes?.RecordSaved();
                 return (ret, exceptions);
             }
             else
@@ -114,7 +117,7 @@ namespace IoTSharp.Data
         /// 仅在本批独享的上下文中调用，返回 false 时调用方丢弃上下文，不执行保存。
         /// </summary>
         internal static async Task<bool> PrepareQueuedAttributesAsync(this ApplicationDbContext context,
-            IReadOnlyCollection<PlayloadData> messages, CancellationToken stop)
+            IReadOnlyCollection<PlayloadData> messages, QueuedAttributeChanges changes, CancellationToken stop)
         {
             var inputs = new Dictionary<Guid, Dictionary<string, object>>(messages.Count);
             foreach (var message in messages)
@@ -133,8 +136,8 @@ namespace IoTSharp.Data
                 stop.ThrowIfCancellationRequested();
                 var values = inputs[message.DeviceId];
                 var errors = existing.TryGetValue(message.DeviceId, out var rows)
-                    ? ApplyDeviceValues(context, values, message.DeviceId, message.DataSide, message.ts, rows)
-                    : context.PreparingData<AttributeLatest>(values, message.DeviceId, message.DataSide, message.ts);
+                    ? ApplyDeviceValues(context, values, message.DeviceId, message.DataSide, message.ts, rows, changes)
+                    : context.PreparingData<AttributeLatest>(values, message.DeviceId, message.DataSide, message.ts, changes);
                 if (errors.Count != 0)
                     return false;
             }
@@ -171,7 +174,8 @@ namespace IoTSharp.Data
 
         /// <summary>按同一字段校验和设备时间顺序准备更新，由调用方决定何时提交。</summary>
         internal static Dic PreparingData<L>(this ApplicationDbContext _context,
-            Dictionary<string, object> data, Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp)
+            Dictionary<string, object> data, Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp,
+            QueuedAttributeChanges changes = null)
             where L : DataStorage, new()
         {
             var keyNames = data
@@ -213,12 +217,13 @@ namespace IoTSharp.Data
                 }
                 deviceData = matchingRows.ToDictionary(row => row.KeyName);
             }
-            return ApplyDeviceValues(_context, data, deviceId, dataSide, sourceTimestamp, deviceData);
+            return ApplyDeviceValues(_context, data, deviceId, dataSide, sourceTimestamp, deviceData, changes);
         }
 
         /// <summary>单设备与批量预读共用逐键校验、迟到判断及新增和更新逻辑。</summary>
         private static Dic ApplyDeviceValues<L>(ApplicationDbContext _context, Dictionary<string, object> data,
-            Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp, Dictionary<string, L> deviceData)
+            Guid deviceId, DataSide dataSide, DateTime? sourceTimestamp, Dictionary<string, L> deviceData,
+            QueuedAttributeChanges changes)
             where L : DataStorage, new()
         {
             if (sourceTimestamp.HasValue)
@@ -245,7 +250,17 @@ namespace IoTSharp.Data
                             // 旧上报只跳过已更新的键，同一时间戳沿用队列顺序，规则仍处理原始消息。
                             if (typeof(L) == typeof(AttributeLatest) && sourceTimestamp.HasValue
                                 && sourceTimestamp.Value < ToAttributeUtc(tx.DateTime))
+                            {
+                                if (changes != null)
+                                    changes.Older++;
                                 continue;
+                            }
+
+                            if (changes != null && tx is AttributeLatest attribute && sourceTimestamp.HasValue)
+                            {
+                                changes.Apply(attribute, kp, dataSide, sourceTimestamp.Value);
+                                continue;
+                            }
 
                             tx.FillKVToMe(kp);
                             tx.DateTime = sourceTimestamp ?? DateTime.UtcNow;
@@ -259,6 +274,8 @@ namespace IoTSharp.Data
                             _context.Set<L>().Add(t2);
                             t2.FillKVToMe(kp);
                             deviceData.Add(kp.Key, t2);
+                            if (changes != null)
+                                changes.Inserted++;
                         }
                     }
                     else
