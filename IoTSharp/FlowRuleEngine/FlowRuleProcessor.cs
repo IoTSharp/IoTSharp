@@ -20,6 +20,7 @@ using IoTSharp.Extensions;
 using IoTSharp.Contracts;
 using IoTSharp.Data.Extensions;
 using IoTSharp.Storage;
+using IoTSharp.EventBus;
 using SonnetDB.Caching.EasyCaching;
 using SonnetDB.Data.Kv;
 
@@ -112,6 +113,27 @@ namespace IoTSharp.FlowRuleEngine
             {
                 _logger.LogError(ex, $"{devid}处理规则链时遇到异常:{ex.Message}");
 
+            }
+        }
+
+        /// <summary>回执路径以当前数据库绑定为准。执行前仅重试读取，已经开始的动作不能自动重放。</summary>
+        internal async Task RunReceiptRulesAsync(TelemetryRuleSource source, object data, EventType kind)
+        {
+            var stop = SonnetDbWriteRecovery.DispatchToken;
+            var ruleIds = await ReadRuleLookupAsync(async () =>
+            {
+                using var scope = _scopeFactor.CreateScope();
+                var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                return await context.DeviceRules
+                    .Where(binding => binding.Device.Id == source.DeviceId && binding.FlowRule.MountType == kind)
+                    .Select(binding => binding.FlowRule.RuleId).Distinct().ToArrayAsync(stop);
+            }, stop);
+            foreach (var ruleId in ruleIds)
+            {
+                var operations = await RunFlowRulesCoreAsync(ruleId, data, source.DeviceId, FlowRuleRunType.Normal,
+                    source.BusinessId(ruleId, kind), source, kind);
+                if (operations is not { Count: > 0 } || operations.Any(operation => operation.NodeStatus != 1))
+                    throw new InvalidOperationException($"设备 {source.DeviceId} 的规则链 {ruleId} 未执行成功。");
             }
         }
 
@@ -331,10 +353,16 @@ namespace IoTSharp.FlowRuleEngine
         /// <param name="bizId">业务Id(第三方唯一Id，用于取回事件以及记录的标识)</param>
         /// <returns> 返回所有节点的记录信息，需要保存则保存</returns>
 
-        public async Task<List<FlowOperation>> RunFlowRules(Guid ruleid, object data, Guid deviceId, FlowRuleRunType type, string bizId)
+        public Task<List<FlowOperation>> RunFlowRules(Guid ruleid, object data, Guid deviceId, FlowRuleRunType type, string bizId)
+            => RunFlowRulesCoreAsync(ruleid, data, deviceId, type, bizId, null, EventType.None);
+
+        /// <summary>回执规则在动作前落下业务标识与版本证据，其他入口沿用原有缓存和业务标识。</summary>
+        private async Task<List<FlowOperation>> RunFlowRulesCoreAsync(Guid ruleid, object data, Guid deviceId,
+            FlowRuleRunType type, string bizId, TelemetryRuleSource source, EventType kind)
         {
             var _allflowoperation = new List<FlowOperation>();
-            var cacheRule = await GetFlowRule(ruleid);
+            var cacheRule = source == null ? await GetFlowRule(ruleid)
+                : new CacheValue<CachedFlowRule>(await LoadFlowRuleAsync(ruleid), true);
             if (cacheRule is { HasValue: true, Value.Rule: not null })
             {
                 FlowRule rule = cacheRule.Value.Rule;
@@ -356,14 +384,30 @@ namespace IoTSharp.FlowRuleEngine
                 {
                     using (var context = sp.ServiceProvider.GetRequiredService<ApplicationDbContext>())
                     {
-                        var r = context.FlowRules.Include(c => c.Customer).Include(c => c.Tenant).FirstOrDefault(c => c.RuleId == rule.RuleId);
+                        var definitions = context.FlowRules.Include(c => c.Customer).Include(c => c.Tenant);
+                        var r = source == null ? definitions.FirstOrDefault(c => c.RuleId == rule.RuleId)
+                            : await definitions.FirstOrDefaultAsync(c => c.RuleId == rule.RuleId, SonnetDbWriteRecovery.DispatchToken);
+                        if (source != null)
+                        {
+                            if (r == null || r.Tenant?.Id != source.TenantId || r.MountType != kind || rule.MountType != kind
+                                || r.Version != rule.Version || r.SubVersion != rule.SubVersion)
+                                throw new InvalidOperationException($"遥测规则 {ruleid} 的租户、挂载事件或版本与执行身份不一致。");
+                            @event.BizData = JsonObjectSerializer.Serialize(new
+                            {
+                                Schema = "iotsharp.telemetry.rule.v1", source.IngestionKey, source.TenantId,
+                                source.DeviceId, EventType = kind, rule.RuleId, rule.Version, rule.SubVersion
+                            });
+                        }
                         if (r != null)
                         {
                             @event.FlowRule = r;
                             @event.Tenant = r.Tenant;
                             @event.Customer = r.Customer;
                             context.BaseEvents.Add(@event);
-                            context.SaveChanges();
+                            var saved = source == null ? context.SaveChanges()
+                                : await context.SaveChangesAsync(SonnetDbWriteRecovery.DispatchToken);
+                            if (source != null && saved <= 0)
+                                throw new InvalidOperationException($"遥测规则 {ruleid} 未能保存执行事件。");
                         }
                     }
                 }
@@ -372,7 +416,7 @@ namespace IoTSharp.FlowRuleEngine
 
                 if (start == null)
                 {
-                    if (SonnetDbWriteRecovery.IsEnabled)
+                    if (source != null || SonnetDbWriteRecovery.IsEnabled)
                         throw new InvalidOperationException($"规则链 {ruleid} 缺少启动节点。");
 
                     _allflowoperation.Add(new FlowOperation()
@@ -432,7 +476,7 @@ namespace IoTSharp.FlowRuleEngine
 
                         _allflowoperation.Add(flowOperation);
                         //执行节点逻辑
-                        await Process(_allFlows, _allflowoperation, flowOperation.OperationId, data, deviceId);
+                        await ProcessCoreAsync(_allFlows, _allflowoperation, flowOperation.OperationId, data, deviceId, source != null);
                     }
                     return _allflowoperation;
                 }
@@ -447,19 +491,29 @@ namespace IoTSharp.FlowRuleEngine
         /// <summary>缓存可序列化的规则定义和启用节点，使用独立键避开旧缓存中的空元组。</summary>
         private async Task<CacheValue<CachedFlowRule>> GetFlowRule(Guid ruleid)
         {
-            return await _caching.GetAsync($"RunFlowRules_v2_{ruleid}", async () =>
-            {
-                using var scope = _scopeFactor.CreateScope();
-                var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                var rule = await context.FlowRules.AsNoTracking().FirstOrDefaultAsync(c => c.RuleId == ruleid);
-                var flows = rule == null ? new List<Flow>() : await context.Flows.AsNoTracking()
-                    .Where(c => c.FlowRule.RuleId == ruleid && c.FlowStatus > 0).ToListAsync();
-                _logger.LogInformation("读取规则链{RuleName}({RuleId}),子流程共计:{Count}", rule?.Name, ruleid, flows.Count);
-                return new CachedFlowRule(rule, flows);
-            }, TimeSpan.FromSeconds(_setting.RuleCachingExpiration));
+            return await _caching.GetAsync($"RunFlowRules_v2_{ruleid}", () => LoadFlowRuleAsync(ruleid),
+                TimeSpan.FromSeconds(_setting.RuleCachingExpiration));
         }
 
-        public async Task Process(List<Flow> _allFlows, List<FlowOperation> _allflowoperation, Guid operationid, object data, Guid deviceId)
+        /// <summary>从数据库读取本轮执行使用的定义和启用节点，不沿用旧绑定对应的缓存内容。</summary>
+        private async Task<CachedFlowRule> LoadFlowRuleAsync(Guid ruleid)
+        {
+            using var scope = _scopeFactor.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var rule = await context.FlowRules.AsNoTracking().FirstOrDefaultAsync(c => c.RuleId == ruleid);
+            var flows = rule == null ? new List<Flow>() : await context.Flows.AsNoTracking()
+                .Where(c => c.FlowRule.RuleId == ruleid && c.FlowStatus > 0).ToListAsync();
+            _logger.LogInformation("读取规则链{RuleName}({RuleId}),子流程共计:{Count}", rule?.Name, ruleid, flows.Count);
+            return new CachedFlowRule(rule, flows);
+        }
+
+        /// <summary>沿用普通规则入口的节点调度，外部调用提供的业务号不赋予回执执行身份。</summary>
+        public Task Process(List<Flow> _allFlows, List<FlowOperation> _allflowoperation, Guid operationid, object data, Guid deviceId)
+            => ProcessCoreAsync(_allFlows, _allflowoperation, operationid, data, deviceId, false);
+
+        /// <summary>仅在逐点回执路径将确定的动作标识传给执行器。同一节点循环调用按出现次数区分。</summary>
+        private async Task ProcessCoreAsync(List<Flow> _allFlows, List<FlowOperation> _allflowoperation,
+            Guid operationid, object data, Guid deviceId, bool receipt)
         {
             var peroperation = _allflowoperation.FirstOrDefault(c => c.OperationId == operationid);
             if (peroperation != null)
@@ -472,6 +526,8 @@ namespace IoTSharp.FlowRuleEngine
                 }
 
                 var flow = _allFlows.FirstOrDefault(c => c.bpmnid == peroperation.Flow.TargetId && c.FlowType != "label");
+                if (receipt && flow == null)
+                    throw new InvalidOperationException($"遥测规则找不到目标节点 {peroperation.Flow.TargetId}。");
                 switch (flow.FlowType)
                 {
                     //线节点对象
@@ -494,7 +550,7 @@ namespace IoTSharp.FlowRuleEngine
                                 BaseEvent = peroperation.BaseEvent
                             };
                             _allflowoperation.Add(operation);
-                            await Process(_allFlows, _allflowoperation, operation.OperationId, data, deviceId);
+                            await ProcessCoreAsync(_allFlows, _allflowoperation, operation.OperationId, data, deviceId, receipt);
 
                         }
 
@@ -540,6 +596,8 @@ namespace IoTSharp.FlowRuleEngine
                                                     {
                                                         Input = taskoperation.Data,
                                                         DeviceId = deviceId,
+                                                        ActionId = receipt ? TelemetryRuleSource.ActionId(taskoperation.BaseEvent.Bizid,
+                                                            flow.FlowId, _allflowoperation.Count(op => op.Flow?.FlowId == flow.FlowId)) : null,
                                                         ExecutorConfig = flow.NodeProcessParams,
                                                     }
                                                     );
@@ -714,7 +772,7 @@ namespace IoTSharp.FlowRuleEngine
                                             BaseEvent = taskoperation.BaseEvent
                                         };
                                         _allflowoperation.Add(flowOperation);
-                                        await Process(_allFlows, _allflowoperation, flowOperation.OperationId, obj, deviceId);
+                                        await ProcessCoreAsync(_allFlows, _allflowoperation, flowOperation.OperationId, obj, deviceId, receipt);
                                     }
                                 }
                                 else
@@ -746,7 +804,7 @@ namespace IoTSharp.FlowRuleEngine
                                         BaseEvent = taskoperation.BaseEvent
                                     };
                                     _allflowoperation.Add(flowOperation);
-                                    await Process(_allFlows, _allflowoperation, flowOperation.OperationId, data, deviceId);
+                                    await ProcessCoreAsync(_allFlows, _allflowoperation, flowOperation.OperationId, data, deviceId, receipt);
                                 }
                             }
                         }
@@ -797,6 +855,8 @@ namespace IoTSharp.FlowRuleEngine
 
                     default:
                         {
+                            if (receipt)
+                                throw new InvalidOperationException($"遥测规则不支持目标节点类型 {flow.FlowType}。");
                             break;
                         }
                 }

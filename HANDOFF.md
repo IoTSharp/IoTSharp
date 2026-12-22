@@ -1,5 +1,11 @@
 # IoTSharp 本次路线规划交接
 
+## 2026-12-22（Asia/Shanghai）SonnetMQ 原生可靠收件箱
+
+- 将主遥测的可靠消费凭证、业务处理决定、连续确认和异常恢复接入 SonnetMQ 服务端原生收件箱。IoTSharp 保留租户、设备、测点和规则语义。服务端可绑定同实例 SonnetDB 时序库并核验 SDBR3 逐点回执。
+- IoTSharp master 基线为 `6bd40b36`。本轮完成 SonnetMQ 适配、稳定业务/动作标识、迁移与只读审计工具、契约测试和 194 现场回读。应用 Release 定向回归 257 通过、7 跳过、0 失败。全量、NativeAOT、断电、长期压力和外部动作独立验收仍未执行。
+- 194 已运行原生收件箱版本。主遥测在 606 秒观察中确认 2,973,440 条，净消化 2,655,291 条。未挂载旧 SQLite 账本，现场证据保存在 `releases/inbox-01a299bd`。提交、推送和远端 SHA 以本次 Git 回执为准。
+
 ## 2026-12-12（Asia/Shanghai）O1/O2/O4 控制面并行实现
 
 - 按 O1→O4 顺序启动并监督 6 个互不重叠任务。任务范围分别覆盖 Asset-Device 关系、EdgeNode 过期心跳、Release Center 批次观测、health-observation-v1 来源校验、Release Center 前端批次展示和首页在线快照新鲜度。

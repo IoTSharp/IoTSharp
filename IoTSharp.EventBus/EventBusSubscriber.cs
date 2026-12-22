@@ -360,7 +360,7 @@ namespace IoTSharp.EventBus
                 var writer = _receiptWriter!;
                 if (messages.Count == 0)
                 {
-                    writer.RecordNoRules(window, confirmed as IReadOnlyList<PlayloadData> ?? confirmed.ToArray(), stop);
+                    await writer.RecordNoRulesAsync(window, confirmed as IReadOnlyList<PlayloadData> ?? confirmed.ToArray(), stop);
                     return;
                 }
                 if (!ReferenceEquals(messages, confirmed))
@@ -370,13 +370,17 @@ namespace IoTSharp.EventBus
                     if (confirmed.Where(m => devices.Contains(m.DeviceId)).SequenceEqual(messages))
                     {
                         if (messages.Count < confirmed.Count)
-                            writer.RecordNoRules(window, confirmed.Where(m => !devices.Contains(m.DeviceId)).ToArray(), stop);
+                            await writer.RecordNoRulesAsync(window, confirmed.Where(m => !devices.Contains(m.DeviceId)).ToArray(), stop);
                     }
                     else
                         messages = confirmed;
                 }
                 await TelemetryRuleDispatcher.RunAsync(messages, concurrency, message =>
-                    writer.RunRulesOnceAsync(window, message, () => RunStoredTelemetryRulesAsync(message), stop), stop);
+                {
+                    var run = queued ? _eventBusOption.BindReceiptRules(new TelemetryRuleSource(
+                        window.Tenants[message.DeviceId]!.Value, message.DeviceId, message.IngestionKey)) : null;
+                    return writer.RunRulesOnceAsync(window, message, () => RunStoredTelemetryRulesAsync(message, run), stop);
+                }, stop);
             }
             catch (Exception ex) when ((window != null || concurrency > 1) && !stop.IsCancellationRequested)
             {
@@ -387,6 +391,10 @@ namespace IoTSharp.EventBus
 
         /// <summary>同一消息的对象和数组两类规则按原顺序执行。</summary>
         private Task RunStoredTelemetryRulesAsync(PlayloadData msg)
+            => RunStoredTelemetryRulesAsync(msg, null);
+
+        /// <summary>按原消息生成两种规则输入，回执消费时两者共用同一来源和处理器快照。</summary>
+        private Task RunStoredTelemetryRulesAsync(PlayloadData msg, EventBusOption.RunRulesEventHander? run)
         {
             var values = msg.ToDictionary();
             var rows = new List<TelemetryDataDto>(values.Count);
@@ -396,16 +404,18 @@ namespace IoTSharp.EventBus
                 point.FillKVToMe(pair);
                 rows.Add(new TelemetryDataDto { DateTime = point.DateTime, DataType = point.Type, KeyName = point.KeyName, Value = point.ToObject() });
             }
-            return RunTelemetryRulesAfterStorageAsync(msg.DeviceId, rows.ToDynamic(), rows);
+            return RunTelemetryRulesAfterStorageAsync(msg.DeviceId, rows.ToDynamic(), rows, run);
         }
 
         /// <summary>执行已完成存储的遥测规则。规则阶段的写入门禁不能触发整条消息重写。</summary>
-        private async Task RunTelemetryRulesAfterStorageAsync(Guid deviceId, ExpandoObject values, List<TelemetryDataDto> rows)
+        private async Task RunTelemetryRulesAfterStorageAsync(Guid deviceId, ExpandoObject values, List<TelemetryDataDto> rows,
+            EventBusOption.RunRulesEventHander? run = null)
         {
             try
             {
-                await RunRules(deviceId, values, EventType.Telemetry);
-                await RunRules(deviceId, rows, EventType.TelemetryArray);
+                run ??= RunRules;
+                await run(deviceId, values, EventType.Telemetry);
+                await run(deviceId, rows, EventType.TelemetryArray);
             }
             catch (Exception ex) when (SonnetDbWriteRecovery.IsTransientDatabaseError(ex)
                 || SonnetDbWriteRecovery.WasRejected(ex))

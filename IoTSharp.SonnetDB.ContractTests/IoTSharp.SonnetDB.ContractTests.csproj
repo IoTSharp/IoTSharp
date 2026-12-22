@@ -17,10 +17,13 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <Compile Include="..\IoTSharp.Data.TimeSeries\SonnetDbPointReceiptBatch.cs" Link="SonnetDbPointReceiptBatch.cs" />
+    <Compile Include="..\IoTSharp.Data.TimeSeries\SonnetDbConsumerInbox.cs" Link="SonnetDbConsumerInbox.cs" />
     <Compile Include="..\IoTSharp.Data.TimeSeries\SonnetDbReceiptJournal.cs" Link="SonnetDbReceiptJournal.cs" />
     <Compile Include="..\IoTSharp.Data.TimeSeries\SonnetDbRuleLedger.cs" Link="SonnetDbRuleLedger.cs" />
     <Compile Include="..\IoTSharp.Data\SonnetMqProcessingMetrics.cs" Link="SonnetMqProcessingMetrics.cs" />
     <ProjectReference Include="$(SonnetDbSourceRoot)\src\SonnetDB\SonnetDB.csproj"
+                      Condition="'$(SonnetDbSourceRoot)' == 'D:\source\SonnetDB'" />
+    <ProjectReference Include="$(SonnetDbSourceRoot)\src\SonnetDB.Data\SonnetDB.Data.csproj"
                       Condition="'$(SonnetDbSourceRoot)' == 'D:\source\SonnetDB'" />
   </ItemGroup>
 

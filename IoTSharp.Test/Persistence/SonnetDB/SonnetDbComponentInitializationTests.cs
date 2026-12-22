@@ -532,7 +532,7 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             => Task.FromResult(new TelemetryBatchStoreResult(false, [], messages.Count));
     }
 
-    /// <summary>验证正常与停止期间的 ACK 丢包只重试确认。宿主提前取消时不能确认尚未完成规则的批次。</summary>
+    /// <summary>ACK 丢包先读原消费组。已提交不重发，位点变化或消费组消失时停订阅，不重复写入和执行规则。</summary>
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
@@ -541,8 +541,14 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
     [InlineData(false, false, false, true)]
     [InlineData(true, true, false, true)]
     [InlineData(false, false, false, true, true)]
+    [InlineData(true, false, false, false, false, "partial")]
+    [InlineData(true, false, false, false, false, "ahead")]
+    [InlineData(true, false, false, false, false, "missing")]
+    [InlineData(true, true, false, false, false, "read-timeout")]
+    [InlineData(false, false, false, false, false, "trimmed-before-start")]
     public async Task SonnetMQ_ConfirmsCompletedTelemetryWithoutReplayingWritesOrSkippingAnOffset(
-        bool failFirstAck, bool commitBeforeLostResponse, bool offsetGap, bool stopDuringRules = false, bool abort = false)
+        bool failFirstAck, bool commitBeforeLostResponse, bool offsetGap, bool stopDuringRules = false, bool abort = false,
+        string? readback = null)
     {
         using var observations = ObserveDeliveries(out var counts);
         const string topic = "iotsharp.services.datastream.telemetrydata";
@@ -568,22 +574,34 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         var startedRules = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var pullsBeforeAck = 0;
         var totalPulls = 0;
-        var serverNextOffset = offsetGap ? 9L : 10L;
+        var serverNextOffset = offsetGap || readback == "trimmed-before-start" ? 9L : 10L;
         var firstPull = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var acknowledgements = new ConcurrentQueue<(long Offset, int BatchWrites, int RuleCalls)>();
         var acknowledgementCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int readbacks = 0;
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var broker = builder.Build();
-        broker.MapPost("/v1/db/events/mq/{topic}/stats", (string topic) => Results.Json(new
+        broker.MapPost("/v1/db/events/mq/{topic}/stats", (string topic) =>
         {
-            topic,
-            messageCount = topic == messages[0].topic ? messages.Length : 0,
-            nextOffset = topic == messages[0].topic ? messages[^1].offset + 1 : 0,
-            consumerOffsets = topic == messages[0].topic
-                ? new Dictionary<string, long> { ["iotsharp"] = Volatile.Read(ref serverNextOffset) }
-                : new Dictionary<string, long>()
-        }));
+            bool main = topic == messages[0].topic;
+            bool checking = main && !acknowledgements.IsEmpty;
+            if (checking && Interlocked.Increment(ref readbacks) == 1 && readback == "read-timeout")
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            long next = Volatile.Read(ref serverNextOffset);
+            if (checking && next == messages[^1].offset + 1)
+                acknowledgementCompleted.TrySetResult();
+            return Results.Json(new
+            {
+                topic,
+                // 位点 9 已裁剪与服务端声称保留位点 9 却只返回 10 起的数据需分别验证。
+                messageCount = main ? messages.Length + (offsetGap ? 1 : 0) : 0,
+                nextOffset = main ? Math.Max(next, messages[^1].offset + 1) : 0,
+                consumerOffsets = main && !(checking && readback == "missing")
+                    ? new Dictionary<string, long> { ["iotsharp"] = next }
+                    : new Dictionary<string, long>()
+            });
+        });
         broker.MapPost("/v1/db/events/mq/{topic}/pull", (string topic) =>
         {
             if (topic == messages[0].topic)
@@ -608,9 +626,12 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             // 根据当前测试条件选择对应的验证路径。
             if (failFirstAck && acknowledgements.Count == 1)
             {
-                // 根据当前测试条件选择对应的验证路径。
                 if (commitBeforeLostResponse)
                     Volatile.Write(ref serverNextOffset, offset + 1);
+                else if (readback == "partial")
+                    Volatile.Write(ref serverNextOffset, offset - 1);
+                else if (readback == "ahead")
+                    Volatile.Write(ref serverNextOffset, offset + 2);
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
 
@@ -662,7 +683,15 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
         await worker.StartAsync(timeout.Token);
         try
         {
-            // 根据当前测试条件选择对应的验证路径。
+            if (readback == "trimmed-before-start")
+            {
+                await AssertMainSubscriptionHaltedAsync(provider.GetRequiredService<HealthCheckService>(), timeout.Token);
+                Assert.Equal(0, Volatile.Read(ref totalPulls));
+                Assert.Equal(0, storage.BatchWrites);
+                Assert.Equal(0, Volatile.Read(ref ruleCalls));
+                Assert.Empty(acknowledgements);
+                return;
+            }
             if (offsetGap)
             {
                 await firstPull.Task.WaitAsync(timeout.Token);
@@ -693,6 +722,15 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
                 return;
             }
             releaseRules.TrySetResult();
+            if (readback is "partial" or "ahead" or "missing")
+            {
+                await AssertMainSubscriptionHaltedAsync(provider.GetRequiredService<HealthCheckService>(), timeout.Token);
+                Assert.Equal((12L, 1, 12), Assert.Single(acknowledgements));
+                Assert.Equal(1, Volatile.Read(ref readbacks));
+                Assert.Equal(1, Volatile.Read(ref totalPulls));
+                Assert.Empty(counts);
+                return;
+            }
             await acknowledgementCompleted.Task.WaitAsync(timeout.Token);
             if (stopping != null)
             {
@@ -704,7 +742,9 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
                 await Task.Delay(20, timeout.Token);
             Assert.Equal(0, storage.IndividualWrites);
             Assert.Equal(1, Volatile.Read(ref pullsBeforeAck));
-            Assert.Equal(failFirstAck ? [(12L, 1, 12), (12L, 1, 12)] : new[] { (12L, 1, 12) }, acknowledgements.ToArray());
+            Assert.Equal(failFirstAck && !commitBeforeLostResponse
+                ? [(12L, 1, 12), (12L, 1, 12)] : new[] { (12L, 1, 12) }, acknowledgements.ToArray());
+            Assert.Equal(readback == "read-timeout" ? 2 : failFirstAck ? 1 : 0, Volatile.Read(ref readbacks));
         }
         // 无论测试结果如何，都执行必要的资源清理。
         finally
@@ -715,6 +755,20 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             await broker.StopAsync(shutdown.Token);
         }
         Assert.Equal(3, counts.GetValueOrDefault("completed"));
+    }
+
+    /// <summary>等待主遥测订阅明确停止。恢复订阅先停止时，不能提前结束检查。</summary>
+    private static async Task AssertMainSubscriptionHaltedAsync(HealthCheckService health, CancellationToken token)
+    {
+        var report = await health.CheckHealthAsync(check => check.Tags.Contains("ready"), token);
+        for (int attempt = 0; attempt < 100 &&
+            report.Entries["SonnetMQ subscriptions"].Description?.Contains("telemetry-data") != true; attempt++)
+        {
+            await Task.Delay(50, token);
+            report = await health.CheckHealthAsync(check => check.Tags.Contains("ready"), token);
+        }
+        Assert.Equal(HealthStatus.Unhealthy, report.Status);
+        Assert.Contains("telemetry-data", report.Entries["SonnetMQ subscriptions"].Description);
     }
 
     /// <summary>已有浮点列接收整数后，仅无损且相同的值可以通过对账。</summary>

@@ -195,23 +195,32 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         CancellationToken stoppingToken)
     {
         int recoveryDelaySeconds = 1;
-        var progress = new SubscriptionProgress();
-        bool orderedData = IsOrderedData(subscription);
-        using var receiptScope = subscription.Kind == SonnetMqEventKinds.TelemetryData ? _scopeFactory.CreateScope() : null;
-        var receipts = receiptScope?.ServiceProvider.GetService<SonnetDbReceiptWriter>();
+        bool telemetry = subscription.Kind is SonnetMqEventKinds.TelemetryData or SonnetMqEventKinds.TelemetryRecovery;
+        using var receiptScope = telemetry ? _scopeFactory.CreateScope() : null;
+        var writer = receiptScope?.ServiceProvider.GetService<SonnetDbReceiptWriter>();
+        var receipts = subscription.Kind == SonnetMqEventKinds.TelemetryData ? writer : null;
+        var progress = new SubscriptionProgress { UsesServerInbox = writer?.UsesServerInbox == true };
         while (!stoppingToken.IsCancellationRequested)
         {
             bool confirming = progress.PendingAck.HasValue;
             try
             {
-                // ACK 响应丢失时保留已完成的位点，只重发确认，不重新写入或执行规则。
+                // ACK 响应丢失时先核实消费组位点，不重新写入或执行规则。
                 if (progress.PendingAck is long offset)
                 {
-                    long next = await AckAsync(subscription, offset, stoppingToken);
+                    long next;
+                    if (receipts?.UsesServerInbox == true)
+                    {
+                        // 收件箱在同一个服务端调用内校验连续处理证明、持久化 MQ 位点并归档。
+                        await receipts.AcknowledgeThroughAsync(subscription.Topic, offset, stoppingToken);
+                        next = checked(offset + 1);
+                    }
+                    else
+                        next = await AckAsync(subscription, progress, offset, stoppingToken);
                     progress.PendingAck = null;
                     confirming = false;
                     progress.DeliveryActive = false;
-                    if (orderedData && next != offset + 1)
+                    if (next != offset + 1)
                     {
                         _logger.LogCritical(
                             "SonnetMQ subscription halted for reconciliation. Topic={Topic}, expectedOffset={ExpectedOffset}, confirmedOffset={ConfirmedOffset}.",
@@ -219,12 +228,13 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                         return;
                     }
                     progress.NextOffset = next;
-                    if (receipts != null)
+                    progress.GroupObserved = true;
+                    if (receipts != null && !receipts.UsesServerInbox)
                     {
                         // 队列已经明确确认。账本维护异常必须停止该订阅，不能 NACK、重写或误报为 ACK 失败。
                         try
                         {
-                            receipts.AcknowledgeThrough(subscription.Topic, offset, stoppingToken);
+                            await receipts.AcknowledgeThroughAsync(subscription.Topic, offset, stoppingToken);
                         }
                         catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                         {
@@ -239,11 +249,33 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 if (progress.Halted || stopPull.IsCancellationRequested)
                     return;
 
-                if (orderedData && progress.NextOffset is null)
+                if (progress.NextOffset is null)
                 {
                     var stats = await _client.GetStatsAsync(subscription.Topic, stopPull);
-                    progress.NextOffset = stats.ConsumerOffsets.GetValueOrDefault(
-                        _options.ConsumerGroup, stats.NextOffset - stats.MessageCount);
+                    bool registered = stats.ConsumerOffsets.TryGetValue(_options.ConsumerGroup, out long groupNext);
+                    long earliest = stats.NextOffset - stats.MessageCount;
+                    if (earliest < 0 || registered && (groupNext < earliest || groupNext > stats.NextOffset)
+                        || !registered && (progress.GroupObserved || receipts?.UsesServerInbox == true))
+                    {
+                        _logger.LogCritical("SonnetMQ 消费组位点缺失或超出范围，停止订阅。Topic={Topic}.", subscription.Topic);
+                        return;
+                    }
+                    if (receipts?.UsesServerInbox == true)
+                    {
+                        try
+                        {
+                            await VerifyRecoveryQueueEmptyAsync(stopPull);
+                            await receipts.ReconcileConsumerAsync(subscription.Topic, _options.ConsumerGroup,
+                                registered ? groupNext : null, stopPull);
+                        }
+                        catch (Exception ex) when (!stopPull.IsCancellationRequested)
+                        {
+                            _logger.LogCritical(ex, "SonnetMQ 启动核验失败，保留主遥测位点。");
+                            return;
+                        }
+                    }
+                    progress.GroupObserved = registered;
+                    progress.NextOffset = registered ? groupNext : earliest;
                     if (progress.ConflictOffset is long rejected && progress.NextOffset != rejected
                         && progress.NextOffset != rejected + 1)
                     {
@@ -290,7 +322,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             catch (Exception ex) when (!confirming && SonnetDbWriteRecovery.Classify(ex) == SonnetDbWriteRecovery.Outcome.Partial)
             {
                 // 只有存储阶段的部分写入能按摄取键重试。规则可能已经产生外部副作用。
-                if (subscription.Kind == SonnetMqEventKinds.TelemetryRecovery
+                if (!progress.UsesServerInbox && subscription.Kind == SonnetMqEventKinds.TelemetryRecovery
                     && SonnetDbWriteRecovery.IsTelemetryStoragePartial(ex))
                 {
                     progress.DeliveryActive = false;
@@ -302,7 +334,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                     await Task.Delay(TimeSpan.FromSeconds(Math.Min(5, recoveryDelaySeconds)), stopPull);
                     recoveryDelaySeconds = Math.Min(30, recoveryDelaySeconds * 2);
                 }
-                else if (subscription.Kind == SonnetMqEventKinds.TelemetryData
+                else if (!progress.UsesServerInbox && subscription.Kind == SonnetMqEventKinds.TelemetryData
                     && SonnetDbWriteRecovery.IsTelemetryStoragePartial(ex)
                     && progress.ActiveMessages is { Count: > 0 } messages)
                 {
@@ -345,9 +377,9 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             {
                 if (confirming)
                 {
-                    _logger.LogWarning(ex, "SonnetMQ ACK failed. The completed message will be acknowledged again. topic={Topic}, offset={Offset}.", subscription.Topic, progress.PendingAck);
-                    await Task.Delay(250, stoppingToken);
-                    continue;
+                    _logger.LogCritical(ex, "SonnetMQ ACK 未能核实，停止订阅，保留处理凭证。Topic={Topic}, offset={Offset}.",
+                        subscription.Topic, progress.PendingAck);
+                    return;
                 }
 
                 if (!progress.DeliveryActive)
@@ -357,9 +389,20 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                     continue;
                 }
 
-                await RetryAtQueueAsync(subscription, progress, ex, stoppingToken);
+                // 未分类异常没有证明当前消息失败。只允许确认此前已完成的前缀。
+                progress.Halted = true;
+                _logger.LogCritical(ex, "SonnetMQ 消息处理结果未知，停止订阅。Topic={Topic}, offset={Offset}.",
+                    subscription.Topic, progress.DispatchOffset);
             }
         }
+    }
+
+    /// <summary>服务端活动批次只由主订阅推进。历史恢复积压需核验原始身份后再切换。</summary>
+    private async Task VerifyRecoveryQueueEmptyAsync(CancellationToken token)
+    {
+        var stats = await _client.GetStatsAsync(SonnetMqEventBusTopics.TelemetryRecovery, token);
+        if (stats.MessageCount > stats.NextOffset || stats.ConsumerOffsets.GetValueOrDefault(_options.ConsumerGroup) != stats.NextOffset)
+            throw new InvalidDataException("SonnetMQ 恢复主题存在未核验的消息，不能启动服务端收件箱。");
     }
 
     private async Task<bool> PullAndDispatchAsync(
@@ -398,12 +441,12 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
                 stopPull);
         }
         stopPull.ThrowIfCancellationRequested();
-        if (progress.NextOffset is long expected && IsOrderedData(subscription))
+        if (progress.NextOffset is long expected)
         {
             progress.DispatchOffset = expected;
             for (int index = 0; index < messages.Count; index++)
             {
-                if (messages[index].Offset != expected + index)
+                if (expected >= long.MaxValue - index || messages[index].Offset != expected + index)
                 {
                     progress.Halted = true;
                     _logger.LogCritical(
@@ -424,6 +467,14 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         }
         if (messages.Count == 0)
             return false;
+
+        if (progress.UsesServerInbox && subscription.Kind == SonnetMqEventKinds.TelemetryRecovery)
+        {
+            // 禁止独立恢复消费者以主主题身份并发写入同一个活动批次。
+            progress.Halted = true;
+            _logger.LogCritical("SonnetMQ 服务端收件箱检测到恢复消息，保留恢复位点 {Offset} 等待核验。", messages[0].Offset);
+            return true;
+        }
 
         var age = subscription.Kind switch
         {
@@ -659,6 +710,16 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             {
                 progress.DeliveryActive = false;
                 progress.ConflictOffset = messages[ex.MessageIndex].Offset;
+                if (progress.UsesServerInbox)
+                {
+                    // 主队列保留失败点和后缀。只有已经确认并完成规则的前缀可推进。
+                    if (ex.MessageIndex > 0)
+                        progress.Complete(messages[ex.MessageIndex - 1].Offset);
+                    progress.Halted = true;
+                    _logger.LogCritical("SonnetMQ 服务端收件箱字段冲突，停止订阅。Topic={Topic}, offset={Offset}.",
+                        subscription.Topic, progress.ConflictOffset);
+                    return;
+                }
                 if (ex.MessageIndex > 0)
                 {
                     // 确认失败只重试 ACK。由下一次 Pull 验证冲突位点已成为当前组的队首。
@@ -668,7 +729,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
 
                 // NACK 若已到达服务端但响应丢失，先核对组位点，不能直接拒绝下一条消息。
                 progress.NextOffset = null;
-                await RetryAtQueueAsync(subscription, progress, ex, cancellationToken);
+                await RetryFieldConflictAsync(subscription, progress, ex, cancellationToken);
                 return;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested
@@ -693,6 +754,14 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         Exception exception,
         CancellationToken cancellationToken)
     {
+        if (progress.UsesServerInbox)
+        {
+            progress.DeliveryActive = false;
+            progress.Halted = true;
+            _logger.LogCritical("SonnetMQ 服务端收件箱消息校验失败，保留原位点。Topic={Topic}, offset={Offset}, error={Error}.",
+                subscription.Topic, message.Offset, exception.GetType().Name);
+            return;
+        }
         int maxAttempts = Math.Max(1, _options.MaxDeliveryAttempts);
         if (progress.FailedOffset != message.Offset)
         {
@@ -794,20 +863,13 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
         progress.Complete(messages[^1].Offset);
     }
 
-    private async Task RetryAtQueueAsync(
+    /// <summary>兼容旧模式的明确字段冲突。只能拒绝当前队首，禁止在此路径附带确认前缀。</summary>
+    private async Task RetryFieldConflictAsync(
         SonnetMqSubscription subscription,
         SubscriptionProgress progress,
-        Exception exception,
+        TelemetryFieldConflictException exception,
         CancellationToken cancellationToken)
     {
-        if (progress.PendingAck is long acknowledgedOffset)
-        {
-            long next = await AckAsync(subscription, acknowledgedOffset, cancellationToken);
-            progress.PendingAck = null;
-            progress.NextOffset = next;
-            progress.RecordAcknowledged(subscription.Kind, acknowledgedOffset);
-        }
-
         var result = await _client.NackAsync(
             subscription.Topic,
             _options.ConsumerGroup,
@@ -816,7 +878,7 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             cancellationToken);
         progress.NextOffset = result.NextOffset;
         progress.DeliveryActive = false;
-        if (IsOrderedData(subscription) && result.NextOffset != progress.DispatchOffset + (result.DeadLettered ? 1 : 0))
+        if (result.NextOffset != progress.DispatchOffset + (result.DeadLettered ? 1 : 0))
         {
             progress.Halted = true;
             _logger.LogCritical("SonnetMQ unexpected NACK result. Topic={Topic}, rejected={Rejected}, next={Next}.",
@@ -824,8 +886,8 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             return;
         }
         SonnetMqProcessingMetrics.RecordDelivery(subscription.Kind, result.DeadLettered ? "dead_lettered" : "retry", 1);
-        if (result.DeadLettered && exception is TelemetryFieldConflictException conflict)
-            SonnetMqProcessingMetrics.RecordFieldRejection(subscription.Kind, conflict.Reason);
+        if (result.DeadLettered)
+            SonnetMqProcessingMetrics.RecordFieldRejection(subscription.Kind, exception.Reason);
         progress.ActiveMessages = null;
         _logger.LogWarning(
             exception,
@@ -836,26 +898,83 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             result.DeadLettered);
         // 队列已经持久化死信并返回下一位点，后续正常设备无需等待本条消息的重试间隔。
         if (!result.DeadLettered)
-            await Task.Delay(exception is TelemetryFieldConflictException ? 25 : 250, cancellationToken);
+            await Task.Delay(25, cancellationToken);
     }
 
     /// <summary>确认已完成的位点并记录遥测或属性的确认耗时。</summary>
-    private async Task<long> AckAsync(SonnetMqSubscription subscription, long offset, CancellationToken cancellationToken)
+    private async Task<long> AckAsync(SonnetMqSubscription subscription, SubscriptionProgress progress,
+        long offset, CancellationToken cancellationToken)
     {
+        if (progress.ActiveMessages is not { Count: > 0 } batch || progress.NextOffset != batch[0].Offset
+            || offset < batch[0].Offset || offset > batch[^1].Offset)
+            throw new InvalidDataException("待确认位点不属于当前连续批次。");
         using var timing = SonnetMqProcessingMetrics.Measure(subscription.Kind switch
         {
             SonnetMqEventKinds.TelemetryData => SonnetMqProcessingMetrics.TelemetryAck,
             SonnetMqEventKinds.AttributeData => SonnetMqProcessingMetrics.AttributeAck,
             _ => null
         });
-        long nextOffset = await _client.AckAsync(subscription.Topic, _options.ConsumerGroup, offset, cancellationToken);
-        if (nextOffset <= offset)
-            throw new InvalidOperationException($"SonnetMQ ACK did not confirm offset {offset}. NextOffset={nextOffset}.");
-        return nextOffset;
+        try
+        {
+            return await _client.AckAsync(subscription.Topic, _options.ConsumerGroup, offset, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "SonnetMQ ACK 结果未知，先核验消费组。Topic={Topic}, offset={Offset}.",
+                subscription.Topic, offset);
+            return await ResolveAckAsync(subscription.Topic, batch[0].Offset, offset, progress.GroupObserved, cancellationToken);
+        }
+    }
+
+    /// <summary>ACK 丢包后最多查询五次。只在位点仍为批首时再发原确认，其他变化一律停止。</summary>
+    private async Task<long> ResolveAckAsync(string topic, long first, long last, bool groupObserved, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        const int maxReads = 5;
+        for (int attempt = 0; attempt < maxReads; attempt++)
+        {
+            var stop = deadline.Token;
+            await Task.Delay(250 << attempt, stop);
+            SndbMqStats stats;
+            try
+            {
+                stats = await _client.GetStatsAsync(topic, stop);
+            }
+            catch (Exception ex) when (!stop.IsCancellationRequested && attempt + 1 < maxReads)
+            {
+                _logger.LogWarning(ex, "SonnetMQ ACK 位点核验暂时失败。Topic={Topic}, attempt={Attempt}.", topic, attempt + 1);
+                continue;
+            }
+
+            bool registered = stats.ConsumerOffsets.TryGetValue(_options.ConsumerGroup, out long next);
+            long earliest = stats.NextOffset - stats.MessageCount;
+            if (earliest < 0 || stats.NextOffset <= last || !registered && groupObserved
+                || registered && (next < earliest || next > stats.NextOffset))
+                throw new InvalidDataException("SonnetMQ 消费组消失或已确认批次超出队列范围。");
+            if (registered && next == last + 1)
+                return next;
+            if (first < earliest || (registered ? next : earliest) != first)
+                throw new InvalidDataException("SonnetMQ 消费位点已改变，不能重新发送 ACK。");
+            if (attempt + 1 == maxReads)
+                break;
+            groupObserved |= registered;
+            try
+            {
+                return await _client.AckAsync(topic, _options.ConsumerGroup, last, stop);
+            }
+            catch (Exception ex) when (!stop.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "SonnetMQ 重发原 ACK 结果未知。Topic={Topic}, attempt={Attempt}.", topic, attempt + 1);
+            }
+        }
+        throw new InvalidDataException("SonnetMQ ACK 核验次数已用尽，消费组位点未推进。");
     }
 
     private sealed class SubscriptionProgress
     {
+        public bool UsesServerInbox { get; init; }
+        public bool GroupObserved { get; set; }
         public int PullLimit { get; set; } = int.MaxValue;
         public long? PendingAck { get; set; }
         public long? NextOffset { get; set; }
@@ -957,11 +1076,6 @@ public sealed class SonnetMqEventBusWorker : BackgroundService
             && deliveryAttempt > 0);
         return data;
     }
-
-    private static bool IsOrderedData(SonnetMqSubscription subscription)
-        => subscription.Kind is SonnetMqEventKinds.TelemetryData
-            or SonnetMqEventKinds.TelemetryRecovery
-            or SonnetMqEventKinds.AttributeData;
 
     private static string BuildTelemetryIngestionKey(string topic, long offset)
         => TelemetryIngestionKeyPrefix

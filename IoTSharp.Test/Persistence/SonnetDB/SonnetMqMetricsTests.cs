@@ -56,7 +56,10 @@ public sealed class SonnetMqMetricsTests
                 return Results.Text("sensitive-error", statusCode: 503);
             long nextOffset = 3_000_000_000L;
             var consumerOffsets = new Dictionary<string, long> { ["observer"] = nextOffset };
-            if (mode != "missing")
+            // 异常位点只属于已暂停的遥测主题。属性组仍在正常运行，必须具有可拉取的有效位点。
+            if (topic == Attributes)
+                consumerOffsets[group] = 1_500_000_000L;
+            else if (mode != "missing")
                 consumerOffsets[group] = mode switch
                 {
                     "trimmed" => 1, "future" => nextOffset + 1, _ => 1_500_000_000L

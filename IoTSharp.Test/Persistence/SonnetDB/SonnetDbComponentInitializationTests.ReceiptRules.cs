@@ -9,18 +9,149 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using EasyCaching.Core;
 using IoTSharp.Contracts;
 using IoTSharp.Data;
+using IoTSharp.Data.SonnetDB;
 using IoTSharp.EventBus;
+using IoTSharp.Extensions;
+using IoTSharp.FlowRuleEngine;
 using IoTSharp.Storage;
+using IoTSharp.TaskActions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using SonnetDB.Data;
+using SonnetDB.EntityFrameworkCore.Extensions;
 using Xunit;
 
 namespace IoTSharp.Test.Persistence.SonnetDB;
 
 public sealed partial class SonnetDbComponentInitializationTests
 {
+    /// <summary>业务号不依赖重投次数。不同租户、设备、来源、规则、挂载点和节点调用不能共享标识。</summary>
+    [Fact]
+    public void SonnetMQ_ReceiptRules_BusinessAndNodeKeysAreStableAndScoped()
+    {
+        var source = new TelemetryRuleSource(Guid.NewGuid(), Guid.NewGuid(), "sonnetmq:telemetry:Topic:42");
+        var rule = Guid.NewGuid();
+        var id = source.BusinessId(rule, EventType.Telemetry);
+        Assert.Equal(id, (source with { }).BusinessId(rule, EventType.Telemetry));
+        Assert.NotEqual(id, (source with { TenantId = Guid.NewGuid() }).BusinessId(rule, EventType.Telemetry));
+        Assert.NotEqual(id, (source with { DeviceId = Guid.NewGuid() }).BusinessId(rule, EventType.Telemetry));
+        Assert.NotEqual(id, (source with { IngestionKey = "sonnetmq:telemetry:topic:42" }).BusinessId(rule, EventType.Telemetry));
+        Assert.NotEqual(id, source.BusinessId(Guid.NewGuid(), EventType.Telemetry));
+        Assert.NotEqual(id, source.BusinessId(rule, EventType.TelemetryArray));
+        Assert.Throws<ArgumentOutOfRangeException>(() => source.BusinessId(rule, EventType.Attribute));
+        var node = Guid.NewGuid();
+        var action = TelemetryRuleSource.ActionId(id, node, 1);
+        Assert.Equal(action, TelemetryRuleSource.ActionId(id, node, 1));
+        Assert.NotEqual(action, TelemetryRuleSource.ActionId(id, node, 2));
+        Assert.NotEqual(action, TelemetryRuleSource.ActionId(id, Guid.NewGuid(), 1));
+        Assert.DoesNotContain(action, JsonObjectSerializer.Serialize(new TaskActionInput { ActionId = action }));
+    }
+
+    /// <summary>未注册真实处理器不取得执行权，恢复后只运行一次。数组处理出错后不重跑已有副作用。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SonnetMQ_ReceiptRules_RequireAHandlerAndBothEventResults(bool failArray)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var recovery = SonnetDbWriteRecovery.Enable(timeout.Token);
+        var receipts = new ReceiptHandler();
+        using var client = new HttpClient(receipts) { BaseAddress = new Uri("http://receipts.test/") };
+        var tenant = Guid.NewGuid();
+        using var writer = NewReceiptWriter(client, Path.Combine(_root, "require-handler.db"), tenant);
+        await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0,
+            register: services => services.AddSingleton(writer));
+        var message = ReceiptMessage(Guid.NewGuid(), "1", 1);
+        var subscriber = provider.GetRequiredService<ISubscriber>();
+        var options = provider.GetRequiredService<EventBusOption>();
+        var unavailable = await Assert.ThrowsAsync<SndbServerException>(() => subscriber.StoreTelemetryDataBatch([message]));
+        Assert.True(SonnetDbWriteRecovery.IsTelemetryRulesRejected(unavailable));
+        var calls = new List<EventType>();
+        EventBusOption.RunRulesEventHander original = (_, _, _) => throw new InvalidOperationException("不能绕过来源分发。");
+        options.ReceiptRules = (original, (source, _, kind) =>
+        {
+            Assert.Equal(new TelemetryRuleSource(tenant, message.DeviceId, message.IngestionKey), source);
+            calls.Add(kind);
+            if (failArray && kind == EventType.TelemetryArray)
+                throw new InvalidOperationException("模拟数组回调中断");
+            return Task.CompletedTask;
+        });
+        options.RunRules += original;
+        if (failArray)
+        {
+            await Assert.ThrowsAsync<SndbServerException>(() => subscriber.StoreTelemetryDataBatch([message]));
+            await Assert.ThrowsAsync<SndbServerException>(() => subscriber.StoreTelemetryDataBatch([message]));
+        }
+        else
+        {
+            await subscriber.StoreTelemetryDataBatch([message]);
+            await subscriber.StoreTelemetryDataBatch([message]);
+        }
+        Assert.Equal(new[] { EventType.Telemetry, EventType.TelemetryArray }, calls);
+        Assert.Single(receipts.Posts);
+    }
+
+    /// <summary>用真实 SonnetDB Provider 回读绑定规则的业务号和版本，拒绝跨租户事件。</summary>
+    [Fact]
+    public async Task SonnetMQ_ReceiptRules_BuiltinPersistsVersionAndChecksTenant()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var recovery = SonnetDbWriteRecovery.Enable(timeout.Token);
+        await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0, register: services =>
+        {
+            services.AddSingleton<IDataBaseModelBuilderOptions>(new SonnetDbModelBuilderOptions());
+            services.AddDbContext<ApplicationDbContext>(o => o.UseSonnetDB($"Data Source={Path.Combine(_root, "rules")}"));
+        });
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Database.EnsureCreatedAsync(timeout.Token);
+        var tenant = new Tenant { Id = Guid.NewGuid(), Name = "test" };
+        var device = new Device { Id = Guid.NewGuid(), Name = "device", Tenant = tenant };
+        var rule = new FlowRule
+        {
+            RuleId = Guid.NewGuid(), Tenant = tenant, Name = "sample",
+            Version = 2, SubVersion = 0.25, MountType = EventType.Telemetry
+        };
+        db.DeviceRules.Add(new DeviceRule { Device = device, FlowRule = rule });
+        var end = new Flow
+        {
+            FlowId = Guid.NewGuid(), FlowRule = rule, FlowStatus = 1, FlowType = "bpmn:EndEvent", bpmnid = "end"
+        };
+        db.Flows.AddRange(new Flow
+            {
+                FlowId = Guid.NewGuid(), FlowRule = rule, FlowStatus = 1, FlowType = "bpmn:StartEvent", bpmnid = "start"
+            },
+            new Flow
+            {
+                FlowId = Guid.NewGuid(), FlowRule = rule, FlowStatus = 1, FlowType = "bpmn:SequenceFlow",
+                bpmnid = "link", SourceId = "start", TargetId = "end"
+            }, end);
+        await db.SaveChangesAsync(timeout.Token);
+        var processor = new FlowRuleProcessor(NullLogger<FlowRuleProcessor>.Instance,
+            provider.GetRequiredService<IServiceScopeFactory>(), Options.Create(new AppSettings()), null!,
+            provider.GetRequiredService<IEasyCachingProviderFactory>());
+        var source = new TelemetryRuleSource(tenant.Id, device.Id, "sonnetmq:telemetry:Topic:42");
+        var data = new { value = 12 };
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            processor.RunReceiptRulesAsync(source with { TenantId = Guid.NewGuid() }, data, EventType.Telemetry));
+        await processor.RunReceiptRulesAsync(source, data, EventType.Telemetry);
+        await processor.RunReceiptRulesAsync(source, data, EventType.TelemetryArray);
+        var evidence = Assert.Single(await db.BaseEvents.AsNoTracking().ToListAsync(timeout.Token));
+        Assert.Equal(source.BusinessId(rule.RuleId, EventType.Telemetry), evidence.Bizid);
+        Assert.Contains(source.IngestionKey, evidence.BizData);
+        Assert.Contains("0.25", evidence.BizData);
+
+        end.FlowType = "bpmn:Unsupported";
+        await db.SaveChangesAsync(timeout.Token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            processor.RunReceiptRulesAsync(source with { IngestionKey = "sonnetmq:telemetry:Topic:43" }, data, EventType.Telemetry));
+    }
+
     /// <summary>筛选只影响规则派发。空绑定的决定与实际执行共享凭证，重投遇到新绑定也不能补跑。</summary>
     [Theory]
     [InlineData("empty")]

@@ -322,6 +322,11 @@ namespace IoTSharp
             services.AddTelemetryStorage(settings, healthChecks);
             var multiMeasurement = Configuration.GetValue<bool>("SonnetDB:MultiMeasurementReceiptEnabled");
             var compactAcknowledged = Configuration.GetValue<bool>("SonnetDB:CompactAcknowledgedReceipts");
+            var serverInbox = Configuration.GetValue<bool>("SonnetDB:ConsumerInboxEnabled");
+            var inboxConnection = serverInbox ? GetConnectionString(settings, "EventBusMQ") : null;
+            if (serverInbox && (!multiMeasurement || string.IsNullOrWhiteSpace(inboxConnection)
+                || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("IOTSHARP_NO_RULE_REVIEW"))))
+                throw new InvalidOperationException("服务端收件箱需要多表回执及原消息库连接，且不能复用历史审批参数。");
             if (compactAcknowledged && !multiMeasurement)
                 throw new InvalidOperationException("回执压缩仅适用于使用独立新账本的多设备回执模式。");
             if (multiMeasurement && (!Configuration.GetValue<bool>("SonnetDB:PointReceiptEnabled")
@@ -332,7 +337,7 @@ namespace IoTSharp
                 if (settings.TelemetryStorage != TelemetryStorage.SonnetDB)
                     throw new InvalidOperationException("SonnetDB:PointReceiptEnabled 仅适用于 SonnetDB 遥测存储。");
                 var journalPath = Configuration.GetValue<string>("SonnetDB:ReceiptJournalPath");
-                if (string.IsNullOrWhiteSpace(journalPath) || !Path.IsPathFullyQualified(journalPath))
+                if (!serverInbox && (string.IsNullOrWhiteSpace(journalPath) || !Path.IsPathFullyQualified(journalPath)))
                     throw new InvalidOperationException("启用逐点回执必须配置本机持久卷上的 SonnetDB:ReceiptJournalPath 绝对路径。");
                 services.AddSingleton<SonnetDbReceiptWriter>(provider =>
                 {
@@ -344,7 +349,7 @@ namespace IoTSharp
                         journalPath,
                         Math.Clamp(Configuration.GetValue<int>("SonnetDB:ReceiptRealtimeConcurrency", 1), 1, 16),
                         Math.Clamp(Configuration.GetValue<int>("SonnetDB:ReceiptBackfillConcurrency", 1), 1, 16),
-                        multiMeasurement, compactAcknowledged);
+                        multiMeasurement, compactAcknowledged, inboxConnection);
                 });
             }
             services.AddSingleton<DashboardTrendCounters>();
@@ -517,6 +522,7 @@ namespace IoTSharp
             {
                 var frp = app.ApplicationServices.GetService<FlowRuleProcessor>();
                 EventBusOption.RunRulesEventHander handler = frp.RunRules;
+                opt.ReceiptRules = (handler, frp.RunReceiptRulesAsync);
                 if (settings.EventBus == EventBusFramework.SonnetMQ
                     && Configuration.GetValue<bool>("SonnetMQ:CheckEmptyRulesByBatch"))
                 {

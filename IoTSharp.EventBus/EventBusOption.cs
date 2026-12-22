@@ -24,6 +24,30 @@ namespace IoTSharp.EventBus
         private static readonly RunRulesEventHander DefaultHandler = (_, _, _) => Task.CompletedTask;
         public RunRulesEventHander RunRules = DefaultHandler;
 
+        /// <summary>仅替换原内置处理器的回执调用。其他处理器沿用原委托和顺序。</summary>
+        internal (RunRulesEventHander Handler, Func<TelemetryRuleSource, object, EventType, Task> Dispatch)? ReceiptRules { get; set; }
+
+        /// <summary>在取得规则执行权前检查处理器，并为对象和数组事件固定同一条消息的处理器列表。</summary>
+        internal RunRulesEventHander BindReceiptRules(TelemetryRuleSource source)
+        {
+            var pipeline = RunRules;
+            if (pipeline == null || pipeline == DefaultHandler)
+                throw new InvalidOperationException("遥测规则处理器尚未就绪，不能登记执行完成。");
+            var receipt = ReceiptRules;
+            return async (deviceId, data, kind) =>
+            {
+                if (deviceId != source.DeviceId)
+                    throw new InvalidOperationException("规则设备与遥测回执身份不匹配。");
+                foreach (var handler in Delegate.EnumerateInvocationList(pipeline))
+                {
+                    if (receipt is { } builtin && handler == builtin.Handler)
+                        await builtin.Dispatch(source, data, kind);
+                    else
+                        await handler(deviceId, data, kind);
+                }
+            };
+        }
+
         /// <summary>SonnetMQ 在遥测存储确认后允许同时执行规则的设备数。默认串行，最大 16。</summary>
         public int TelemetryRuleConcurrency { get; set; } = 1;
 

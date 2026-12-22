@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace IoTSharp.Storage;
 
-/// <summary>只向规则层交付原始队列的连续成功前缀。其余点的回执保留在本机账本中。</summary>
+/// <summary>只向规则层交付原始队列的连续成功前缀，保留其余点的回执。</summary>
 internal sealed record SonnetDbReceiptWindow(int Confirmed, TelemetryFieldConflictException? Failure,
     IReadOnlyDictionary<Guid, Guid?> Tenants);
 
@@ -19,16 +19,55 @@ internal sealed class SonnetDbReceiptPendingException(int confirmed)
     internal int Confirmed { get; } = confirmed;
 }
 
-/// <summary>单表按设备分组，多表按租户分组。组内顺序写入，服务端回执与规则凭证共享本机持久库。</summary>
-public sealed class SonnetDbReceiptWriter(
-    HttpClient client, string database, Func<Guid, string> measurement, string journalPath,
-    Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants,
-    int realtimeConcurrency, int backfillConcurrency, bool multiMeasurement, bool compactAcknowledged = false) : IDisposable
+/// <summary>单表按设备分组，多表按租户分组。每个实例只使用一种持久化路径，不自动切换。</summary>
+public sealed class SonnetDbReceiptWriter : IDisposable
 {
-    private readonly SonnetDbReceiptJournal _journal = new(journalPath, compactAcknowledged);
-    private readonly SonnetDbRuleLedger _rules = new(journalPath);
-    // 保持 WAL 数据库打开，避免每批关闭最后一个连接时回写全部日志。各操作仍用独立连接和 FULL 同步。
-    private readonly IDisposable? _journalLease = multiMeasurement ? SonnetDbJournalConnection.Open(journalPath) : null;
+    private readonly HttpClient client;
+    private readonly string database;
+    private readonly Func<Guid, string> measurement;
+    private readonly Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants;
+    private readonly int realtimeConcurrency, backfillConcurrency;
+    private readonly bool multiMeasurement, compactAcknowledged;
+    private readonly SonnetDbReceiptJournal? _journal;
+    private readonly SonnetDbRuleLedger? _rules;
+    private readonly IDisposable? _journalLease;
+    private readonly SonnetDbConsumerInbox? _inbox;
+
+    internal bool UsesServerInbox => _inbox != null;
+
+    private SonnetDbReceiptWriter(HttpClient client, string database, Func<Guid, string> measurement,
+        Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants,
+        int realtimeConcurrency, int backfillConcurrency, bool multiMeasurement)
+    {
+        this.client = client;
+        this.database = database;
+        this.measurement = measurement;
+        this.tenants = tenants;
+        this.realtimeConcurrency = realtimeConcurrency;
+        this.backfillConcurrency = backfillConcurrency;
+        this.multiMeasurement = multiMeasurement;
+    }
+
+    /// <summary>保留原持久卷模式供已有安装独立启动和停写核对。</summary>
+    public SonnetDbReceiptWriter(HttpClient client, string database, Func<Guid, string> measurement, string journalPath,
+        Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants,
+        int realtimeConcurrency, int backfillConcurrency, bool multiMeasurement, bool compactAcknowledged = false)
+        : this(client, database, measurement, tenants, realtimeConcurrency, backfillConcurrency, multiMeasurement)
+    {
+        this.compactAcknowledged = compactAcknowledged;
+        _journal = new(journalPath, compactAcknowledged);
+        _rules = new(journalPath);
+        _journalLease = multiMeasurement ? SonnetDbJournalConnection.Open(journalPath) : null;
+    }
+
+    private SonnetDbReceiptWriter(HttpClient client, string database, Func<Guid, string> measurement,
+        Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants, SonnetDbConsumerInbox inbox)
+        : this(client, database, measurement, tenants, 1, 1, true) => _inbox = inbox;
+
+    /// <summary>单消费组窗口串行登记，避免不同租户竞相修改同一版本。</summary>
+    internal static SonnetDbReceiptWriter CreateWithInbox(HttpClient client, string database, Func<Guid, string> measurement,
+        Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants, string connectionString)
+        => new(client, database, measurement, tenants, new SonnetDbConsumerInbox(connectionString, database));
 
     /// <summary>保留已发布的单设备写入构造入口。</summary>
     public SonnetDbReceiptWriter(HttpClient client, string database, Func<Guid, string> measurement, string journalPath,
@@ -44,7 +83,8 @@ public sealed class SonnetDbReceiptWriter(
 
     /// <summary>沿用遥测存储的目标库、设备表命名和访问令牌。禁用重定向，避免改投其他目标。</summary>
     internal static SonnetDbReceiptWriter Create(SonnetDBStorage storage, IServiceScopeFactory scopes,
-        string path, int realtime, int backfill, bool multiMeasurement = false, bool compactAcknowledged = false)
+        string? path, int realtime, int backfill, bool multiMeasurement = false, bool compactAcknowledged = false,
+        string? inboxConnection = null)
     {
         var (address, db, token) = storage.ReceiptTarget();
         var http = new HttpClient(new SocketsHttpHandler
@@ -58,7 +98,10 @@ public sealed class SonnetDbReceiptWriter(
         try
         {
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            return new(http, db, storage.GetMeasurement, path, scopes, realtime, backfill, multiMeasurement, compactAcknowledged);
+            if (inboxConnection != null)
+                return CreateWithInbox(http, db, storage.GetMeasurement,
+                    (devices, ct) => ResolveTenantsAsync(scopes, devices, true, ct), inboxConnection);
+            return new(http, db, storage.GetMeasurement, path!, scopes, realtime, backfill, multiMeasurement, compactAcknowledged);
         }
         catch
         {
@@ -186,7 +229,9 @@ public sealed class SonnetDbReceiptWriter(
             foreach (var batch in batches)
             {
                 stop.ThrowIfCancellationRequested();
-                var reply = await _journal.WriteAsync(client, database, table, batch, backfill, stop, replayKeys);
+                var reply = _inbox != null
+                    ? await _inbox.WriteAsync(client, database, table, batch, backfill, stop, replayKeys)
+                    : await _journal!.WriteAsync(client, database, table, batch, backfill, stop, replayKeys);
                 if (reply.Action == SonnetDbPointReceiptAction.Conflict)
                     throw new InvalidDataException("原始消息、写入目标或回执身份冲突，需人工对账。");
                 foreach (var item in reply.Items)
@@ -206,14 +251,30 @@ public sealed class SonnetDbReceiptWriter(
 
     /// <summary>用不含重投标记的原始消息内容核验规则凭证。没有规则也记录本次已完成的决定。</summary>
     internal Task RunRulesOnceAsync(SonnetDbReceiptWindow window, PlayloadData message, Func<Task> run, CancellationToken token)
-        => _rules.ExecuteOnceAsync(window.Tenants[message.DeviceId]!.Value, message.DeviceId, message.IngestionKey,
-            Fingerprint(message), run, token);
+        => _inbox != null
+            ? _inbox.ExecuteOnceAsync(window.Tenants[message.DeviceId]!.Value, message.DeviceId, message.IngestionKey,
+                Fingerprint(message), run, token)
+            : _rules!.ExecuteOnceAsync(window.Tenants[message.DeviceId]!.Value, message.DeviceId, message.IngestionKey,
+                Fingerprint(message), run, token);
+
+    /// <summary>无规则决定写入当前收件箱，必须等待持久化成功才能确认。</summary>
+    internal async Task RecordNoRulesAsync(SonnetDbReceiptWindow window, IReadOnlyList<PlayloadData> messages, CancellationToken token)
+    {
+        if (_inbox == null)
+        {
+            RecordNoRules(window, messages, token);
+            return;
+        }
+        using var timing = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.ReceiptNoRules);
+        await _inbox.RecordNoRulesAsync(messages.Select(m =>
+            (window.Tenants[m.DeviceId]!.Value, m.DeviceId, m.IngestionKey, Fingerprint(m))).ToArray(), token);
+    }
 
     /// <summary>同一事务记录已核实无规则的消息，保留后续重投需要的内容校验。</summary>
     internal void RecordNoRules(SonnetDbReceiptWindow window, IReadOnlyList<PlayloadData> messages, CancellationToken token)
     {
         using var timing = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.ReceiptNoRules);
-        _rules.RecordNoRules(messages.Select(m =>
+        _rules!.RecordNoRules(messages.Select(m =>
             (window.Tenants[m.DeviceId]!.Value, m.DeviceId, m.IngestionKey, Fingerprint(m))).ToArray(), token,
             compactAcknowledged ? Environment.GetEnvironmentVariable("IOTSHARP_NO_RULE_REVIEW") : null);
     }
@@ -223,12 +284,30 @@ public sealed class SonnetDbReceiptWriter(
 
     /// <summary>仅在主队列确认响应与预期位点一致后调用，传入已完成的末位点。</summary>
     internal void AcknowledgeThrough(string topic, long offset, CancellationToken token)
-        => _journal.AcknowledgeThrough(topic, offset, token);
+        => _journal!.AcknowledgeThrough(topic, offset, token);
+
+    /// <summary>拉取之前用原消费组对账，补记服务端已接受的 ACK。</summary>
+    internal Task ReconcileConsumerAsync(string topic, string consumerGroup, long? nextOffset, CancellationToken token)
+        => _inbox?.ReconcileConsumerAsync(topic, consumerGroup, nextOffset, token) ?? Task.CompletedTask;
+
+    /// <summary>队列确认前检查持久化完成证明。</summary>
+    internal Task VerifyAcknowledgementAsync(string topic, long offset, CancellationToken token)
+        => _inbox?.VerifyAcknowledgementAsync(topic, offset, token) ?? Task.CompletedTask;
+
+    /// <summary>确认后按相同位点压缩已完成的整批记录。</summary>
+    internal Task AcknowledgeThroughAsync(string topic, long offset, CancellationToken token)
+    {
+        if (_inbox != null)
+            return _inbox.AcknowledgeThroughAsync(topic, offset, token);
+        AcknowledgeThrough(topic, offset, token);
+        return Task.CompletedTask;
+    }
 
     /// <summary>退出时释放专用客户端和保持账本打开的连接。</summary>
     public void Dispose()
     {
         client.Dispose();
+        _inbox?.Dispose();
         _journalLease?.Dispose();
     }
 }
