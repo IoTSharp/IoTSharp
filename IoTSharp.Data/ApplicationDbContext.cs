@@ -13,11 +13,40 @@ namespace IoTSharp.Data
 {
     public class ApplicationDbContext : IdentityDbContext
     {
+        internal static event Action<Guid, string> AttributeWriting;
+        private (Guid Device, string Key)[] _attributeInvalidations;
+
+        /// <summary>差量专用上下文由提交者发布新快照。常规 API、配置和活动事件需使同进程快照失效。</summary>
+        protected virtual bool PublishesAttributeInvalidations => true;
+
         public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
             : base(options)
         {
+            SavingChanges += (_, _) =>
+            {
+                if (!PublishesAttributeInvalidations || AttributeWriting == null)
+                    return;
+                _attributeInvalidations = ChangeTracker.Entries<AttributeLatest>()
+                    .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+                    .Select(e => (e.Entity.DeviceId, e.Entity.KeyName)).ToArray();
+                InvalidateAttributeValues();
+            };
+            SavedChanges += (_, _) =>
+            {
+                InvalidateAttributeValues();
+                _attributeInvalidations = null;
+            };
+            SaveChangesFailed += (_, _) => _attributeInvalidations = null;
         }
 
+        private void InvalidateAttributeValues()
+        {
+            if (_attributeInvalidations == null)
+                return;
+            foreach (var (id, key) in _attributeInvalidations)
+                if (key != null)
+                    AttributeWriting?.Invoke(id, key);
+        }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

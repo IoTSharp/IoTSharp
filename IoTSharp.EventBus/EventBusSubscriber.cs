@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Dynamic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -59,7 +60,7 @@ namespace IoTSharp.EventBus
                         using (SonnetMqProcessingMetrics.Measure(_event == EventType.Attribute ? SonnetMqProcessingMetrics.AttributeDeviceLookup : null))
                         {
                             device = await _dbContext.Device.Where(d => d.Id == msg.DeviceId)
-                                .Select(d => new DeviceAttributeTarget(d.Id, d.Name)).FirstOrDefaultAsync();
+                                .Select(d => new DeviceAttributeTarget(d.Id, d.Name, d.TenantId, d.Deleted)).FirstOrDefaultAsync();
                         }
                         if (device != null)
                         {
@@ -74,7 +75,22 @@ namespace IoTSharp.EventBus
                             (int ret, Dictionary<string, Exception> exceptions) result2;
                             using (SonnetMqProcessingMetrics.BeginStorage(_event == EventType.Attribute ? SonnetMqProcessingMetrics.AttributeSaveChanges : null))
                             {
-                                result2 = await _dbContext.SaveAsync<AttributeLatest>(
+                                if (orderedData && msg.DataSide == DataSide.ClientSide
+                                    && _scope.ServiceProvider.GetService<QueuedAttributeDeltaCache>() is { } cache
+                                    && _dbContext.Database.ProviderName == "SonnetDB.EntityFrameworkCore"
+                                    && msg.HasExplicitTimestamp && msg.DataCatalog == DataCatalog.AttributeData
+                                    && msg.MsgBody.Count <= 1024 && !dc.Keys.Any(DataExtension.IsReservedCollectionConfigurationKey))
+                                {
+                                    if (device.Deleted || device.TenantId.GetValueOrDefault() == Guid.Empty)
+                                        throw new InvalidOperationException("不能核验差量属性设备归属。");
+                                    if (!await cache.SaveAsync(_dbContext, device.TenantId.Value, new[] { msg },
+                                        DeltaWriter(_scope.ServiceProvider),
+                                        SonnetDbWriteRecovery.DispatchToken))
+                                        throw new InvalidDataException("单条属性超出差量更新范围，保留原位点。");
+                                    result2 = (0, null);
+                                }
+                                else
+                                    result2 = await _dbContext.SaveAsync<AttributeLatest>(
                                     dc, device.Id, msg.DataSide, orderedData ? msg.ts : null,
                                     (orderedData || lifecycleWrite) && _dbContext.Database.ProviderName == "SonnetDB.EntityFrameworkCore"
                                         ? context => SonnetDbWriteRecovery.SaveQueuedAttributesAsync(
@@ -124,7 +140,19 @@ namespace IoTSharp.EventBus
             }
         }
 
-        private sealed record DeviceAttributeTarget(Guid Id, string Name);
+        private sealed record DeviceAttributeTarget(Guid Id, string Name, Guid? TenantId, bool Deleted);
+
+        /// <summary>仅在数据库明确拒绝创建事务时重试原候选，不重写时钟文件、缓存或规则。</summary>
+        private IQueuedAttributeDeltaWriter DeltaWriter(IServiceProvider services) =>
+            new AdmittedWriter(services.GetRequiredService<IQueuedAttributeDeltaWriter>(), _logger);
+
+        private sealed class AdmittedWriter(IQueuedAttributeDeltaWriter writer, ILogger logger) : IQueuedAttributeDeltaWriter
+        {
+            public Task<int> UpsertAsync(ApplicationDbContext context, IReadOnlyList<QueuedAttributeDelta> rows,
+                System.Threading.CancellationToken token)
+                => SonnetDbWriteRecovery.SaveQueuedAttributesAsync(
+                    ct => writer.UpsertAsync(context, rows, ct), logger, token);
+        }
 
         private enum AttributeBatchOutcome { NotEligible, Saved, SerializationConflict }
 
@@ -167,6 +195,7 @@ namespace IoTSharp.EventBus
             if (context.Database.ProviderName != "SonnetDB.EntityFrameworkCore")
                 return AttributeBatchOutcome.NotEligible;
 
+            Guid tenant;
             using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.AttributeDeviceLookup))
             {
                 var owners = await context.Device.AsNoTracking().Where(d => devices.Contains(d.Id) && !d.Deleted)
@@ -175,6 +204,7 @@ namespace IoTSharp.EventBus
                     || owners[0].TenantId is null || owners[0].TenantId == Guid.Empty
                     || owners.Any(d => d.TenantId != owners[0].TenantId))
                     return AttributeBatchOutcome.NotEligible;
+                tenant = owners[0].TenantId.Value;
             }
             using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.AttributeRules))
                 if (!await noRules(messages))
@@ -182,6 +212,14 @@ namespace IoTSharp.EventBus
 
             using var storage = SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.AttributeBatchSave);
             var started = Stopwatch.GetTimestamp();
+            if (scope.ServiceProvider.GetService<QueuedAttributeDeltaCache>() is { } cache)
+            {
+                if (!await cache.SaveAsync(context, tenant, messages,
+                    DeltaWriter(scope.ServiceProvider), stop))
+                    return AttributeBatchOutcome.NotEligible;
+                SonnetMqProcessingMetrics.AttributeBatchSave.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                return AttributeBatchOutcome.Saved;
+            }
             // SonnetDB 对可串行化读集按表核验版本，避免把无关设备的心跳写入纳入冲突范围。
             var watermarkWriter = allowWatermarks ? scope.ServiceProvider.GetService<IQueuedAttributeWatermarkWriter>() : null;
             var backoff = watermarkWriter == null ? null : scope.ServiceProvider.GetService<QueuedAttributeWatermarkBackoff>();

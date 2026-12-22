@@ -290,7 +290,7 @@ internal static class TelemetryCatchupProbe
     }
 
     /// <summary>空旧布局与两个新分区仅在本轮空库中初始化。</summary>
-    private static async Task PreparePartitionsAsync(IServiceProvider provider, string connection, SndbMqClient mq,
+    internal static async Task PreparePartitionsAsync(IServiceProvider provider, string connection, SndbMqClient mq,
         bool incremental, CancellationToken token)
     {
         var options = provider.GetRequiredService<IOptions<SonnetMqEventBusOptions>>().Value;
@@ -473,7 +473,7 @@ internal static class TelemetryCatchupProbe
     }
 
     /// <summary>只对当前独立回环测试库启用保护。最后核实归档证明、实际消费位点和清空的活动窗口。</summary>
-    private static async Task CheckInboxAsync(string connection, string topic, int through, CancellationToken token,
+    internal static async Task CheckInboxAsync(string connection, string topic, int through, CancellationToken token,
         bool incremental = false)
     {
         var builder = new SndbConnectionStringBuilder(connection);

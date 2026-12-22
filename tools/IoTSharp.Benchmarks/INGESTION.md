@@ -16,6 +16,22 @@ dotnet test IoTSharp.SonnetDB.ContractTests/IoTSharp.SonnetDB.ContractTests.cspr
 
 ## 属性
 
+### 客户端属性差量对照
+
+先运行 `FullyQualifiedName~RemoteAttributeCacheSmoke|FullyQualifiedName~RemoteAttributeNativeCacheSmoke`，再运行 `FullyQualifiedName~RemoteAttributeCacheProfiles|FullyQualifiedName~RemoteAttributeNativeCacheProfiles`。这四组入口均需前文的隔离环境及联调开关。单分区每批 8 台、每台 43 个键，双分区每侧各 8 台。每组都用独立客户端进程验证退出和重启。显式校验同值热缓存不读属性表、不写入、不提交，旧消息不覆盖新值，变化键数与事务调用和最终结果匹配。
+
+2026-12-23 本机 Windows Release 回环对照，IoTSharp 基线 00688a8f 加差量缓存，SonnetDB 对应 eb46df6e。下表为单分区、进程首次运行的采样。逐批发布并等待 ACK，包含空闲轮询，不代表持续积压时的吞吐上限。
+
+| 输入 | 校验键数 | 写入键数 | 缓存加 EF 确认消息/秒 | 缓存加多值 SQL 确认消息/秒 |
+| --- | ---: | ---: | ---: | ---: |
+| 全部相同 | 1,720 | 0 | 65.2 | 63.0 |
+| 每设备变化一键 | 1,376 | 32 | 51.0 | 55.7 |
+| 全部变化 | 1,376 | 1,376 | 14.8 | 42.4 |
+
+原生组还检查命令实际使用多值主键冲突更新，按 48 行拆分；每设备一键变化的 4 轮共执行 4 条原生语句。两条路径的同值组均为零属性事务。重启后的首轮旧值允许重新预读，不能把磁盘水位当成属性值。设备归属和业务规则仍由平台核验。详细配置见[属性差量](../../docs/design/sonnetmq-attributes.md)。
+
+### 逐键时间更新对照
+
 | 模式 | 设备/批 | 属性/设备 | EF 批量上限 | 同值逐键水位合并 |
 | --- | ---: | ---: | ---: | --- |
 | `attribute-profile-smoke` | 2 | 2 | 256 | 开 |

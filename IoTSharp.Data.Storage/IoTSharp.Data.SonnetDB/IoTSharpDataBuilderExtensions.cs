@@ -77,6 +77,13 @@ namespace Microsoft.Extensions.DependencyInjection
             });
         }
 
+        /// <summary>注册无状态的属性差量写入器。缺省使用现有 EF 事务批量 DML。</summary>
+        /// <param name="services">已配置 SonnetDB 的应用服务集合。</param>
+        /// <param name="nativeUpsert">只有已验证关系复合主键快速路径的服务端才可显式启用。</param>
+        public static IServiceCollection AddSonnetDbAttributeDeltaWriter(this IServiceCollection services,
+            bool nativeUpsert = false)
+            => services.AddSingleton<IQueuedAttributeDeltaWriter>(new SonnetDbAttributeDeltaWriter(nativeUpsert));
+
         public static void UseSonnetDBToSharding(this ShardingConfigOptions options)
         {
             options.UseShardingQuery((conStr, builder) =>

@@ -359,7 +359,7 @@ namespace IoTSharp.Data
         /// </summary>
         /// <param name="key">待核对的属性键。</param>
         /// <returns>是否为采集配置正文、版本或更新时间键。</returns>
-        private static bool IsReservedCollectionConfigurationKey(string key)
+        internal static bool IsReservedCollectionConfigurationKey(string key)
             => string.Equals(key, Constants._EdgeCollectionConfig, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(key, Constants._EdgeCollectionConfigVersion, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(key, Constants._EdgeCollectionConfigUpdatedAt, StringComparison.OrdinalIgnoreCase);

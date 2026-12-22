@@ -85,6 +85,30 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
     public async Task RemoteAttributeProfiles(string mode)
         => await RunIsolatedAsync(mode);
 
+    /// <summary>极小输入先验证重复上报、差量更新和客户端进程重启后的旧值保护。</summary>
+    [Fact]
+    public async Task RemoteAttributeCacheSmoke()
+        => await RunIsolatedAsync("attribute-profile-128-cache-smoke");
+
+    /// <summary>每分区八台设备，每台四十三个键。第二次启动使用相同数据库、设备和独立水位文件。</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RemoteAttributeCacheProfiles(int partitions)
+        => await RunIsolatedAsync("attribute-profile-128-cache", partitions);
+
+    /// <summary>只允许原生多值写入，未执行 ON CONFLICT 或真实服务端拒绝时测试失败。</summary>
+    [Fact]
+    public async Task RemoteAttributeNativeCacheSmoke()
+        => await RunIsolatedAsync("attribute-profile-128-cache-native-smoke");
+
+    /// <summary>与相同的缓存负载对照，用原生语句处理差量。仍核对独立进程重启后的水位。</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RemoteAttributeNativeCacheProfiles(int partitions)
+        => await RunIsolatedAsync("attribute-profile-128-cache-native", partitions);
+
     /// <summary>逐项回读 1 与 28 个字段的真实时序数据，比较原生确认与合并确认。</summary>
     [Theory]
     [InlineData("telemetry-1")]
@@ -121,7 +145,7 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
         => await RunIsolatedAsync("telemetry-receipt-prefix");
 
     /// <summary>每个用例创建专属回环服务、身份和目录，结束后关闭服务并删除合成数据。</summary>
-    private async Task RunIsolatedAsync(string mode)
+    private async Task RunIsolatedAsync(string mode, int partitions = 1)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(145));
         var root = Directory.CreateTempSubdirectory("iotsharp-ingest-contract-");
@@ -156,7 +180,10 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
                 var address = new Uri(Assert.Single(urls!.Addresses));
                 Assert.True(address.IsLoopback);
                 var runId = Guid.NewGuid();
-                await RunClientAsync(address.Port, secret, readOnly, mode, root.FullName, runId, deadline.Token);
+                await RunClientAsync(address.Port, secret, readOnly, mode, root.FullName, runId, deadline.Token, partitions);
+                if (mode.StartsWith("attribute-profile-128-cache", StringComparison.Ordinal))
+                    await RunClientAsync(address.Port, secret, readOnly, mode, root.FullName, runId, deadline.Token,
+                        partitions, resumeCache: true);
                 if (mode == "telemetry-receipt-lost")
                     await RunClientAsync(address.Port, secret, readOnly, "telemetry-receipt-resume", root.FullName, runId, deadline.Token);
             }
@@ -176,7 +203,8 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
     }
 
     /// <summary>默认使用同一工作区、同一配置的客户端，允许指定隔离构建的绝对路径。凭据仅在子进程环境传递。</summary>
-    private async Task RunClientAsync(int port, string secret, string readOnly, string mode, string root, Guid runId, CancellationToken token)
+    private async Task RunClientAsync(int port, string secret, string readOnly, string mode, string root, Guid runId,
+        CancellationToken token, int partitions = 1, bool resumeCache = false)
     {
         var configuration = Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))!.Name;
         var filename = OperatingSystem.IsWindows() ? "IoTSharp.Benchmarks.exe" : "IoTSharp.Benchmarks";
@@ -195,10 +223,16 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
         };
         start.Environment["IOTSHARP_INGEST_TEST_TOKEN"] = secret;
         start.Environment["IOTSHARP_INGEST_TEST_READER"] = readOnly;
-        if (mode.StartsWith("telemetry-receipt", StringComparison.Ordinal))
+        bool cache = mode.StartsWith("attribute-profile-128-cache", StringComparison.Ordinal);
+        if (mode.StartsWith("telemetry-receipt", StringComparison.Ordinal) || cache)
         {
             start.Environment["IOTSHARP_INGEST_TEST_ROOT"] = root;
             start.Environment["IOTSHARP_INGEST_TEST_ID"] = runId.ToString("N");
+        }
+        if (cache)
+        {
+            start.Environment["IOTSHARP_INGEST_CACHE_PARTITIONS"] = partitions.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            start.Environment["IOTSHARP_INGEST_CACHE_PHASE"] = resumeCache ? "restart" : "initial";
         }
         using var child = Process.Start(start) ?? throw new InvalidOperationException();
         var created = child.StartTime;
@@ -212,6 +246,15 @@ public sealed class SonnetDbIngestionContractTests(ITestOutputHelper log)
                 .Replace(readOnly, "[redacted]", StringComparison.OrdinalIgnoreCase);
             log.WriteLine(report[..Math.Min(report.Length, 2400)]);
             Assert.Equal(0, child.ExitCode);
+            if (cache)
+            {
+                var directory = new DirectoryInfo(Path.Combine(root, $"attribute-{runId:N}.watermarks"));
+                Assert.True(directory.Exists && directory.LinkTarget == null && directory.Parent?.FullName == root);
+                var lease = new FileInfo(Path.Combine(directory.FullName, "attribute-observation-v1.lock"));
+                Assert.True(lease.Exists && lease.LinkTarget == null);
+                using var exclusive = lease.Open(FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                Assert.True(exclusive.CanRead);
+            }
         }
         finally
         {

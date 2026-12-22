@@ -131,6 +131,16 @@ namespace IoTSharp
                     break;
                 case DataBaseType.SonnetDB:
                     services.ConfigureSonnetDB(GetConnectionString(settings, "IoTSharp"), settings.DbContextPoolSize, healthChecks, healthChecksUI);
+                    if (Configuration.GetValue<bool>("SonnetMQ:AttributeDeltaCacheEnabled"))
+                    {
+                        if (settings.EventBus != EventBusFramework.SonnetMQ
+                            || Configuration.GetValue<bool>("SonnetMQ:AttributeWatermarkBatchEnabled"))
+                            throw new InvalidOperationException("差量缓存要求使用 SonnetMQ，不能与集合时间更新同时启用。");
+                        var clockRoot = Configuration["SonnetMQ:AttributeObservationPath"];
+                        int capacity = Configuration.GetValue<int>("SonnetMQ:AttributeCacheMaxKeys", 524288);
+                        services.AddSingleton(_ => new QueuedAttributeDeltaCache(clockRoot, capacity));
+                        services.AddSonnetDbAttributeDeltaWriter(Configuration.GetValue<bool>("SonnetMQ:AttributeNativeUpsert"));
+                    }
                     if (settings.EventBus == EventBusFramework.SonnetMQ
                         && (Configuration["SonnetMQ:AttributeDmlBatchSize"] != null
                             || Configuration.GetValue<bool>("SonnetMQ:AttributeWatermarkBatchEnabled")))
@@ -488,6 +498,8 @@ namespace IoTSharp
         // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
         {
+            // 在开放接入前验证持久卷独占权。不能因为水位不可用而默默关闭时间保护。
+            _ = app.ApplicationServices.GetService<QueuedAttributeDeltaCache>();
             var settings = new AppSettings();
             Configuration.Bind(settings);
 

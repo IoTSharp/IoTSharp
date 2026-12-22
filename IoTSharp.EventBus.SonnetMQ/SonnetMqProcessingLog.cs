@@ -49,6 +49,7 @@ internal static class SonnetMqProcessingLog
             else if (instrument.Meter.Name == SonnetMqProcessingMetrics.MeterName
                      && instrument.Name is "delivery.messages" or "rules.lookup.retries" or "rules.precheck.messages" or "telemetry.dead_letters"
                          or "telemetry.points" or "telemetry.fields" or "attribute.fields" or "attribute.watermark.fields"
+                         or "attribute.cache"
                          or "attribute.watermark.batches")
                 source.EnableMeasurementEvents(instrument);
         };
@@ -56,6 +57,9 @@ internal static class SonnetMqProcessingLog
         {
             if (instrument.Name == "rules.lookup.retries")
                 lookupRetries.Add(count);
+            else if (instrument.Name == "attribute.cache" && tags.Length == 1 && tags[0].Key == "kind"
+                && tags[0].Value is string kindName && kindName is "hit" or "miss" or "written")
+                fields.GetOrAdd((instrument.Name, kindName), static _ => new DeliveryCount()).Add(count);
             else if (instrument.Name is "telemetry.fields" or "attribute.watermark.fields" && tags.Length == 0)
                 fields.GetOrAdd((instrument.Name, "total"), static _ => new DeliveryCount()).Add(count);
             else if (instrument.Name == "attribute.watermark.batches" && tags.Length == 1
