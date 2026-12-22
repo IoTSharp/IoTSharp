@@ -275,7 +275,8 @@ namespace IoTSharp.Storage
                         continue;
                     }
 
-                    var writable = ResolveWritableFields(measurement, schema, writableTelemetries, out var skipped, out var schemaChanged, out var conflict);
+                    var writable = ResolveWritableFields(measurement, schema, writableTelemetries, out var skipped, out var schemaChanged,
+                        out var conflict, verifyNewAlias: SonnetDbWriteRecovery.IsEnabled);
                     if (SonnetDbWriteRecovery.IsEnabled && conflict is { VerifySchema: true })
                     {
                         // 缓存可能落后于其他写入者，不能据此隔离一条本可写入的消息。
@@ -721,12 +722,28 @@ namespace IoTSharp.Storage
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromSeconds(60));
             var token = deadline.Token;
-            var collisions = SameMillisecondGroups(messages);
-            if (collisions.Count != 0 && !await VerifyPhysicalGroupsAsync(collisions.Values, token))
-                return false;
             await using var connection = new SndbConnection(_connectionString);
             await connection.OpenAsync(token).ConfigureAwait(false);
-            foreach (var message in messages)
+            var projected = new PlayloadData[messages.Count];
+            for (var i = 0; i < messages.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var schema = TryLoadSchema(connection, GetMeasurement(messages[i].DeviceId));
+                if (schema == null)
+                    return false;
+                try
+                {
+                    projected[i] = ProjectForVerification(messages[i], schema);
+                }
+                catch (InvalidDataException)
+                {
+                    return false;
+                }
+            }
+            var collisions = SameMillisecondGroups(projected);
+            if (collisions.Count != 0 && !await VerifyPhysicalGroupsAsync(collisions.Values, token))
+                return false;
+            foreach (var message in projected)
             {
                 token.ThrowIfCancellationRequested();
                 if (collisions.ContainsKey((message.DeviceId, ToUnixMilliseconds(message.ts))))
@@ -760,15 +777,17 @@ namespace IoTSharp.Storage
             return true;
         }
 
-        /// <summary>启动对账与独立只读审计共用相同的原始字段、设备身份和合法性检查。</summary>
+        /// <summary>按实际提供的非空指标对账。不能用空点、非法字段或转换丢失的值证明写入成功。</summary>
         internal static bool TryGetVerificationFields(PlayloadData message, out List<TelemetryData> values)
         {
             values = [];
             if (message.DeviceId == Guid.Empty || message.ts == default || string.IsNullOrEmpty(message.IngestionKey)
                 || message.MsgBody.ContainsKey(IngestionKeyField) || message.MsgBody.Count is 0 or > 512)
                 return false;
-            values = ToTelemetryData(message);
-            return values.Count == message.MsgBody.Count && !values.Any(v => IsReservedColumnName(v.KeyName));
+            values = ToTelemetryData(message, out var supplied);
+            return supplied > 0 && values.Count == supplied
+                && !message.MsgBody.Keys.Any(name => IsReservedColumnName(name)
+                    || string.Equals(name, IngestionKeyField, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>按写入时的字段类型精确对账。整数写入浮点列须能无损往返，避免用已经舍入的值确认原消息。</summary>
@@ -824,7 +843,8 @@ namespace IoTSharp.Storage
             IReadOnlyList<TelemetryData> telemetries,
             out int skipped,
             out bool schemaChanged,
-            out FieldConflict? conflict)
+            out FieldConflict? conflict,
+            bool verifyNewAlias = false)
         {
             var writable = new List<FieldWrite>(telemetries.Count);
             var seen = new HashSet<string>(telemetries.Count, StringComparer.Ordinal);
@@ -842,7 +862,19 @@ namespace IoTSharp.Storage
                     continue;
                 }
 
-                if (!schema.Fields.TryGetValue(telemetry.KeyName, out var field))
+                var incoming = ToFieldDataType(telemetry.Type);
+                var name = telemetry.KeyName == IngestionKeyField
+                    ? telemetry.KeyName : ResolveFieldName(telemetry.KeyName, incoming, schema);
+                if (name == null || (name != telemetry.KeyName &&
+                    ((verifyNewAlias && !schema.Fields.ContainsKey(name)) || HasExplicitField(telemetries, name))))
+                {
+                    skipped++;
+                    var original = schema.Columns[telemetry.KeyName];
+                    conflict ??= new FieldConflict(telemetry.KeyName, $"type_mismatch:{telemetry.Type}->{original.DataType}", VerifySchema: true);
+                    continue;
+                }
+
+                if (!schema.Fields.TryGetValue(name, out var field))
                 {
                     if (!_autoCreate)
                     {
@@ -850,7 +882,7 @@ namespace IoTSharp.Storage
                         continue;
                     }
 
-                    field = new ColumnInfo(telemetry.KeyName, ColumnRole.Field, ToFieldDataType(telemetry.Type));
+                    field = new ColumnInfo(name, ColumnRole.Field, incoming);
                     schemaChanged = true;
                 }
                 else if (CanPromoteLongFieldToDouble(field, telemetry))
@@ -1377,12 +1409,18 @@ namespace IoTSharp.Storage
 
         /// <summary>转换单条或批量写入的有效测点，保留队列中 JSON 对象和数组的原文。</summary>
         internal static List<TelemetryData> ToTelemetryData(PlayloadData msg)
+            => ToTelemetryData(msg, out _);
+
+        /// <summary>只省略顶层空指标。独立统计非空输入数量，让回执及对账仍能发现转换失败的字段。</summary>
+        internal static List<TelemetryData> ToTelemetryData(PlayloadData msg, out int supplied)
         {
+            supplied = msg.MsgBody.Count;
             var telemetries = new List<TelemetryData>(msg.MsgBody.Count);
             foreach (var item in msg.MsgBody)
             {
-                if (item.Value == null)
+                if (item.Value is null or JsonElement { ValueKind: JsonValueKind.Null })
                 {
+                    supplied--;
                     continue;
                 }
 
@@ -1405,6 +1443,11 @@ namespace IoTSharp.Storage
                     telemetry.FillKVToMe(item);
                 }
 
+                if (telemetry.Type == DataType.String && telemetry.Value_String is { } text && string.IsNullOrWhiteSpace(text))
+                {
+                    supplied--;
+                    continue;
+                }
                 if (HasValue(telemetry))
                 {
                     telemetries.Add(telemetry);

@@ -28,6 +28,7 @@ public sealed partial class SonnetDbComponentInitializationTests
     /// <summary>真实嵌入式 SonnetMQ，模拟原生收件箱 HTTP 入口和逐点回执。只推进连续完成前缀，不隔离或转发未决消息。</summary>
     [Theory]
     [InlineData("confirmed", 3, 3)]
+    [InlineData("sparse-metrics", 3, 3)]
     [InlineData("field-rejected", 1, 1)]
     [InlineData("invalid-json", 1, 1)]
     [InlineData("rule-failed", 0, 1)]
@@ -63,10 +64,17 @@ public sealed partial class SonnetDbComponentInitializationTests
         Assert.True(writer.UsesServerInbox);
         var storage = new RecordingTelemetryStorage();
         var effects = new ConcurrentQueue<Guid>();
-        await using var provider = CreateConsumer(storage, 0, options => options.RunRules = (device, _, kind) =>
+        await using var provider = CreateConsumer(storage, 0, options => options.RunRules = (device, input, kind) =>
         {
             if (kind == EventType.Telemetry)
             {
+                if (scenario == "sparse-metrics")
+                {
+                    var values = Assert.IsAssignableFrom<IDictionary<string, object>>(input);
+                    Assert.DoesNotContain("mem_Total", values.Keys);
+                    Assert.DoesNotContain("mem_UsedRate", values.Keys);
+                    Assert.DoesNotContain("empty", values.Keys);
+                }
                 effects.Enqueue(device);
                 if (scenario == "rule-failed")
                     throw new InvalidOperationException("Rule outcome unknown.");
@@ -76,9 +84,18 @@ public sealed partial class SonnetDbComponentInitializationTests
 
         var client = broker = provider.GetRequiredService<SndbMqClient>();
         var devices = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+        if (scenario == "sparse-metrics")
+            devices[1] = devices[0];
         for (int i = 0; i < devices.Length; i++)
         {
             var message = ReceiptMessage(devices[i], i.ToString(), i == 1 && scenario == "field-rejected" ? "reject" : i);
+            if (scenario == "sparse-metrics")
+            {
+                message.MsgBody["tmp_value"] = i == 1 ? "offline" : 23;
+                message.MsgBody["mem_Total"] = null!;
+                message.MsgBody["mem_UsedRate"] = null!;
+                message.MsgBody["empty"] = "  ";
+            }
             var payload = i == 1 && scenario == "invalid-json" ? "{"u8.ToArray() : JsonSerializer.SerializeToUtf8Bytes(message);
             await client.PublishAsync(topic, payload, new Dictionary<string, string>(), token);
             if (i == 0 && scenario == "pending-recovery")
@@ -90,7 +107,7 @@ public sealed partial class SonnetDbComponentInitializationTests
         }
         Assert.Equal(0, await client.EnsureConsumerGroupAsync(topic, group, token));
         var health = provider.GetRequiredService<HealthCheckService>();
-        if (scenario == "confirmed")
+        if (scenario is "confirmed" or "sparse-metrics")
         {
             await ConsumeAsync(provider, topic, expectedNext, token);
             Assert.Equal(HealthStatus.Healthy, (await health.CheckHealthAsync(check => check.Tags.Contains("ready"), token)).Status);
@@ -124,5 +141,14 @@ public sealed partial class SonnetDbComponentInitializationTests
             Assert.Empty(handler.Posts);
         else
             Assert.Equal(scenario == "invalid-json" ? 1 : 3, Assert.Single(handler.Posts).PointCount);
+        if (scenario == "sparse-metrics")
+        {
+            using var posted = JsonDocument.Parse(Assert.Single(handler.Posts).Payload);
+            var fields = posted.RootElement.GetProperty("points")[1].GetProperty("fields");
+            Assert.Equal("offline", fields.GetProperty("tmp_value_string").GetString());
+            Assert.Equal(1, fields.GetProperty("value").GetDouble());
+            Assert.Equal($"sonnetmq:telemetry:{topic}:1", fields.GetProperty("__iotsharp_ingestion_key").GetString());
+            Assert.Equal(3, fields.EnumerateObject().Count());
+        }
     }
 }

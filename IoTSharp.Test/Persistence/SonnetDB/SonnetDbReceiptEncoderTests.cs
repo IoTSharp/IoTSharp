@@ -125,10 +125,10 @@ public sealed class SonnetDbReceiptEncoderTests
     [Fact]
     public void MultiMeasurement_AccountsForEscapedTableNamesInByteBudget()
     {
-        var messages = new[] { Message(1, "温度"), Message(2, "") };
+        var messages = new[] { Message(1, "温度"), Message(2, "a") };
         IReadOnlyList<SonnetDbPointReceiptBatch> EncodeBatch() =>
             SonnetDbReceiptEncoder.EncodeMulti("db", _ => "测量", Tenant, messages);
-        int available = SonnetDbPointReceiptBatch.MaxPayloadBytes - Assert.Single(EncodeBatch()).Payload.Length;
+        int available = SonnetDbPointReceiptBatch.MaxPayloadBytes - Assert.Single(EncodeBatch()).Payload.Length + 1;
         messages[1].MsgBody["value"] = new string('a', available);
         Assert.Equal(SonnetDbPointReceiptBatch.MaxPayloadBytes, Assert.Single(EncodeBatch()).Payload.Length);
         messages[1].MsgBody["value"] = new string('a', available + 1);
@@ -139,8 +139,8 @@ public sealed class SonnetDbReceiptEncoderTests
     public void ExactByteLimitIncludesEscapingCommaAndEnvelope()
     {
         var first = Message(1, "中\"");
-        var second = Message(2, "");
-        int remaining = SonnetDbPointReceiptBatch.MaxPayloadBytes - Assert.Single(Encode(first, second)).Payload.Length;
+        var second = Message(2, "a");
+        int remaining = SonnetDbPointReceiptBatch.MaxPayloadBytes - Assert.Single(Encode(first, second)).Payload.Length + 1;
         second.MsgBody["value"] = new string('a', remaining);
         Assert.Equal(SonnetDbPointReceiptBatch.MaxPayloadBytes, Assert.Single(Encode(first, second)).Payload.Length);
         second.MsgBody["value"] = new string('a', remaining + 1);
@@ -153,8 +153,8 @@ public sealed class SonnetDbReceiptEncoderTests
     [Fact]
     public void SingleOversizedPointCannotBeSplitAcrossRequests()
     {
-        var message = Message(1, "");
-        int available = SonnetDbPointReceiptBatch.MaxPayloadBytes - Assert.Single(Encode(message)).Payload.Length;
+        var message = Message(1, "b");
+        int available = SonnetDbPointReceiptBatch.MaxPayloadBytes - Assert.Single(Encode(message)).Payload.Length + 1;
         message.MsgBody["value"] = new string('b', available);
         Assert.Equal(SonnetDbPointReceiptBatch.MaxPayloadBytes, Assert.Single(Encode(message)).Payload.Length);
         message.MsgBody["value"] = new string('b', available + 1);
@@ -179,15 +179,97 @@ public sealed class SonnetDbReceiptEncoderTests
         Assert.Equal(Device, error.DeviceId);
     }
 
+    /// <summary>单表和多表回执都只省略空指标，原始消息仍供重试和规则指纹核验。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OmitsNullAndBlankMetricsWithoutChangingSourceOrValidValues(bool multiMeasurement)
+    {
+        var message = Message(42, 0);
+        message.MsgBody["enabled"] = false;
+        message.MsgBody["cpuRate"] = 12.5;
+        using var json = JsonDocument.Parse("""[null, "", " \t", "null"]""");
+        message.MsgBody["mem_Total"] = json.RootElement[0];
+        message.MsgBody["mem_UsedRate"] = null!;
+        message.MsgBody["empty"] = "";
+        message.MsgBody["blank"] = " \r\n";
+        message.MsgBody["jsonEmpty"] = json.RootElement[1];
+        message.MsgBody["jsonBlank"] = json.RootElement[2];
+        message.MsgBody["literal"] = json.RootElement[3];
+
+        var batch = Assert.Single(multiMeasurement
+            ? SonnetDbReceiptEncoder.EncodeMulti("db", _ => "sensor", Tenant, [message])
+            : Encode(message));
+        Assert.Equal(new SonnetDbPointReceiptSource(Tenant, Device, "mq:42", 0), Assert.Single(batch.Sources));
+        using var body = JsonDocument.Parse(batch.Payload);
+        var fields = Assert.Single(body.RootElement.GetProperty("points").EnumerateArray()).GetProperty("fields");
+        Assert.False(fields.TryGetProperty("mem_Total", out _));
+        Assert.False(fields.TryGetProperty("mem_UsedRate", out _));
+        Assert.False(fields.TryGetProperty("empty", out _));
+        Assert.False(fields.TryGetProperty("blank", out _));
+        Assert.False(fields.TryGetProperty("jsonEmpty", out _));
+        Assert.False(fields.TryGetProperty("jsonBlank", out _));
+        Assert.Equal("null", fields.GetProperty("literal").GetString());
+        Assert.Equal(0, fields.GetProperty("value").GetInt32());
+        Assert.False(fields.GetProperty("enabled").GetBoolean());
+        Assert.Equal(12.5, fields.GetProperty("cpuRate").GetDouble());
+        Assert.Equal("mq:42", fields.GetProperty("__iotsharp_ingestion_key").GetString());
+        Assert.Equal(JsonValueKind.Null, Assert.IsType<JsonElement>(message.MsgBody["mem_Total"]).ValueKind);
+        Assert.Null(message.MsgBody["mem_UsedRate"]);
+        Assert.Equal(" \r\n", message.MsgBody["blank"]);
+        Assert.Equal(" \t", Assert.IsType<JsonElement>(message.MsgBody["jsonBlank"]).GetString());
+    }
+
+    [Fact]
+    public void TypeAliasesAreScopedToDeviceAndCannotOverwriteExplicitFields()
+    {
+        var number = Message(1, 23L);
+        var text = Message(2, "offline");
+        var other = Message(3, "ok");
+        other.DeviceId = Guid.NewGuid();
+        var batch = Assert.Single(SonnetDbReceiptEncoder.EncodeMulti("db", id => $"device_{id:N}",
+            Tenant, [number, text, other]));
+        using var json = JsonDocument.Parse(batch.Payload);
+        var points = json.RootElement.GetProperty("points");
+        Assert.Equal(23, points[0].GetProperty("fields").GetProperty("value").GetInt64());
+        Assert.Equal("offline", points[1].GetProperty("fields").GetProperty("value_string").GetString());
+        Assert.Equal("ok", points[2].GetProperty("fields").GetProperty("value").GetString());
+
+        text.MsgBody["value_string"] = "explicit";
+        var error = Assert.Throws<TelemetryFieldConflictException>(() => Encode(number, text));
+        Assert.Equal(1, error.MessageIndex);
+        Assert.Equal("value", error.FieldName);
+    }
+
+    [Fact]
+    public void SameBatch_NumericFieldsUseCompatibleColumnOrStorageTypeSuffix()
+    {
+        var initial = Message(1, "ready");
+        var integer = Message(2, 42L);
+        var fraction = Message(3, 0.25);
+        var batch = Assert.Single(Encode(initial, integer, fraction));
+        using var payload = JsonDocument.Parse(batch.Payload);
+        var points = payload.RootElement.GetProperty("points");
+        Assert.Equal(42L, points[1].GetProperty("fields").GetProperty("value_long").GetInt64());
+        Assert.Equal(0.25, points[2].GetProperty("fields").GetProperty("value_double").GetDouble());
+
+        using var numeric = JsonDocument.Parse(Assert.Single(Encode(integer, fraction)).Payload);
+        Assert.Equal(0.25, numeric.RootElement.GetProperty("points")[1].GetProperty("fields").GetProperty("value").GetDouble());
+    }
+
     [Fact]
     public void RejectsEmptyOrLossyPointsWithoutSilentlyDroppingFields()
     {
         var empty = Message(1, true);
         empty.MsgBody.Clear();
         Assert.Throws<TelemetryFieldConflictException>(() => Encode(empty));
-        var incomplete = Message(2, true);
-        incomplete.MsgBody["missing"] = null!;
-        Assert.Throws<TelemetryFieldConflictException>(() => Encode(incomplete));
+        var allNull = Message(2, null!);
+        using var json = JsonDocument.Parse("null");
+        allNull.MsgBody["mem_Total"] = json.RootElement;
+        var error = Assert.Throws<TelemetryFieldConflictException>(() => Encode(Message(1, true), allNull));
+        Assert.Equal("empty_point", error.Reason);
+        Assert.Equal(1, error.MessageIndex);
+        Assert.Equal("empty_point", Assert.Throws<TelemetryFieldConflictException>(() => Encode(Message(2, " \t"))).Reason);
         Assert.Throws<TelemetryFieldConflictException>(() => Encode(Message(3, double.NaN)));
         Assert.Throws<TelemetryFieldConflictException>(() => Encode(Message(4, double.PositiveInfinity)));
         using var largeInteger = JsonDocument.Parse("9007199254740993");

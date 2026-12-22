@@ -142,6 +142,19 @@ internal static class TelemetryAudit
                 ["DeviceId"], token);
             bindings = rules.Length == 0 ? "NONE" : "PRESENT";
 
+            // 只按列定义推导写入目标，不能在值不符时轮流试探后缀，误认其他指标。
+            stage = "schema";
+            foreach (var device in Enumerable.Range(0, data.Length).GroupBy(i => data[i].DeviceId))
+            {
+                token.ThrowIfCancellationRequested();
+                var schema = await SelectAsync(client, timeseries, $"DESCRIBE MEASUREMENT \"{prefix}_{device.Key:N}\"",
+                    ["column_name", "column_type", "data_type"], token, maxRows: 4096);
+                var project = SonnetDBStorage.CreateVerificationProjection(schema.Select(row =>
+                    (row[0].GetString()!, row[1].GetString()!, row[2].GetString()!)));
+                foreach (var index in device)
+                    data[index] = project(data[index]);
+            }
+
             var collisions = physical ? SonnetDBStorage.SameMillisecondGroups(data) : null;
             if (collisions != null)
             {
@@ -274,12 +287,12 @@ internal static class TelemetryAudit
         return true;
     }
 
-    /// <summary>仅接受完整的 SELECT 返回流，拒绝截断、附加结果和缺失尾帧。</summary>
+    /// <summary>仅接受完整且有界的只读结果流，拒绝截断、附加结果和缺失尾帧。</summary>
     private static async Task<JsonElement[][]> SelectAsync(HttpClient client, string path, string sql,
-        string[] columns, CancellationToken token)
+        string[] columns, CancellationToken token, int maxRows = 2)
     {
-        var lines = (await PostAsync(client, path, new { sql }, token)).Split('\n', 5, StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length is < 2 or > 4)
+        var lines = (await PostAsync(client, path, new { sql }, token)).Split('\n', maxRows + 3, StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length < 2 || lines.Length > maxRows + 2)
             throw new InvalidDataException();
         using var meta = JsonDocument.Parse(lines[0]);
         using var end = JsonDocument.Parse(lines[^1]);

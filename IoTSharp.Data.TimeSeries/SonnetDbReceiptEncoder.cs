@@ -16,22 +16,22 @@ internal static class SonnetDbReceiptEncoder
     /// 编码过程不写库，字段异常下标相对于传入的设备消息列表，不能单凭下标确认前缀。
     /// </summary>
     internal static IReadOnlyList<SonnetDbPointReceiptBatch> Encode(string database, string measurement,
-        Guid tenantId, IReadOnlyList<PlayloadData> messages)
+        Guid tenantId, IReadOnlyList<PlayloadData> messages, SonnetDBStorage? storage = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(measurement);
-        return EncodeCore(database, measurement, null, tenantId, messages);
+        return EncodeCore(database, measurement, null, tenantId, messages, storage);
     }
 
     /// <summary>保留同一租户下的消息顺序，由设备映射指定每点目标。批次仅按点数和实际字节数拆分。</summary>
     internal static IReadOnlyList<SonnetDbPointReceiptBatch> EncodeMulti(string database,
-        Func<Guid, string> measurement, Guid tenantId, IReadOnlyList<PlayloadData> messages)
+        Func<Guid, string> measurement, Guid tenantId, IReadOnlyList<PlayloadData> messages, SonnetDBStorage? storage = null)
     {
         ArgumentNullException.ThrowIfNull(measurement);
-        return EncodeCore(database, null, measurement, tenantId, messages);
+        return EncodeCore(database, null, measurement, tenantId, messages, storage);
     }
 
     private static IReadOnlyList<SonnetDbPointReceiptBatch> EncodeCore(string database, string? measurement,
-        Func<Guid, string>? resolve, Guid tenantId, IReadOnlyList<PlayloadData> messages)
+        Func<Guid, string>? resolve, Guid tenantId, IReadOnlyList<PlayloadData> messages, SonnetDBStorage? storage)
     {
         ArgumentNullException.ThrowIfNull(messages);
         ArgumentException.ThrowIfNullOrWhiteSpace(database);
@@ -44,6 +44,7 @@ internal static class SonnetDbReceiptEncoder
         var batches = new List<SonnetDbPointReceiptBatch>();
         var payload = new ArrayBufferWriter<byte>();
         var point = new ArrayBufferWriter<byte>();
+        using var mapping = new SonnetDBStorage.ReceiptFieldMap(storage);
         using var writer = new Utf8JsonWriter(point);
         payload.Write(Prefix);
         for (int index = 0; index < messages.Count; index++)
@@ -56,7 +57,7 @@ internal static class SonnetDbReceiptEncoder
 
             point.Clear();
             writer.Reset(point);
-            WritePoint(writer, message, index, resolve?.Invoke(message.DeviceId));
+            WritePoint(writer, message, index, resolve?.Invoke(message.DeviceId), mapping);
             writer.Flush();
             if (point.WrittenCount > SonnetDbPointReceiptBatch.MaxPayloadBytes - Prefix.Length - Suffix.Length)
                 throw new TelemetryFieldConflictException(index, message.DeviceId, "fields", "point_too_large");
@@ -84,8 +85,9 @@ internal static class SonnetDbReceiptEncoder
         }
     }
 
-    /// <summary>复用 SQL 写入的遥测类型映射，拒绝任何会导致消息部分落库的字段。</summary>
-    private static void WritePoint(Utf8JsonWriter writer, PlayloadData message, int index, string? measurement)
+    /// <summary>省略未上报值，在生成原批次摘要前确定物理列名。非空值必须全部可编码。</summary>
+    private static void WritePoint(Utf8JsonWriter writer, PlayloadData message, int index, string? measurement,
+        SonnetDBStorage.ReceiptFieldMap mapping)
     {
         var timestamp = SonnetDBStorage.ToUnixMilliseconds(message.ts);
         if (timestamp < 0)
@@ -102,7 +104,7 @@ internal static class SonnetDbReceiptEncoder
                 throw Conflict(name, "reserved_field");
             if (string.IsNullOrWhiteSpace(name) || name.AsSpan().IndexOfAny(",=\n\r\t\"") >= 0)
                 throw Conflict(name, "invalid_field_name");
-            if (value is null or JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+            if (value is JsonElement { ValueKind: JsonValueKind.Undefined })
                 throw Conflict(name, "missing_value");
             // 现有 JSON 数字按 Double 映射，不可把超出其精度的整数悄悄写成另一个值。
             if (value is JsonElement { ValueKind: JsonValueKind.Number } number)
@@ -118,16 +120,20 @@ internal static class SonnetDbReceiptEncoder
         }
 
         List<TelemetryData> fields;
+        int supplied;
         try
         {
-            fields = SonnetDBStorage.ToTelemetryData(message);
+            fields = SonnetDBStorage.ToTelemetryData(message, out supplied);
         }
         catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException or JsonException)
         {
             throw Conflict("fields", "unsupported_value");
         }
-        if (fields.Count != message.MsgBody.Count)
+        if (supplied == 0)
+            throw Conflict("fields", "empty_point");
+        if (fields.Count != supplied)
             throw Conflict("fields", "unsupported_value");
+        mapping.Apply(message, fields, index);
         fields.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.KeyName, right.KeyName));
         writer.WriteStartObject();
         if (measurement is not null)

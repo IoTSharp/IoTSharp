@@ -393,13 +393,16 @@ namespace IoTSharp.EventBus
         private Task RunStoredTelemetryRulesAsync(PlayloadData msg)
             => RunStoredTelemetryRulesAsync(msg, null);
 
-        /// <summary>按原消息生成两种规则输入，回执消费时两者共用同一来源和处理器快照。</summary>
+        /// <summary>按原指标名生成两种规则输入，SonnetDB 省略的空字符串也不派发给规则。</summary>
         private Task RunStoredTelemetryRulesAsync(PlayloadData msg, EventBusOption.RunRulesEventHander? run)
         {
             var values = msg.ToDictionary();
             var rows = new List<TelemetryDataDto>(values.Count);
+            var skipBlank = _receiptWriter != null || _storage is SonnetDBStorage;
             foreach (var pair in values)
             {
+                if (skipBlank && pair.Value is string text && string.IsNullOrWhiteSpace(text))
+                    continue;
                 var point = new TelemetryData { DateTime = msg.ts, DeviceId = msg.DeviceId, KeyName = pair.Key, DataSide = msg.DataSide };
                 point.FillKVToMe(pair);
                 rows.Add(new TelemetryDataDto { DateTime = point.DateTime, DataType = point.Type, KeyName = point.KeyName, Value = point.ToObject() });

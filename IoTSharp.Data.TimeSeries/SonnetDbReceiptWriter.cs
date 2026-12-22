@@ -32,6 +32,8 @@ public sealed class SonnetDbReceiptWriter : IDisposable
     private readonly SonnetDbRuleLedger? _rules;
     private readonly IDisposable? _journalLease;
     private readonly SonnetDbConsumerInbox? _inbox;
+    /// <summary>与当前回执目标配套的只读列定义，避免拆批重投时用首条消息猜测既有类型。</summary>
+    internal SonnetDBStorage? SchemaSource { get; init; }
 
     internal bool UsesServerInbox => _inbox != null;
 
@@ -66,8 +68,10 @@ public sealed class SonnetDbReceiptWriter : IDisposable
 
     /// <summary>单消费组窗口串行登记，避免不同租户竞相修改同一版本。</summary>
     internal static SonnetDbReceiptWriter CreateWithInbox(HttpClient client, string database, Func<Guid, string> measurement,
-        Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants, string connectionString)
-        => new(client, database, measurement, tenants, new SonnetDbConsumerInbox(connectionString, database));
+        Func<Guid[], CancellationToken, Task<Dictionary<Guid, Guid?>>> tenants, string connectionString,
+        SonnetDBStorage? schemaSource = null)
+        => new(client, database, measurement, tenants, new SonnetDbConsumerInbox(connectionString, database))
+        { SchemaSource = schemaSource };
 
     /// <summary>保留已发布的单设备写入构造入口。</summary>
     public SonnetDbReceiptWriter(HttpClient client, string database, Func<Guid, string> measurement, string journalPath,
@@ -100,8 +104,9 @@ public sealed class SonnetDbReceiptWriter : IDisposable
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
             if (inboxConnection != null)
                 return CreateWithInbox(http, db, storage.GetMeasurement,
-                    (devices, ct) => ResolveTenantsAsync(scopes, devices, true, ct), inboxConnection);
-            return new(http, db, storage.GetMeasurement, path!, scopes, realtime, backfill, multiMeasurement, compactAcknowledged);
+                    (devices, ct) => ResolveTenantsAsync(scopes, devices, true, ct), inboxConnection, storage);
+            return new(http, db, storage.GetMeasurement, path!, scopes, realtime, backfill, multiMeasurement, compactAcknowledged)
+            { SchemaSource = storage };
         }
         catch
         {
@@ -207,8 +212,8 @@ public sealed class SonnetDbReceiptWriter : IDisposable
             {
                 using var timing = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.ReceiptEncode);
                 return table is null
-                    ? SonnetDbReceiptEncoder.EncodeMulti(database, id => targets[id], tenant, input)
-                    : SonnetDbReceiptEncoder.Encode(database, table, tenant, input);
+                    ? SonnetDbReceiptEncoder.EncodeMulti(database, id => targets[id], tenant, input, SchemaSource)
+                    : SonnetDbReceiptEncoder.Encode(database, table, tenant, input, SchemaSource);
             }
             IReadOnlyList<SonnetDbPointReceiptBatch> batches;
             try

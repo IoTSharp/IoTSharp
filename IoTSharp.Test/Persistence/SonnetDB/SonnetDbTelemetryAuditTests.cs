@@ -33,6 +33,7 @@ public sealed class SonnetDbTelemetryAuditTests
     /// <summary>覆盖只读成功、游标变化、缺点、截断、凭据泄露和绑定，所有请求均由内存端点接收。</summary>
     [Theory]
     [InlineData("ok", 0, 2, "complete", "NONE")]
+    [InlineData("suffix", 0, 2, "complete", "NONE")]
     [InlineData("gap", 1, 0, "browse", "UNKNOWN")]
     [InlineData("cursor", 1, 0, "stats", "UNKNOWN")]
     [InlineData("moved", 1, 2, "recheck", "NONE")]
@@ -58,8 +59,8 @@ public sealed class SonnetDbTelemetryAuditTests
         Assert.Equal(bindings, root.GetProperty("currentBindings").GetString());
         Assert.Equal("UNKNOWN", root.GetProperty("historicalRuleEffects").GetString());
         Assert.True(endpoint.ReadOnly);
-        if (mode == "ok")
-            Assert.Equal(6, endpoint.Calls);
+        if (mode is "ok" or "suffix")
+            Assert.Equal(7, endpoint.Calls);
     }
 
     /// <summary>获取积压量只需要 MQ 读权限，缺少消费组或指向已裁剪消息时不能给出追平结论。</summary>
@@ -156,13 +157,25 @@ public sealed class SonnetDbTelemetryAuditTests
                     topic = Topic, offset, timestampUtc = DateTimeOffset.UnixEpoch, headers = new { },
                     payload = JsonSerializer.SerializeToUtf8Bytes(new
                     {
-                        ts = DateTime.UnixEpoch.AddSeconds(1), DeviceId = Device, MsgBody = new { temperature = 23.5 }
+                        ts = DateTime.UnixEpoch.AddSeconds(1), DeviceId = Device,
+                        MsgBody = new { temperature = mode == "suffix" ? (object)"offline" : 23.5, mem_Total = (object?)null, empty = " " }
                     })
                 });
                 return Response(JsonSerializer.Serialize(new { messages }));
             }
 
             var sql = body.RootElement.GetProperty("sql").GetString()!;
+            if (sql == $"DESCRIBE MEASUREMENT \"TelemetryData_{Device:N}\"")
+            {
+                ReadOnly &= path == "/v1/db/points/sql";
+                return Response("""
+                    {"type":"meta","columns":["column_name","column_type","data_type"]}
+                    ["temperature","field","float64"]
+                    ["temperature_string","field","string"]
+                    ["__iotsharp_ingestion_key","field","string"]
+                    {"type":"end","rowCount":3,"recordsAffected":-1}
+                    """);
+            }
             ReadOnly &= sql.StartsWith("SELECT ", StringComparison.Ordinal) && !sql.Contains(';');
             string End(int count) => JsonSerializer.Serialize(new { type = "end", rowCount = count, recordsAffected = -1 });
             if (path == "/v1/db/platform/sql")
@@ -172,6 +185,14 @@ public sealed class SonnetDbTelemetryAuditTests
                     (mode == "binding" ? $"[\"{Device}\"]\n" + End(1) : End(0)));
             }
             ReadOnly &= path == "/v1/db/points/sql";
+            if (mode == "suffix")
+            {
+                ReadOnly &= sql.Contains("\"temperature_string\"") && !sql.Contains("\"temperature\"")
+                    && !sql.Contains("mem_Total") && !sql.Contains("empty");
+                var id = $"sonnetmq:telemetry:{Topic}:{(sql.Contains($"{Topic}:41'") ? 41 : 42)}";
+                return Response("{\"type\":\"meta\",\"columns\":[\"time\",\"__iotsharp_ingestion_key\",\"temperature_string\"]}\n"
+                    + $"[1000,\"{id}\",\"offline\"]\n" + End(1));
+            }
             if (!sql.Contains("\"temperature\""))
             {
                 string marker = $"sonnetmq:telemetry:{Topic}:42";

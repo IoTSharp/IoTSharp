@@ -281,9 +281,19 @@ public sealed partial class SonnetDbComponentInitializationTests
         using var recovery = SonnetDbWriteRecovery.Enable(timeout.Token);
         var handler = new ReceiptHandler { RejectValue = "reject", UnknownPost = unknown };
         using var client = new HttpClient(handler) { BaseAddress = new Uri("http://receipts.test/") };
-        using var writer = NewReceiptWriter(client, Path.Combine(_root, "prefix.db"), Guid.NewGuid());
         var a = Guid.NewGuid();
         var messages = new[] { ReceiptMessage(a, "1", 1), ReceiptMessage(a, "2", "reject"), ReceiptMessage(a, "3", 3) };
+        // 拆批后只有第二条被重拉，仍按真实数值列映射到 value_string，复用此前的拒绝回执。
+        var settings = new AppSettings
+        {
+            ConnectionStrings = new() { ["TelemetryStorage"] = $"Data Source={Path.Combine(_root, "prefix-types")}" }
+        };
+        var schema = new SonnetDBStorage(NullLogger<SonnetDBStorage>.Instance, Options.Create(settings));
+        Assert.True((await schema.StoreTelemetryAsync(ReceiptMessage(a, "seed", 1))).result);
+        var tenant = Guid.NewGuid();
+        using var writer = new SonnetDbReceiptWriter(client, "telemetry", schema.GetMeasurement,
+            Path.Combine(_root, "prefix.db"), (ids, _) => Task.FromResult(ids.ToDictionary(id => id, _ => (Guid?)tenant)),
+            realtimeConcurrency: 1, backfillConcurrency: 1) { SchemaSource = schema };
         var observed = new List<PlayloadData>();
         await using var provider = CreateConsumer(new RecordingTelemetryStorage(), 0, options =>
         {
@@ -310,6 +320,7 @@ public sealed partial class SonnetDbComponentInitializationTests
             var head = await Assert.ThrowsAsync<TelemetryFieldConflictException>(() => subscriber.StoreTelemetryData(messages[1]));
             Assert.True(head.PrefixCompleted);
             Assert.Equal(0, head.MessageIndex);
+            Assert.Equal("point_rejected", head.Reason);
             Assert.Same(messages[0], Assert.Single(observed));
         }
         Assert.Single(handler.Posts);

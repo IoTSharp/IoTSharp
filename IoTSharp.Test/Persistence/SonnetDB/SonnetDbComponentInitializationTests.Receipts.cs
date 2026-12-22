@@ -136,9 +136,10 @@ public sealed partial class SonnetDbComponentInitializationTests
             {
                 if (index != 0)
                     items.Append(',');
+                var fields = point.GetProperty("fields");
                 bool reject = RejectValue is not null
-                    && point.GetProperty("fields").GetProperty("value").ValueKind == JsonValueKind.String
-                    && point.GetProperty("fields").GetProperty("value").GetString() == RejectValue;
+                    && (fields.TryGetProperty("value_string", out var value) || fields.TryGetProperty("value", out value))
+                    && value.ValueKind == JsonValueKind.String && value.GetString() == RejectValue;
                 items.Append(reject
                     ? $$"""{"index":{{index}},"status":"failed","errorCode":"point_rejected"}"""
                     : $$"""{"index":{{index}},"status":"confirmed"}""");

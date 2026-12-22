@@ -92,8 +92,9 @@ public sealed class SonnetDBStorageTests : IDisposable
         const string describe = """
             {"type":"meta","columns":["column_name","column_type","data_type"]}
             ["temperature","field","FLOAT"]
+            ["temperature_string","field","FLOAT"]
             ["humidity","field","INT"]
-            {"type":"end","rowCount":2,"recordsAffected":-1}
+            {"type":"end","rowCount":3,"recordsAffected":-1}
             """;
         const string written = """
             {"type":"end","rowCount":0,"recordsAffected":1}
@@ -530,7 +531,7 @@ public sealed class SonnetDBStorageTests : IDisposable
         }
     }
 
-    /// <summary>输入字段与现有列类型冲突时，只提交冲突消息之前的完整前缀。</summary>
+    /// <summary>原列和字符串后缀列均为数值时，只提交冲突消息之前的完整前缀。</summary>
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -540,7 +541,8 @@ public sealed class SonnetDBStorageTests : IDisposable
         var storage = CreateStorage("TelemetryData");
         var deviceId = Guid.NewGuid();
         var timestamp = new DateTime(2026, 12, 14, 1, 0, 0, DateTimeKind.Utc);
-        var seed = await storage.StoreTelemetryAsync(CreatePayload(deviceId, timestamp.AddSeconds(-1), new() { ["temperature"] = 20.5 }));
+        var seed = await storage.StoreTelemetryAsync(CreatePayload(deviceId, timestamp.AddSeconds(-1),
+            new() { ["temperature"] = 20.5, ["temperature_string"] = 10.0 }));
         Assert.True(seed.result);
         PlayloadData[] messages =
         [
@@ -597,9 +599,88 @@ public sealed class SonnetDBStorageTests : IDisposable
         Assert.All(ruleValues, pair => Assert.Equal(pair.Value, stored[pair.Key]));
     }
 
-    /// <summary>嵌套字段与既有数值列不兼容时，精确标识冲突，不能仅写入同条消息的其他字段。</summary>
+    /// <summary>已有整数测点收到有效字符串时复用后缀列。空值不覆盖历史值，同条消息的零和布尔值正常写入。</summary>
     [Fact]
-    public async Task StoreTelemetryBatch_QueuedObjectInNumericColumn_RejectsWholeMessage()
+    public async Task StoreTelemetry_TypeSuffix_ReusesStringColumnAndIgnoresMissingValues()
+    {
+        var storage = CreateStorage("TelemetryData");
+        var device = Guid.NewGuid();
+        var time = new DateTime(2026, 12, 17, 1, 0, 0, DateTimeKind.Utc);
+        var seed = await storage.StoreTelemetryAsync(CreatePayload(device, time, new() { ["tmp_value"] = 23L }));
+        Assert.True(seed.result);
+
+        var text = CreatePayload(device, time.AddSeconds(1), new() { ["tmp_value"] = "offline" });
+        Assert.True((await storage.StoreTelemetryAsync(text)).result);
+        Assert.Equal("offline", Assert.Single(await storage.GetTelemetryLatest(device, "tmp_value_string")).Value);
+        Assert.Equal("offline", text.MsgBody["tmp_value"]);
+
+        var mixed = JsonSerializer.Deserialize<Dictionary<string, object>>(
+            """{"tmp_value":"online","mem_Total":null,"mem_UsedRate":null,"enabled":false,"count":0}""")!;
+        using var recovery = SonnetDbWriteRecovery.Enable();
+        var report = await storage.StoreTelemetryBatchAsync(new[]
+        {
+            CreatePayload(device, time.AddSeconds(2), mixed),
+            CreatePayload(device, time.AddSeconds(3), new() { ["tmp_value"] = "", ["enabled"] = true }),
+            CreatePayload(device, time.AddSeconds(4), new() { ["tmp_value"] = " \t", ["enabled"] = false }),
+            CreatePayload(device, time.AddSeconds(5), new() { ["tmp_value"] = null!, ["extra"] = 0L })
+        });
+
+        Assert.True(report.IsComplete);
+        Assert.Equal(4, report.WrittenRows);
+        Assert.Equal(6, report.TelemetryValueCount);
+        Assert.Equal(0, report.SkippedTelemetryValueCount);
+        var latest = (await storage.GetTelemetryLatest(device)).ToDictionary(row => row.KeyName);
+        Assert.Equal(5, latest.Count);
+        Assert.Equal(23L, latest["tmp_value"].Value);
+        Assert.Equal(time, latest["tmp_value"].DateTime);
+        Assert.Equal("online", latest["tmp_value_string"].Value);
+        Assert.Equal(time.AddSeconds(2), latest["tmp_value_string"].DateTime);
+        Assert.Equal(0.0, latest["count"].Value);
+        Assert.False(Assert.IsType<bool>(latest["enabled"].Value));
+        Assert.Equal(0L, latest["extra"].Value);
+    }
+
+    /// <summary>模拟进程重启后首次读表，确认单表和多表按同一规则写入，原消息仍可用于核验。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReceiptEncoding_UsesExistingTypesAndVerifiesStoredSuffix(bool multi)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var device = Guid.NewGuid();
+        var tenant = Guid.NewGuid();
+        var time = new DateTime(2026, 12, 17, 7, 0, 0, DateTimeKind.Utc);
+        var seed = CreatePayload(device, time, new() { ["tmp_value"] = 23L, ["status"] = "online" });
+        Assert.True((await CreateStorage("TelemetryData").StoreTelemetryAsync(seed)).result);
+        var message = CreatePayload(device, time.AddSeconds(1), new()
+        {
+            ["tmp_value"] = "offline", ["tmp_value_string"] = null!, ["status"] = false,
+            ["mem_Total"] = null!, ["mem_UsedRate"] = " "
+        });
+        message.IngestionKey = "sonnetmq:telemetry:test:2148489204";
+        var storage = CreateStorage("TelemetryData");
+        SonnetDbPointReceiptBatch Encode() => Assert.Single(multi
+            ? SonnetDbReceiptEncoder.EncodeMulti("db", storage.GetMeasurement, tenant, [message], storage)
+            : SonnetDbReceiptEncoder.Encode("db", storage.GetMeasurement(device), tenant, [message], storage));
+
+        var encoded = Encode();
+        using var body = JsonDocument.Parse(encoded.Payload);
+        var fields = body.RootElement.GetProperty("points")[0].GetProperty("fields");
+        Assert.Equal(3, fields.EnumerateObject().Count());
+        Assert.Equal("offline", fields.GetProperty("tmp_value_string").GetString());
+        Assert.False(fields.GetProperty("status_boolean").GetBoolean());
+        Assert.Equal(message.IngestionKey, fields.GetProperty("__iotsharp_ingestion_key").GetString());
+        Assert.True((await storage.StoreTelemetryAsync(message)).result);
+        Assert.Equal(encoded.PayloadSha256, Encode().PayloadSha256);
+        Assert.True(await storage.VerifyStoredBatchAsync([message], deadline.Token));
+        Assert.Null(message.MsgBody["tmp_value_string"]);
+        message.MsgBody["tmp_value"] = "different";
+        Assert.False(await storage.VerifyStoredBatchAsync([message], deadline.Token));
+    }
+
+    /// <summary>嵌套字段与数值列不兼容时，保留原数值和嵌套 JSON 原文，同时写入同一消息的其他字段。</summary>
+    [Fact]
+    public async Task StoreTelemetryBatch_QueuedObjectInNumericColumn_WritesRawJsonToStringColumn()
     {
         var storage = CreateStorage("TelemetryData");
         var device = Guid.NewGuid();
@@ -610,14 +691,17 @@ public sealed class SonnetDBStorageTests : IDisposable
         var conflict = CreatePayload(device, timestamp.AddSeconds(1), body);
         conflict.IngestionKey = "sonnetmq:telemetry:test:24";
         using var recovery = SonnetDbWriteRecovery.Enable();
-        var error = await Assert.ThrowsAsync<TelemetryFieldConflictException>(
-            () => storage.StoreTelemetryBatchAsync(new[] { first, conflict }));
+        var report = await storage.StoreTelemetryBatchAsync(new[] { first, conflict });
 
-        Assert.Equal(1, error.MessageIndex);
-        Assert.Equal("status", error.FieldName);
-        var latest = await storage.GetTelemetryLatest(device, "status,temperature");
-        Assert.Equal(2, latest.Count);
-        Assert.All(latest, point => Assert.Equal(timestamp, point.DateTime));
+        Assert.True(report.IsComplete);
+        Assert.Equal(2, report.WrittenRows);
+        var latest = (await storage.GetTelemetryLatest(device, "status,status_string,temperature"))
+            .ToDictionary(row => row.KeyName);
+        Assert.Equal(2.0, latest["status"].Value);
+        Assert.Equal(timestamp, latest["status"].DateTime);
+        Assert.Equal("""{"code":2}""", latest["status_string"].Value);
+        Assert.Equal(21.5, latest["temperature"].Value);
+        Assert.Equal(conflict.ts, latest["temperature"].DateTime);
     }
 
     /// <summary>保留字段不能充当设备数据，尤其不能让第一条消息以非字符串类型创建内部摄取键。</summary>

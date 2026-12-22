@@ -236,8 +236,9 @@ public sealed partial class SonnetDbComponentInitializationTests : IDisposable
             ts = start.AddMilliseconds(index),
             MsgBody = new Dictionary<string, object> { ["readerStatus"] = index == badIndex ? "offline" : 1.5 }
         };
-        // 先建好数值列，让冲突出现在批首时也能复现。
+        // 原列和后缀列都已是数值，字符串不能覆盖任一列，仍需精确隔离。
         var seed = Payload(badIndex % devices.Length - devices.Length);
+        seed.MsgBody["readerStatus_string"] = 1.5;
         Assert.True((await storage.StoreTelemetryAsync(seed)).result);
         byte[]? badPayload = null;
         for (var index = 0; index < size; index++)
