@@ -124,7 +124,7 @@ namespace IoTSharp.Storage
         public Task<(bool result, List<TelemetryData> telemetries)> StoreTelemetryAsync(PlayloadData msg)
         {
             var telemetries = ToTelemetryData(msg);
-            if (telemetries.Count == 0)
+            if (telemetries.Count == 0 && !ShouldWriteMarkerOnly(msg))
             {
                 return Task.FromResult((true, telemetries));
             }
@@ -243,7 +243,7 @@ namespace IoTSharp.Storage
                     var telemetries = ToTelemetryData(message);
                     collected?.AddRange(telemetries);
                     totalTelemetryValues += telemetries.Count;
-                    if (telemetries.Count == 0)
+                    if (telemetries.Count == 0 && !ShouldWriteMarkerOnly(message))
                     {
                         continue;
                     }
@@ -692,6 +692,32 @@ namespace IoTSharp.Storage
                 .ToList();
         }
 
+        /// <summary>仅接受空对象或显式缺值的指标。非法字段名、保留名和无法转换的值不能当作空消息。</summary>
+        internal static bool HasOnlyEmptyMetrics(PlayloadData message)
+        {
+            if (message.MsgBody == null)
+                return false;
+            foreach (var (name, value) in message.MsgBody)
+            {
+                if (value switch
+                {
+                    null or JsonElement { ValueKind: JsonValueKind.Null } => false,
+                    string text => !string.IsNullOrWhiteSpace(text),
+                    JsonElement { ValueKind: JsonValueKind.String } element => !string.IsNullOrWhiteSpace(element.GetString()),
+                    _ => true
+                })
+                    return false;
+                if (IsReservedColumnName(name) || string.Equals(name, IngestionKeyField, StringComparison.OrdinalIgnoreCase)
+                    || string.IsNullOrWhiteSpace(name) || name.AsSpan().IndexOfAny(",=\n\r\t\"") >= 0)
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>仅带稳定身份的队列消息可以单独写入系统摄取键。</summary>
+        private bool ShouldWriteMarkerOnly(PlayloadData message)
+            => _autoCreate && !string.IsNullOrWhiteSpace(message.IngestionKey) && HasOnlyEmptyMetrics(message);
+
         private List<TelemetryData> AddIngestionMarker(PlayloadData message, List<TelemetryData> telemetries)
         {
             if (!_autoCreate || string.IsNullOrWhiteSpace(message.IngestionKey))
@@ -752,8 +778,8 @@ namespace IoTSharp.Storage
                     return false;
                 var timestamp = ToUnixMilliseconds(message.ts);
                 using var command = connection.CreateCommand();
-                var projection = string.Join(", ", values.Select(v => QuoteIdentifier(v.KeyName)));
-                command.CommandText = $"SELECT time, {QuoteIdentifier(IngestionKeyField)}, {projection} FROM {QuoteIdentifier(GetMeasurement(message.DeviceId))} "
+                var projection = string.Join(", ", values.Select(v => v.KeyName).Prepend(IngestionKeyField).Select(QuoteIdentifier));
+                command.CommandText = $"SELECT time, {projection} FROM {QuoteIdentifier(GetMeasurement(message.DeviceId))} "
                     + $"WHERE time >= @begin AND time < @end AND {QuoteIdentifier(IngestionKeyField)} = @key LIMIT 2";
                 command.Parameters.AddWithValue("@begin", timestamp);
                 command.Parameters.AddWithValue("@end", timestamp + 1);
@@ -777,15 +803,15 @@ namespace IoTSharp.Storage
             return true;
         }
 
-        /// <summary>按实际提供的非空指标对账。不能用空点、非法字段或转换丢失的值证明写入成功。</summary>
+        /// <summary>按实际非空指标对账。全空消息也必须核实原时间和摄取键，不能放过非法字段或转换失败。</summary>
         internal static bool TryGetVerificationFields(PlayloadData message, out List<TelemetryData> values)
         {
             values = [];
             if (message.DeviceId == Guid.Empty || message.ts == default || string.IsNullOrEmpty(message.IngestionKey)
-                || message.MsgBody.ContainsKey(IngestionKeyField) || message.MsgBody.Count is 0 or > 512)
+                || message.MsgBody is null or { Count: > 512 } || message.MsgBody.ContainsKey(IngestionKeyField))
                 return false;
             values = ToTelemetryData(message, out var supplied);
-            return supplied > 0 && values.Count == supplied
+            return values.Count == supplied && (supplied > 0 || HasOnlyEmptyMetrics(message))
                 && !message.MsgBody.Keys.Any(name => IsReservedColumnName(name)
                     || string.Equals(name, IngestionKeyField, StringComparison.OrdinalIgnoreCase));
         }

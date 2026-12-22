@@ -92,7 +92,7 @@ internal static class SonnetDbReceiptEncoder
         var timestamp = SonnetDBStorage.ToUnixMilliseconds(message.ts);
         if (timestamp < 0)
             throw Conflict("time", "invalid_timestamp");
-        if (message.MsgBody is not { Count: > 0 })
+        if (message.MsgBody is null)
             throw Conflict("fields", "empty_point");
         var names = measurement != null && message.MsgBody.Count > 1 ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
         foreach (var (name, value) in message.MsgBody)
@@ -129,11 +129,11 @@ internal static class SonnetDbReceiptEncoder
         {
             throw Conflict("fields", "unsupported_value");
         }
-        if (supplied == 0)
-            throw Conflict("fields", "empty_point");
-        if (fields.Count != supplied)
+        if (fields.Count != supplied || (supplied == 0 && !SonnetDBStorage.HasOnlyEmptyMetrics(message)))
             throw Conflict("fields", "unsupported_value");
-        mapping.Apply(message, fields, index);
+        // 全空消息仍占原有顺序中的一个点，只有系统摄取键，不产生业务字段。
+        if (fields.Count != 0)
+            mapping.Apply(message, fields, index);
         fields.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.KeyName, right.KeyName));
         writer.WriteStartObject();
         if (measurement is not null)

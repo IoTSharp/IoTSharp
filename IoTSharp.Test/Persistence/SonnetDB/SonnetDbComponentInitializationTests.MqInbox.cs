@@ -29,6 +29,9 @@ public sealed partial class SonnetDbComponentInitializationTests
     [Theory]
     [InlineData("confirmed", 3, 3)]
     [InlineData("sparse-metrics", 3, 3)]
+    [InlineData("marker-prefix", 3, 1)]
+    [InlineData("all-markers", 3, 0)]
+    [InlineData("skip-rejected", 0, 0)]
     [InlineData("field-rejected", 1, 1)]
     [InlineData("invalid-json", 1, 1)]
     [InlineData("rule-failed", 0, 1)]
@@ -42,6 +45,7 @@ public sealed partial class SonnetDbComponentInitializationTests
         var token = timeout.Token;
         var tenant = Guid.NewGuid();
         var handler = new ReceiptHandler { RejectValue = "reject" };
+        var skipped = new ConcurrentQueue<long>();
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var api = builder.Build();
@@ -50,6 +54,17 @@ public sealed partial class SonnetDbComponentInitializationTests
         {
             Assert.Equal(group, command.GetProperty("consumerGroup").GetString());
             var action = command.GetProperty("action").GetString();
+            if (action == "decide")
+            {
+                foreach (var decision in command.GetProperty("decisions").EnumerateArray())
+                {
+                    if (decision.GetProperty("status").GetString() != "skipped")
+                        continue;
+                    if (scenario == "skip-rejected")
+                        return Results.Conflict();
+                    skipped.Enqueue(decision.GetProperty("offset").GetInt64());
+                }
+            }
             long nextOffset = action == "ack"
                 ? await broker!.AckAsync(topic, group, command.GetProperty("offset").GetInt64(), ct)
                 : scenario == "wrong-start" ? 1 : 0;
@@ -86,9 +101,14 @@ public sealed partial class SonnetDbComponentInitializationTests
         var devices = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
         if (scenario == "sparse-metrics")
             devices[1] = devices[0];
+        int markers = scenario switch { "marker-prefix" => 2, "all-markers" or "skip-rejected" => 3, _ => 0 };
+        if (markers != 0)
+            devices[1] = devices[2] = devices[0];
         for (int i = 0; i < devices.Length; i++)
         {
             var message = ReceiptMessage(devices[i], i.ToString(), i == 1 && scenario == "field-rejected" ? "reject" : i);
+            if (i < markers)
+                message.MsgBody = new() { ["QRPayDevice_Message"] = i == 0 ? "" : null! };
             if (scenario == "sparse-metrics")
             {
                 message.MsgBody["tmp_value"] = i == 1 ? "offline" : 23;
@@ -107,7 +127,7 @@ public sealed partial class SonnetDbComponentInitializationTests
         }
         Assert.Equal(0, await client.EnsureConsumerGroupAsync(topic, group, token));
         var health = provider.GetRequiredService<HealthCheckService>();
-        if (scenario is "confirmed" or "sparse-metrics")
+        if (scenario is "confirmed" or "sparse-metrics" or "marker-prefix" or "all-markers")
         {
             await ConsumeAsync(provider, topic, expectedNext, token);
             Assert.Equal(HealthStatus.Healthy, (await health.CheckHealthAsync(check => check.Tags.Contains("ready"), token)).Status);
@@ -131,6 +151,18 @@ public sealed partial class SonnetDbComponentInitializationTests
         await api.StopAsync(shutdown.Token);
         Assert.Equal(expectedNext, (await client.GetStatsAsync(topic, token)).ConsumerOffsets[group]);
         Assert.Equal(devices.Take(ruleCalls), effects);
+        if (markers > 0)
+        {
+            Assert.Equal(Enumerable.Range(0, scenario == "skip-rejected" ? 0 : markers).Select(i => (long)i), skipped);
+            using var request = JsonDocument.Parse(Assert.Single(handler.Posts).Payload);
+            var points = request.RootElement.GetProperty("points");
+            for (int i = 0; i < markers; i++)
+            {
+                var field = Assert.Single(points[i].GetProperty("fields").EnumerateObject());
+                Assert.Equal("__iotsharp_ingestion_key", field.Name);
+                Assert.Equal($"sonnetmq:telemetry:{topic}:{i}", field.Value.GetString());
+            }
+        }
         Assert.Equal(0, storage.BatchWrites + storage.IndividualWrites);
         Assert.Equal(0, (await client.GetStatsAsync(topic + ".dlq", token)).NextOffset);
         Assert.Equal(0, (await client.GetStatsAsync(topic + ".errors", token)).NextOffset);

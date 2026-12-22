@@ -257,19 +257,57 @@ public sealed class SonnetDbReceiptEncoderTests
         Assert.Equal(0.25, numeric.RootElement.GetProperty("points")[1].GetProperty("fields").GetProperty("value").GetDouble());
     }
 
-    [Fact]
-    public void RejectsEmptyOrLossyPointsWithoutSilentlyDroppingFields()
+    /// <summary>全空消息只保存摄取键，仍占原批次中的一个点，不能挪动前后有效消息的来源。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EmptyMetricsKeepOnlyIngestionKeyAndOriginalPosition(bool multiMeasurement)
     {
-        var empty = Message(1, true);
+        using var json = JsonDocument.Parse("""{"QRPayDevice_Message":""}""");
+        var blank = Message(1, " \t");
+        blank.MsgBody = new() { ["QRPayDevice_Message"] = json.RootElement.GetProperty("QRPayDevice_Message") };
+        var allNull = Message(3, null!);
+        allNull.MsgBody["mem_Total"] = JsonSerializer.SerializeToElement<object?>(null);
+        var empty = Message(5, true);
         empty.MsgBody.Clear();
-        Assert.Throws<TelemetryFieldConflictException>(() => Encode(empty));
-        var allNull = Message(2, null!);
-        using var json = JsonDocument.Parse("null");
-        allNull.MsgBody["mem_Total"] = json.RootElement;
-        var error = Assert.Throws<TelemetryFieldConflictException>(() => Encode(Message(1, true), allNull));
-        Assert.Equal("empty_point", error.Reason);
-        Assert.Equal(1, error.MessageIndex);
-        Assert.Equal("empty_point", Assert.Throws<TelemetryFieldConflictException>(() => Encode(Message(2, " \t"))).Reason);
+        PlayloadData[] messages = [blank, Message(2, 0), allNull, Message(4, " \t"), empty, Message(6, 42)];
+        if (multiMeasurement)
+            allNull.DeviceId = Guid.NewGuid();
+        var batch = Assert.Single(multiMeasurement
+            ? SonnetDbReceiptEncoder.EncodeMulti("db", id => $"device_{id:N}", Tenant, messages)
+            : Encode(messages));
+        using var body = JsonDocument.Parse(batch.Payload);
+        var points = body.RootElement.GetProperty("points");
+        Assert.Equal(messages.Length, points.GetArrayLength());
+        Assert.Equal(messages.Length, batch.Sources.Count);
+        Assert.All(messages, (message, index) =>
+        {
+            var point = points[index];
+            Assert.Equal(new SonnetDbPointReceiptSource(Tenant, message.DeviceId, message.IngestionKey, 0), batch.Sources[index]);
+            Assert.Equal(123L, point.GetProperty("t").GetInt64());
+            if (multiMeasurement)
+                Assert.Equal($"device_{message.DeviceId:N}", point.GetProperty("measurement").GetString());
+            var fields = point.GetProperty("fields");
+            Assert.Equal(message.IngestionKey, fields.GetProperty("__iotsharp_ingestion_key").GetString());
+            if (index is 1 or 5)
+                Assert.Equal(index == 1 ? 0 : 42, fields.GetProperty("value").GetInt32());
+            else
+                Assert.Single(fields.EnumerateObject());
+        });
+    }
+
+    /// <summary>无效消息体、保留字段和未定义值不能按全空消息登记。</summary>
+    [Fact]
+    public void RejectsInvalidOrLossyPointsWithoutSilentlyDroppingFields()
+    {
+        var invalid = Message(1, true);
+        invalid.MsgBody = null!;
+        Assert.Throws<TelemetryFieldConflictException>(() => Encode(invalid));
+        invalid.MsgBody = new() { ["__iotsharp_ingestion_key"] = null! };
+        Assert.Equal("reserved_field", Assert.Throws<TelemetryFieldConflictException>(() => Encode(invalid)).Reason);
+        invalid.MsgBody = new() { ["invalid=name"] = "" };
+        Assert.Equal("invalid_field_name", Assert.Throws<TelemetryFieldConflictException>(() => Encode(invalid)).Reason);
+        Assert.Throws<TelemetryFieldConflictException>(() => Encode(Message(2, default(JsonElement))));
         Assert.Throws<TelemetryFieldConflictException>(() => Encode(Message(3, double.NaN)));
         Assert.Throws<TelemetryFieldConflictException>(() => Encode(Message(4, double.PositiveInfinity)));
         using var largeInteger = JsonDocument.Parse("9007199254740993");

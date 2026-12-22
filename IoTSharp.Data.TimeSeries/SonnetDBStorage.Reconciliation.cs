@@ -62,6 +62,9 @@ public partial class SonnetDBStorage
         }
 
         var path = $"v1/db/{Uri.EscapeDataString(database)}/measurements/{Uri.EscapeDataString(measurement)}/points-at";
+        // 全空组也要核对每条摄取键，不能因为没有业务列就跳过物理读取。
+        if (expected.Count == 0)
+            return await VerifyFieldChunkAsync(client, path, timestamp, group, [IngestionKeyField], expected, token);
         // 同一毫秒也可能命中完整历史块。拆分字段限制解码量，每组都复查全部摄取键。
         foreach (var chunk in System.Linq.Enumerable.Chunk(expected.Keys, 15))
         {

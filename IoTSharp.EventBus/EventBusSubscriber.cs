@@ -246,6 +246,8 @@ namespace IoTSharp.EventBus
                 throw new InvalidOperationException($"Telemetry storage failed. DeviceId={msg.DeviceId}");
             }
 
+            if (_storage is SonnetDBStorage && SonnetDBStorage.HasOnlyEmptyMetrics(msg))
+                return;
             using var rules = SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.TelemetryRules);
             var data = from t in result.telemetries
                        select new TelemetryDataDto() { DateTime = t.DateTime, DataType = t.Type, KeyName = t.KeyName, Value = t.ToObject() };
@@ -318,6 +320,25 @@ namespace IoTSharp.EventBus
         {
             var queued = SonnetDbWriteRecovery.IsEnabled && _eventBusOption.EventBus == EventBusFramework.SonnetMQ;
             var stop = SonnetDbWriteRecovery.DispatchToken;
+            // 此处只接收已获写入确认的连续前缀。按消息分开，不能把同一设备的有效消息也跳过。
+            if ((window != null || _storage is SonnetDBStorage) && messages.Any(SonnetDBStorage.HasOnlyEmptyMetrics))
+            {
+                var empty = messages.Where(SonnetDBStorage.HasOnlyEmptyMetrics).ToArray();
+                if (window != null)
+                {
+                    try
+                    {
+                        await _receiptWriter!.RecordNoRulesAsync(window, empty, stop);
+                    }
+                    catch (Exception ex) when (!stop.IsCancellationRequested)
+                    {
+                        throw SonnetDbWriteRecovery.AfterTelemetryRulesRejected(ex);
+                    }
+                }
+                if (empty.Length == messages.Count)
+                    return;
+                messages = messages.Where(m => !SonnetDBStorage.HasOnlyEmptyMetrics(m)).ToArray();
+            }
             var confirmed = messages;
             var hasNoRules = _eventBusOption.HasNoTelemetryRulesAsync;
             var select = _eventBusOption.SelectTelemetryRuleMessagesAsync;

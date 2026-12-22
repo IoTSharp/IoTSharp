@@ -640,6 +640,24 @@ public sealed class SonnetDBStorageTests : IDisposable
         Assert.Equal(0L, latest["extra"].Value);
     }
 
+    /// <summary>只含空指标的队列消息必须实际写入摄取键，不能凭空字段集合判定成功。</summary>
+    [Fact]
+    public async Task EmptyTelemetry_WritesOnlyMarkerAndVerifiesExactIdentity()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var storage = CreateStorage("TelemetryData");
+        var message = CreatePayload(Guid.NewGuid(), DateTime.UnixEpoch.AddSeconds(1),
+            new() { ["QRPayDevice_Message"] = "", ["missing"] = null! });
+        message.IngestionKey = "sonnetmq:telemetry:test:2148791383";
+        var result = await storage.StoreTelemetryBatchAsync(new[] { message });
+        Assert.Equal(1, result.WrittenRows);
+        Assert.Equal(0, result.TelemetryValueCount);
+        Assert.Empty(await storage.GetTelemetryLatest(message.DeviceId));
+        Assert.True(await storage.VerifyStoredBatchAsync([message], deadline.Token));
+        message.IngestionKey += "X";
+        Assert.False(await storage.VerifyStoredBatchAsync([message], deadline.Token));
+    }
+
     /// <summary>模拟进程重启后首次读表，确认单表和多表按同一规则写入，原消息仍可用于核验。</summary>
     [Theory]
     [InlineData(false)]

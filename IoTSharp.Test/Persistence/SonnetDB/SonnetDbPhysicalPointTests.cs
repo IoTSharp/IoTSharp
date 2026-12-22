@@ -42,6 +42,8 @@ public sealed class SonnetDbPhysicalPointTests
     /// <summary>完整匹配才可通过。只读接口缺失、未知结果、丢点或多点都不能当作匹配。</summary>
     [Theory]
     [InlineData("valid", true)]
+    [InlineData("markers-only", true)]
+    [InlineData("markers-only-reordered", false)]
     [InlineData("wrong-value", false)]
     [InlineData("wrong-time", false)]
     [InlineData("missing-marker", false)]
@@ -59,8 +61,12 @@ public sealed class SonnetDbPhysicalPointTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var endpoint = new PointsEndpoint(scenario);
         using var client = new HttpClient(endpoint) { BaseAddress = new Uri("https://audit.invalid/") };
+        var messages = Messages();
+        if (scenario.StartsWith("markers-only", StringComparison.Ordinal))
+            foreach (var message in messages)
+                message.MsgBody = new() { ["QRPayDevice_Message"] = "" };
         bool verified = await SonnetDBStorage.VerifyPhysicalGroupAsync(
-            client, "telemetry", Measurement, Messages(), deadline.Token);
+            client, "telemetry", Measurement, messages, deadline.Token);
         Assert.Equal(expected, verified);
         Assert.Equal(1, endpoint.Calls);
         Assert.True(endpoint.RequestMatched);
@@ -131,12 +137,13 @@ public sealed class SonnetDbPhysicalPointTests
                     Content = new StringContent(JsonSerializer.Serialize(new { timestamp = 1234, fields = columns }))
                 };
             }
+            bool markerOnly = scenario.StartsWith("markers-only", StringComparison.Ordinal);
             RequestMatched = request.Method == HttpMethod.Post
                 && request.RequestUri!.PathAndQuery == $"/v1/db/telemetry/measurements/{Measurement}/points-at"
                 && body.GetProperty("timestamp").GetInt64() == 1234
                 && body.GetProperty("limit").GetInt32() == 3
                 && body.GetProperty("fields").EnumerateArray().Select(item => item.GetString())
-                    .SequenceEqual(new[] { Marker, "temperature", "online", "samples", "status" });
+                    .SequenceEqual(markerOnly ? new[] { Marker } : new[] { Marker, "temperature", "online", "samples", "status" });
             if (scenario == "not-found")
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             if (scenario == "unavailable")
@@ -146,7 +153,7 @@ public sealed class SonnetDbPhysicalPointTests
             {
                 "missing-marker" => [KeyPrefix + 41, KeyPrefix + 43],
                 "duplicate-marker" => [KeyPrefix + 41, KeyPrefix + 41, KeyPrefix + 43],
-                "reordered-markers" => [KeyPrefix + 42, KeyPrefix + 41, KeyPrefix + 43],
+                "reordered-markers" or "markers-only-reordered" => [KeyPrefix + 42, KeyPrefix + 41, KeyPrefix + 43],
                 _ => [KeyPrefix + 41, KeyPrefix + 42, KeyPrefix + 43]
             };
             double[] temperatures = scenario switch
@@ -166,6 +173,8 @@ public sealed class SonnetDbPhysicalPointTests
             };
             if (scenario != "missing-field")
                 fields.Add(new { name = "status", type = "string", values = new[] { "active" } });
+            if (markerOnly)
+                fields = [fields[0]];
             var response = JsonSerializer.Serialize(new { timestamp = scenario == "wrong-time" ? 1235 : 1234, fields });
             return new HttpResponseMessage(HttpStatusCode.OK)
             {

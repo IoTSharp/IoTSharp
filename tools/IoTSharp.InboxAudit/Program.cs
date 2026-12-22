@@ -92,7 +92,7 @@ try
         var rows = group.Select(p => p.GetProperty("fields")).ToArray();
         Require(group.Key.Table.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') && rows.Length <= 128);
         var fields = rows.SelectMany(row => row.EnumerateObject().Select(f => f.Name)).Distinct(StringComparer.Ordinal).ToArray();
-        Require(fields.Length is >= 2 and <= 512);
+        Require(fields.Length is >= 1 and <= 512 && fields.Contains(Key, StringComparer.Ordinal));
         stage = "points-at";
         var actual = await ReadAsync(db, $"/v1/db/{database}/measurements/{group.Key.Table}/points-at",
             new { timestamp = group.Key.Time, fields, limit = 128 });

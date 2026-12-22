@@ -49,14 +49,18 @@ public sealed partial class SonnetDbComponentInitializationTests
         Assert.Equal(3, Assert.Single(handler.Posts).PointCount);
     }
 
-    [Fact]
-    public async Task SonnetDBReceiptWriter_UnknownPost_IsQueriedAfterRestartWithoutAnotherPost()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SonnetDBReceiptWriter_UnknownPost_IsQueriedAfterRestartWithoutAnotherPost(bool empty)
     {
         var device = Guid.NewGuid();
         var tenant = Guid.NewGuid();
         var handler = new ReceiptHandler { UnknownPost = true };
         var journal = Path.Combine(_root, "restart-receipts.db");
         var messages = new[] { ReceiptMessage(device, "one", 1), ReceiptMessage(device, "two", 2) };
+        if (empty)
+            messages[0].MsgBody = new() { ["QRPayDevice_Message"] = "" };
 
         using (var client = new HttpClient(handler) { BaseAddress = new Uri("http://receipts.test/") })
         using (var writer = NewReceiptWriter(client, journal, tenant))

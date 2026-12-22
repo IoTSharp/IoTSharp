@@ -263,8 +263,8 @@ internal static class TelemetryAudit
             return false;
         var time = SonnetDBStorage.ToUnixMilliseconds(point.ts);
         var columns = fields.Select(f => Name(f.KeyName)).ToArray();
-        var projection = string.Join(", ", columns.Select(c => $"\"{c}\""));
-        var sql = FormattableString.Invariant($"SELECT time, \"{SonnetDBStorage.IngestionKeyField}\", {projection} FROM \"{prefix}_{point.DeviceId:N}\" WHERE time >= {time} AND time < {time + 1} AND \"{SonnetDBStorage.IngestionKeyField}\" = '{point.IngestionKey}' LIMIT 2");
+        var projection = string.Join(", ", columns.Prepend(SonnetDBStorage.IngestionKeyField).Select(c => $"\"{c}\""));
+        var sql = FormattableString.Invariant($"SELECT time, {projection} FROM \"{prefix}_{point.DeviceId:N}\" WHERE time >= {time} AND time < {time + 1} AND \"{SonnetDBStorage.IngestionKeyField}\" = '{point.IngestionKey}' LIMIT 2");
         var rows = await SelectAsync(client, path, sql, ["time", SonnetDBStorage.IngestionKeyField, .. columns], token);
         if (rows.Length != 1 || rows[0][0].GetInt64() != time || rows[0][1].GetString() != point.IngestionKey)
             return false;
