@@ -60,7 +60,10 @@ namespace Microsoft.Extensions.DependencyInjection
             if (dmlBatchSize is not (64 or 128 or 256))
                 throw new ArgumentOutOfRangeException(nameof(dmlBatchSize), "属性 DML 批量大小只能为 64、128、256。");
             if (watermarkBatchEnabled)
+            {
                 services.AddSingleton<IQueuedAttributeWatermarkWriter, SonnetDbAttributeWatermarkWriter>();
+                services.AddSingleton<QueuedAttributeWatermarkBackoff>();
+            }
             return services.AddKeyedScoped<ApplicationDbContext>(typeof(AttributeLatest), (provider, _) =>
             {
                 var defaults = provider.GetRequiredService<DbContextOptions<ApplicationDbContext>>();

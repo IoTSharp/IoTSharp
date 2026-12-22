@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Diagnostics.Metrics;
 using System.IO;
 using System.Linq;
@@ -14,10 +15,13 @@ using IoTSharp.Data.SonnetDB;
 using IoTSharp.EventBus;
 using IoTSharp.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SonnetDB.EntityFrameworkCore.Extensions;
+using SonnetDB.Data;
+using SonnetDB.Tables;
 using Xunit;
 
 namespace IoTSharp.Test.Persistence.SonnetDB;
@@ -412,14 +416,125 @@ public sealed class SonnetDbAttributeLatestTests : IDisposable
         }
     }
 
+    private sealed class BackoffClock : TimeProvider
+    {
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public long Ticks { get; set; }
+        public override long GetTimestamp() => Ticks;
+    }
+
+    /// <summary>通过第二个真实连接在提交前改写同表。只把引擎实际抛出的冲突转成远程端点的 400 合同。</summary>
+    private sealed class CompetingWriter : DbTransactionInterceptor
+    {
+        public Func<int, CancellationToken, Task>? WriteAsync { get; set; }
+        public int Attempts { get; private set; }
+        public int Rejected { get; private set; }
+
+        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (transaction.IsolationLevel != System.Data.IsolationLevel.Serializable || WriteAsync == null || ++Attempts > 2)
+                return result;
+            await WriteAsync(Attempts, cancellationToken);
+            try
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (TableConstraintException ex) when (ex.ErrorCode == "table_serialization_conflict")
+            {
+                Rejected++;
+                throw new SndbServerException(ex.ErrorCode, "synthetic remote rollback", System.Net.HttpStatusCode.BadRequest);
+            }
+            throw new InvalidOperationException("并发写入未触发预期的表版本冲突。");
+        }
+    }
+
+    /// <summary>引擎明确回滚后新上下文必须重读并保留外部更新。两次冲突后限时绕开集合更新。</summary>
+    [Fact]
+    public async Task OrderedAttribute_ConflictsRecheckAndPreserveNewerValueDuringBoundedBackoff()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var token = deadline.Token;
+        var clock = new BackoffClock();
+        var race = new CompetingWriter();
+        await using var services = CreateServices(true, interceptor: race, clock: clock);
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await db.Database.EnsureCreatedAsync(token);
+        var owner = new Tenant { Id = Guid.NewGuid(), Name = "attribute-conflict" };
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        db.Tenant.Add(owner);
+        db.Device.AddRange(new Device { Id = first, Name = "first", TenantId = owner.Id },
+            new Device { Id = second, Name = "second", TenantId = owner.Id });
+        var initial = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+        var competing = new AttributeLatest
+        {
+            DeviceId = first, Catalog = DataCatalog.AttributeLatest, DataSide = DataSide.ClientSide,
+            KeyName = "race", Value_Long = 1, Type = DataType.Long, DateTime = initial
+        };
+        db.AttributeLatest.Add(competing);
+        await db.SaveChangesAsync(token);
+        race.WriteAsync = async (attempt, stop) =>
+        {
+            competing.Value_Long = 100 + attempt;
+            competing.DateTime = initial.AddMinutes(10 + attempt);
+            Assert.Equal(1, await db.SaveChangesAsync(stop));
+        };
+        int checks = 0;
+        var options = new EventBusOption { AppSettings = new AppSettings { CachingUseIn = CachingUseIn.InMemory } };
+        EventBusOption.RunRulesEventHander builtin = (_, _, _) => throw new InvalidOperationException();
+        options.ConfigureTelemetryRuleCheck(builtin, _ => Task.FromResult(false),
+            batch => Task.FromResult((batch, "all")), _ => { checks++; return Task.FromResult(true); });
+        options.RunRules += builtin;
+        var subscriber = new EventBusSubscriber(NullLogger.Instance, services.GetRequiredService<IServiceScopeFactory>(),
+            null!, services.GetRequiredService<IEasyCachingProviderFactory>(), options);
+        Task<bool> Send(int minute) => subscriber.TryStoreAttributesAsync([new PlayloadData
+        {
+            DeviceId = first, DataCatalog = DataCatalog.AttributeData, DataSide = DataSide.ClientSide,
+            ts = initial.AddMinutes(minute), MsgBody = new() { ["race"] = 1, ["fixed"] = "A" }
+        }, new PlayloadData
+        {
+            DeviceId = second, DataCatalog = DataCatalog.AttributeData, DataSide = DataSide.ClientSide,
+            ts = initial.AddMinutes(minute), MsgBody = new() { ["state"] = minute, ["fixed"] = "B" }
+        }]);
+        using var ordered = SonnetDbWriteRecovery.Enable(token);
+        Assert.True(await Send(1));
+        Assert.True(await Send(2));
+        Assert.Equal(2, race.Rejected);
+        Assert.Equal(4, checks);
+        clock.Ticks = TimeSpan.FromSeconds(30).Ticks - 1;
+        Assert.True(await Send(3));
+        Assert.Equal(2, race.Attempts);
+        clock.Ticks++;
+        Assert.True(await Send(4));
+        Assert.Equal(3, race.Attempts);
+        Assert.Equal(6, checks);
+        var values = (await db.AttributeLatest.AsNoTracking().ToListAsync(token))
+            .ToDictionary(row => (row.DeviceId, row.KeyName));
+        Assert.Equal(4, values.Count);
+        Assert.Equal(102L, values[(first, "race")].Value_Long);
+        Assert.Equal(initial.AddMinutes(12), values[(first, "race")].DateTime);
+        Assert.Equal(initial.AddMinutes(4), values[(first, "fixed")].DateTime);
+        Assert.Equal(4L, values[(second, "state")].Value_Long);
+    }
+
     /// <summary>建立隔离的嵌入数据库和规则调用所需的本地缓存。</summary>
-    private ServiceProvider CreateServices(bool watermarkBatchEnabled = false, bool miss = false)
+    private ServiceProvider CreateServices(bool watermarkBatchEnabled = false, bool miss = false,
+        DbTransactionInterceptor? interceptor = null, TimeProvider? clock = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddEasyCaching(options => options.UseInMemory("CachingUseIn-InMemory"));
         services.AddSingleton<IDataBaseModelBuilderOptions>(new SonnetDbModelBuilderOptions());
-        services.AddDbContext<ApplicationDbContext>(options => options.UseSonnetDB($"Data Source={Path.Combine(_root, "db")}"));
+        if (clock != null)
+            services.AddSingleton(clock);
+        services.AddDbContext<ApplicationDbContext>(options =>
+        {
+            options.UseSonnetDB($"Data Source={Path.Combine(_root, "db")}");
+            if (interceptor != null)
+                options.AddInterceptors(interceptor);
+        });
         services.AddSonnetDbAttributeBatchContext(256, watermarkBatchEnabled);
         if (miss)
             services.AddSingleton<IQueuedAttributeWatermarkWriter>(new PartialWatermarkWriter());

@@ -47,6 +47,7 @@ namespace IoTSharp.EventBus
         public async Task StoreAttributeData(PlayloadData msg, EventType _event)
         {
             bool orderedData = _event == EventType.Attribute && SonnetDbWriteRecovery.IsEnabled;
+            bool lifecycleWrite = false;
             bool storageCompleted = false;
             try
             {
@@ -62,6 +63,10 @@ namespace IoTSharp.EventBus
                         }
                         if (device != null)
                         {
+                            // 连接和活动事件也会写入两个服务器属性。保留原时间语义，仅对明确未创建的会话退避。
+                            lifecycleWrite = SonnetDbWriteRecovery.IsEnabled
+                                && _event is EventType.Activity or EventType.Inactivity or EventType.Connected or EventType.Disconnected
+                                && _dbContext.Database.ProviderName == "SonnetDB.EntityFrameworkCore";
                             var dc = msg.ToDictionary();
                             if (orderedData && dc.Count == 0)
                                 return;
@@ -71,12 +76,14 @@ namespace IoTSharp.EventBus
                             {
                                 result2 = await _dbContext.SaveAsync<AttributeLatest>(
                                     dc, device.Id, msg.DataSide, orderedData ? msg.ts : null,
-                                    orderedData && _dbContext.Database.ProviderName == "SonnetDB.EntityFrameworkCore"
+                                    (orderedData || lifecycleWrite) && _dbContext.Database.ProviderName == "SonnetDB.EntityFrameworkCore"
                                         ? context => SonnetDbWriteRecovery.SaveQueuedAttributesAsync(
                                             context.SaveChangesAsync, _logger, SonnetDbWriteRecovery.DispatchToken)
                                         : null);
                             }
                             storageCompleted = true;
+                            if (lifecycleWrite && result2.exceptions is { Count: > 0 })
+                                throw new AggregateException("连接或活动属性未完整保存。", result2.exceptions.Values);
                             result2.exceptions?.ToList().ForEach(ex =>
                             {
                                 _logger.LogError($"{ex.Key} {ex.Value} {JsonObjectSerializer.Serialize(msg.MsgBody[ex.Key])}");
@@ -98,6 +105,11 @@ namespace IoTSharp.EventBus
             {
                 throw SonnetDbWriteRecovery.AfterEarlierWrites(ex);
             }
+            catch (Exception ex) when (lifecycleWrite && !SonnetDbWriteRecovery.ShouldPropagate(ex))
+            {
+                // 结果不明时绝不能吞掉错误并推进对应订阅，也不能当作普通格式错误重投外部动作。
+                throw SonnetDbWriteRecovery.AfterEarlierWrites(ex);
+            }
             catch (DbUpdateException due) when (!orderedData && !SonnetDbWriteRecovery.ShouldPropagate(due))
             {
                 var dc = msg.ToDictionary();
@@ -114,9 +126,11 @@ namespace IoTSharp.EventBus
 
         private sealed record DeviceAttributeTarget(Guid Id, string Name);
 
+        private enum AttributeBatchOutcome { NotEligible, Saved, SerializationConflict }
+
         /// <summary>
-        /// 在一次保存内处理同租户不同设备的无规则属性。返回 false 时尚未发出写入，可安全逐条处理。
-        /// 已发出保存请求后的异常交由订阅判断，不能重发整批。
+        /// 一次保存同租户不同设备的无规则属性。仅在水位事务确定回滚后，以新上下文重查原批一次。
+        /// 返回 false 时没有已提交的写入，可以按原顺序逐条处理。未知结果始终上抛。
         /// </summary>
         internal async Task<bool> TryStoreAttributesAsync(IReadOnlyCollection<PlayloadData> messages)
         {
@@ -129,13 +143,29 @@ namespace IoTSharp.EventBus
             var devices = messages.Select(m => m.DeviceId).Distinct().ToArray();
             if (devices.Length != messages.Count)
                 return false;
-            var stop = SonnetDbWriteRecovery.DispatchToken;
+            using var deadline = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(SonnetDbWriteRecovery.DispatchToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(150));
+            var outcome = await SaveAttributeBatchAsync(messages, devices, noRules, true, deadline.Token);
+            if (outcome != AttributeBatchOutcome.SerializationConflict)
+                return outcome == AttributeBatchOutcome.Saved;
+
+            // 上次事务和跟踪上下文已释放。不能重用预读实体或旧的权限、规则、字段决定。
+            deadline.Token.ThrowIfCancellationRequested();
+            _logger.LogWarning("SonnetMQ 属性水位事务已因 table_serialization_conflict 回滚，按原顺序重新核验并使用普通批量保存一次。");
+            return await SaveAttributeBatchAsync(messages, devices, noRules, false, deadline.Token) == AttributeBatchOutcome.Saved;
+        }
+
+        /// <summary>每次使用独立作用域核对设备、规则和逐键时间。普通保存不产生再次回退的信号。</summary>
+        private async Task<AttributeBatchOutcome> SaveAttributeBatchAsync(IReadOnlyCollection<PlayloadData> messages,
+            Guid[] devices, Func<IReadOnlyCollection<PlayloadData>, Task<bool>> noRules, bool allowWatermarks,
+            System.Threading.CancellationToken stop)
+        {
             stop.ThrowIfCancellationRequested();
             using var scope = _scopeFactor.CreateScope();
             var context = scope.ServiceProvider.GetKeyedService<ApplicationDbContext>(typeof(AttributeLatest))
                 ?? scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             if (context.Database.ProviderName != "SonnetDB.EntityFrameworkCore")
-                return false;
+                return AttributeBatchOutcome.NotEligible;
 
             using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.AttributeDeviceLookup))
             {
@@ -144,33 +174,35 @@ namespace IoTSharp.EventBus
                 if (owners.Count != devices.Length || !devices.ToHashSet().SetEquals(owners.Select(d => d.Id))
                     || owners[0].TenantId is null || owners[0].TenantId == Guid.Empty
                     || owners.Any(d => d.TenantId != owners[0].TenantId))
-                    return false;
+                    return AttributeBatchOutcome.NotEligible;
             }
             using (SonnetMqProcessingMetrics.Measure(SonnetMqProcessingMetrics.AttributeRules))
                 if (!await noRules(messages))
-                    return false;
+                    return AttributeBatchOutcome.NotEligible;
 
             using var storage = SonnetMqProcessingMetrics.BeginStorage(SonnetMqProcessingMetrics.AttributeBatchSave);
             var started = Stopwatch.GetTimestamp();
             // SonnetDB 对可串行化读集按表核验版本，避免把无关设备的心跳写入纳入冲突范围。
-            var watermarkWriter = scope.ServiceProvider.GetService<IQueuedAttributeWatermarkWriter>();
-            using var deadline = watermarkWriter == null ? null : System.Threading.CancellationTokenSource.CreateLinkedTokenSource(stop);
-            if (deadline != null)
-            {
-                deadline.CancelAfter(TimeSpan.FromSeconds(150));
-                stop = deadline.Token;
-            }
+            var watermarkWriter = allowWatermarks ? scope.ServiceProvider.GetService<IQueuedAttributeWatermarkWriter>() : null;
+            var backoff = watermarkWriter == null ? null : scope.ServiceProvider.GetService<QueuedAttributeWatermarkBackoff>();
+            var bypass = backoff?.ShouldBypass() == true;
+            if (bypass)
+                watermarkWriter = null;
             await using var transaction = watermarkWriter == null ? null : await BeginAttributeTransactionAsync(context, stop);
             var changes = new QueuedAttributeChanges(watermarkWriter != null);
             using (SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributePrepare))
             {
                 if (!await context.PrepareQueuedAttributesAsync(messages, changes, stop))
-                    return false;
+                    return AttributeBatchOutcome.NotEligible;
             }
             using var timing = SonnetMqProcessingMetrics.MeasureStorage(SonnetMqProcessingMetrics.AttributeSaveChanges);
             using var commandTiming = SonnetMqProcessingMetrics.BeginAttributeSaveChanges();
             if (transaction == null)
+            {
                 await SonnetDbWriteRecovery.SaveQueuedAttributesAsync(context.SaveChangesAsync, _logger, stop);
+                if (!allowWatermarks || bypass)
+                    SonnetMqProcessingMetrics.RecordWatermarkBatch(bypass ? "bypass" : "fallback");
+            }
             else
             {
                 // 水位行在跟踪器中未标脏。先执行条件更新，再保存其他字段，任一失败均不提交。
@@ -178,12 +210,23 @@ namespace IoTSharp.EventBus
                     && await watermarkWriter!.UpdateAsync(context, rows, stop) != rows.Count)
                     throw new DbUpdateConcurrencyException("同值属性水位更新行数不符，保留原消费位点。");
                 await context.SaveChangesAsync(stop);
-                await transaction.CommitAsync(stop);
+                try
+                {
+                    await transaction.CommitAsync(stop);
+                }
+                catch (Exception error) when (!stop.IsCancellationRequested && SonnetDbWriteRecovery.IsRejectedAttributeCommit(error))
+                {
+                    backoff?.RecordCommit(conflict: true);
+                    SonnetMqProcessingMetrics.RecordWatermarkBatch("conflict");
+                    return AttributeBatchOutcome.SerializationConflict;
+                }
+                backoff?.RecordCommit(conflict: false);
+                SonnetMqProcessingMetrics.RecordWatermarkBatch("committed");
             }
             changes.RecordSaved();
             // 只计真正合并完成的保存，准备阶段退回逐条处理的尝试不进入小批样本。
             SonnetMqProcessingMetrics.AttributeBatchSave.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-            return true;
+            return AttributeBatchOutcome.Saved;
         }
 
         /// <summary>只在创建事务会话时允许准入重试，写入或提交结果未知时禁止重新执行。</summary>

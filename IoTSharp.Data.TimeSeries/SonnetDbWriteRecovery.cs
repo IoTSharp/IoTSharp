@@ -34,6 +34,17 @@ internal static class SonnetDbWriteRecovery
         => FindServerException(exception)?.Error == TelemetryStoragePartial;
 
     /// <summary>
+    /// 仅用于属性水位的显式可串行化事务提交。该错误在服务端读集版本检查时产生，
+    /// 整批尚未持久化。禁止通过消息文本、嵌套异常或其他 HTTP 状态推断回滚。
+    /// </summary>
+    internal static bool IsRejectedAttributeCommit(Exception error)
+        => IsEnabled && error is SndbServerException
+        {
+            StatusCode: HttpStatusCode.BadRequest,
+            Error: "table_serialization_conflict"
+        };
+
+    /// <summary>
     /// 仅供队列属性保存使用。SonnetDB 的 503 transaction_limit 只在创建事务会话失败时返回。
     /// 保留当前 EF 跟踪集合及自动事务，不重新准备属性、不调用规则。最多尝试 24 次，共用 150 秒期限。
     /// </summary>
