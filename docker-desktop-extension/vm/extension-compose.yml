@@ -7,6 +7,7 @@ services:
     command: ["dotnet", "IoTSharp.dll"]
     environment:
       ASPNETCORE_ENVIRONMENT: Sqlite
+      JwtKey: ${JWT_KEY:?JWT_KEY must be set}
       ASPNETCORE_URLS: http://0.0.0.0:8080
       TZ: Asia/Shanghai
     ports:

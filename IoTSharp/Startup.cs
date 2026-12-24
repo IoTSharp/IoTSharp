@@ -69,6 +69,9 @@ namespace IoTSharp
             System.Text.Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             var settings = new AppSettings();
             Configuration.Bind(settings);
+            var jwtKey = RequireJwtKey(settings.JwtKey);
+            var jwtIssuer = RequireSetting(settings.JwtIssuer, nameof(AppSettings.JwtIssuer));
+            var jwtAudience = RequireSetting(settings.JwtAudience, nameof(AppSettings.JwtAudience));
             var certificateSettings = new SystemCertificateSettings(Configuration);
             certificateSettings.Apply(settings.MqttBroker);
             var hostOptions = new IoTSharpHostOptions();
@@ -204,9 +207,9 @@ namespace IoTSharp
                     RequireExpirationTime = true,
                     RequireSignedTokens = true,
                     ValidateIssuerSigningKey = true,
-                    ValidIssuer = RequireSetting(settings.JwtIssuer, nameof(AppSettings.JwtIssuer)),
-                    ValidAudience = RequireSetting(settings.JwtAudience, nameof(AppSettings.JwtAudience)),
-                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(RequireSetting(settings.JwtKey, nameof(AppSettings.JwtKey)))),
+                    ValidIssuer = jwtIssuer,
+                    ValidAudience = jwtAudience,
+                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
                     //     ClockSkew=TimeSpan.Zero //JWT的缓冲时间默认5分钟，token实际过期时间为 appsettings.json 当中JwtExpireHours配置的时间（小时）加上这个时间。
                 }; ;
             });
@@ -472,6 +475,63 @@ namespace IoTSharp
             }
 
             return value;
+        }
+
+        private static string RequireJwtKey(string value)
+        {
+            var key = RequireSetting(value, nameof(AppSettings.JwtKey)).Trim();
+            if (Encoding.UTF8.GetByteCount(key) < 32)
+            {
+                throw new InvalidOperationException("JwtKey 至少需要 32 个 UTF-8 字节。");
+            }
+
+            var insecureMarkers = new[]
+            {
+                "change-me",
+                "changeme",
+                "development-only",
+                "default",
+                "example",
+                "placeholder",
+                "sample"
+            };
+            if (insecureMarkers.Any(marker => key.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                || IsRepeatedJwtKey(key))
+            {
+                throw new InvalidOperationException("JwtKey 不能使用仓库默认值、占位值或重复模式。");
+            }
+
+            return key;
+        }
+
+        private static bool IsRepeatedJwtKey(string value)
+        {
+            var maxSegmentLength = Math.Min(value.Length / 2, 64);
+            for (var segmentLength = 1; segmentLength <= maxSegmentLength; segmentLength++)
+            {
+                if (value.Length % segmentLength != 0)
+                {
+                    continue;
+                }
+
+                var segment = value.AsSpan(0, segmentLength);
+                var repeated = true;
+                for (var offset = segmentLength; offset < value.Length; offset += segmentLength)
+                {
+                    if (!value.AsSpan(offset, segmentLength).SequenceEqual(segment))
+                    {
+                        repeated = false;
+                        break;
+                    }
+                }
+
+                if (repeated)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static string GetConnectionString(AppSettings settings, string name)

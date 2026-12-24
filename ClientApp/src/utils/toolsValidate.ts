@@ -238,7 +238,7 @@ export function verifyPassword(val: string) {
  */
 export function verifyPasswordPowerful(val: string) {
 	// false: 强密码不正确
-	if (!/^(?![a-zA-z]+$)(?!\d+$)(?![!@#$%^&\.*]+$)(?![a-zA-z\d]+$)(?![a-zA-z!@#$%^&\.*]+$)(?![\d!@#$%^&\.*]+$)[a-zA-Z\d!@#$%^&\.*]{6,16}$/.test(val))
+	if (!/^(?![a-zA-Z]+$)(?!\d+$)(?![!@#$%^&\.*]+$)(?![a-zA-Z\d]+$)(?![a-zA-Z!@#$%^&\.*]+$)(?![\d!@#$%^&\.*]+$)[a-zA-Z\d!@#$%^&\.*]{6,16}$/.test(val))
 		return false;
 	// true: 强密码正确
 	else return true;
@@ -257,9 +257,9 @@ export function verifyPasswordStrength(val: string) {
 	// 弱：纯数字，纯字母，纯特殊字符
 	if (/^(?:\d+|[a-zA-Z]+|[!@#$%^&\.*]+){6,16}$/.test(val)) v = '弱';
 	// 中：字母+数字，字母+特殊字符，数字+特殊字符
-	if (/^(?![a-zA-z]+$)(?!\d+$)(?![!@#$%^&\.*]+$)[a-zA-Z\d!@#$%^&\.*]{6,16}$/.test(val)) v = '中';
+	if (/^(?![a-zA-Z]+$)(?!\d+$)(?![!@#$%^&\.*]+$)[a-zA-Z\d!@#$%^&\.*]{6,16}$/.test(val)) v = '中';
 	// 强：字母+数字+特殊字符
-	if (/^(?![a-zA-z]+$)(?!\d+$)(?![!@#$%^&\.*]+$)(?![a-zA-z\d]+$)(?![a-zA-z!@#$%^&\.*]+$)(?![\d!@#$%^&\.*]+$)[a-zA-Z\d!@#$%^&\.*]{6,16}$/.test(val))
+	if (/^(?![a-zA-Z]+$)(?!\d+$)(?![!@#$%^&\.*]+$)(?![a-zA-Z\d]+$)(?![a-zA-Z!@#$%^&\.*]+$)(?![\d!@#$%^&\.*]+$)[a-zA-Z\d!@#$%^&\.*]{6,16}$/.test(val))
 		v = '强';
 	// 返回结果
 	return v;
@@ -341,15 +341,68 @@ export function verifyPostalCode(val: string) {
  * @returns 返回 true: url 正确
  */
 export function verifyUrl(val: string) {
-	// false: url不正确
-	if (
-		!/^(?:(?:(?:https?|ftp):)?\/\/)(?:\S+(?::\S*)?@)?(?:(?!(?:10|127)(?:\.\d{1,3}){3})(?!(?:169\.254|192\.168)(?:\.\d{1,3}){2})(?!172\.(?:1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2})(?:[1-9]\d?|1\d\d|2[01]\d|22[0-3])(?:\.(?:1?\d{1,2}|2[0-4]\d|25[0-5])){2}(?:\.(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-4]))|(?:(?:[a-z\u00a1-\uffff0-9]-*)*[a-z\u00a1-\uffff0-9]+)(?:\.(?:[a-z\u00a1-\uffff0-9]-*)*[a-z\u00a1-\uffff0-9]+)*(?:\.(?:[a-z\u00a1-\uffff]{2,})).?)(?::\d{2,5})?(?:[/?#]\S*)?$/i.test(
-			val
-		)
-	)
+	if (typeof val !== 'string' || val.length === 0 || val.length > 2048 || /[\u0000-\u0020\u007f]/.test(val)) {
 		return false;
-	// true: url正确
-	else return true;
+	}
+
+	const normalized = val.startsWith('//') ? `http:${val}` : val;
+	let url: URL;
+	try {
+		url = new URL(normalized);
+	} catch {
+		return false;
+	}
+
+	if (!new Set(['http:', 'https:', 'ftp:']).has(url.protocol)) {
+		return false;
+	}
+
+	if (url.port && (url.port.length < 2 || url.port.length > 5)) {
+		return false;
+	}
+
+	const hostname = url.hostname.toLowerCase();
+	const octets = hostname.split('.');
+	const isIpv4 = octets.length === 4 && octets.every((part) =>
+		part.length > 0 &&
+		part.length <= 3 &&
+		[...part].every((character) => character >= '0' && character <= '9')
+	);
+
+	if (isIpv4) {
+		const values = octets.map(Number);
+		const [first, second, , last] = values;
+		if (
+			values.some((value) => value > 255) ||
+			first < 1 ||
+			first > 223 ||
+			last < 1 ||
+			last > 254 ||
+			first === 10 ||
+			first === 127 ||
+			(first === 169 && second === 254) ||
+			(first === 192 && second === 168) ||
+			(first === 172 && second >= 16 && second <= 31)
+		) {
+			return false;
+		}
+		return true;
+	}
+
+	if (hostname.includes(':')) {
+		return false;
+	}
+
+	const labels = hostname.split('.');
+	if (
+		labels.length < 2 ||
+		labels.some((label) => label.length === 0 || label.length > 63 || label.startsWith('-') || label.endsWith('-'))
+	) {
+		return false;
+	}
+
+	const topLevelDomain = labels[labels.length - 1];
+	return topLevelDomain.length >= 2 && /^[a-z\u00a1-\uffff]+$/i.test(topLevelDomain);
 }
 
 /**

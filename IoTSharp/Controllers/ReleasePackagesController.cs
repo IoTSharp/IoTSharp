@@ -240,9 +240,9 @@ namespace IoTSharp.Controllers
             _logger.LogInformation(
                 "Uploaded release package {PackageId} {PackageKey} {Version} for runtime {RuntimeType}",
                 package.Id,
-                package.PackageKey,
-                package.Version,
-                package.TargetRuntimeType);
+                SanitizeLogValue(package.PackageKey),
+                SanitizeLogValue(package.Version),
+                SanitizeLogValue(package.TargetRuntimeType));
 
             return Ok(new ApiResult<ReleasePackageDto>(ApiCode.Success, "OK", ToReleasePackageDto(package)));
         }
@@ -770,5 +770,8 @@ namespace IoTSharp.Controllers
             {
             }
         }
+
+        private static string SanitizeLogValue(string value)
+            => (value ?? string.Empty).Replace("\r", "\\r").Replace("\n", "\\n");
     }
 }

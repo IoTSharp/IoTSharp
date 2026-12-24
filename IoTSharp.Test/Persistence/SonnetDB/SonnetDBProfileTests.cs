@@ -39,6 +39,7 @@ public sealed class SonnetDBProfileTests
         Assert.True(configuration.RootElement.GetProperty("Quartz").GetProperty("UseSonnetDB").GetBoolean());
 
         Assert.NotNull(settings.ConnectionStrings);
+        Assert.Null(settings.JwtKey);
         Assert.StartsWith("Data Source=", settings.ConnectionStrings!["IoTSharp"], StringComparison.Ordinal);
         Assert.Contains("TelemetryData", settings.ConnectionStrings["TelemetryStorage"], StringComparison.Ordinal);
         Assert.StartsWith("Data Source=sonnetdb+http://", settings.ConnectionStrings["EventBusMQ"], StringComparison.Ordinal);
@@ -58,6 +59,7 @@ public sealed class SonnetDBProfileTests
         Assert.Contains("pg_iotsharp_db:", defaultCompose, StringComparison.Ordinal);
         Assert.Contains("DataBase: PostgreSql", defaultCompose, StringComparison.Ordinal);
         Assert.Contains("appsettings.Development.json", defaultCompose, StringComparison.Ordinal);
+        Assert.Contains("JwtKey: ${JWT_KEY:?JWT_KEY must be set}", defaultCompose, StringComparison.Ordinal);
         Assert.True(File.Exists(sonnetComposePath), "docker-compose.sonnetdb.yml must provide the rollback-friendly SonnetDB profile instead of changing the default stack.");
 
         var sonnetCompose = File.ReadAllText(sonnetComposePath);
@@ -72,6 +74,7 @@ public sealed class SonnetDBProfileTests
         Assert.Contains("EventBusMQ: SonnetMQ", sonnetCompose, StringComparison.Ordinal);
         Assert.Contains("Quartz__UseSonnetDB: \"true\"", sonnetCompose, StringComparison.Ordinal);
         Assert.Contains("ConnectionStrings__BlobStorage: sonnetdb://blob", sonnetCompose, StringComparison.Ordinal);
+        Assert.Contains("JwtKey: ${JWT_KEY:?JWT_KEY must be set}", sonnetCompose, StringComparison.Ordinal);
         Assert.Contains("appsettings.SonnetDB.json:/app/appsettings.Production.json:ro", sonnetCompose, StringComparison.Ordinal);
     }
 

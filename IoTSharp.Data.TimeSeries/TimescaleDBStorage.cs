@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -161,7 +162,7 @@ namespace IoTSharp.Storage
         private async Task<List<TelemetryDataDto>> AggregateAsync(ApplicationDbContext context, Guid deviceId, string key, DataType dataType, DateTime begin, DateTime end, TimeSpan every, Aggregate aggregate)
         {
             var sql = new StringBuilder();
-            sql.AppendLine($"SELECT time_bucket('{every.TotalMilliseconds} milliseconds', \"DateTime\") AS DateTime, \"KeyName\",");
+            sql.AppendLine("SELECT time_bucket(CAST({0} AS interval), \"DateTime\") AS DateTime, \"KeyName\",");
             // 根据聚合类型生成 SQL 聚合函数
             sql.AppendLine(aggregate switch
             {
@@ -175,9 +176,16 @@ namespace IoTSharp.Storage
                 Aggregate.None => "",
                 _ => throw new ArgumentOutOfRangeException(nameof(aggregate), aggregate, null)
             });
-            sql.AppendLine($"FROM \"TelemetryData\" WHERE \"DeviceId\" = '{deviceId}' AND \"KeyName\" = '{key}' AND \"DateTime\" >= '{begin}' AND \"DateTime\" <= '{end}'");
+            sql.AppendLine("FROM \"TelemetryData\" WHERE \"DeviceId\" = {1} AND \"KeyName\" = {2} AND \"DateTime\" >= {3} AND \"DateTime\" <= {4}");
             sql.AppendLine("GROUP BY DateTime, \"KeyName\" ORDER BY DateTime ASC");
-            var result = await context.Database.SqlQuery<TelemetryDataDto>(sql.ToString()).ToListAsync();
+            var interval = every.TotalMilliseconds.ToString(CultureInfo.InvariantCulture) + " milliseconds";
+            var result = await context.Database.SqlQuery<TelemetryDataDto>(
+                sql.ToString(),
+                interval,
+                deviceId,
+                key,
+                begin,
+                end).ToListAsync();
             result.ToList().ForEach(e =>
             {
                 e.DataType = dataType;

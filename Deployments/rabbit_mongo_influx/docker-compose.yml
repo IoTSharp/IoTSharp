@@ -44,6 +44,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       TZ: Asia/Shanghai
+      JwtKey: ${JWT_KEY:?JWT_KEY must be set}
     depends_on:
       - pgsql
       - mongodb1

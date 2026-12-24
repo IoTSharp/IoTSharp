@@ -101,7 +101,6 @@
 </template>
 
 <script setup lang="ts">
-import Cookies from 'js-cookie';
 import { computed, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Hide, Unlock, User, View } from '@element-plus/icons-vue';
@@ -289,7 +288,6 @@ const submitSignIn = async (captchaMove: number) => {
 
 		if (code === CAPTCHA_SUCCESS_CODE && token) {
 			Session.set('token', token);
-			Cookies.set('userName', ruleForm.userName);
 			dialogVisible.value = false;
 
 			if (!themeConfig.value.isRequestRoutes) {

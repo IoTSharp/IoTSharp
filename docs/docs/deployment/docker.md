@@ -44,6 +44,8 @@ http://localhost:2927
 4. 启动 IoTSharp 容器和依赖组件。
 5. 首次访问时完成 Installer 初始化。
 
+所有 Compose profile 都要求外部提供 `JWT_KEY`。请使用部署系统的 secret 存储注入一个至少 32 个 UTF-8 字节的随机密钥，并让同一部署的所有 IoTSharp 实例使用相同值。缺少该变量、使用占位值或使用重复模式时，Compose 或应用启动会失败。密钥轮换会使现有 access token 失效，应配合重新登录和观察窗口执行。
+
 ## SonnetDB Profile
 
 SonnetDB Profile 使用独立 Compose 文件：

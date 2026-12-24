@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
 using IoTSharp.Contracts;
 
 namespace IoTSharp.Test;
@@ -9,6 +10,8 @@ namespace IoTSharp.Test;
 /// <summary>集中验证 IoTSharpTestProfile 相关的测试行为。</summary>
 public sealed class IoTSharpTestProfile
 {
+    private static readonly string TestJwtKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
     public required string Name { get; init; }
 
     public required DataBaseType DataBase { get; init; }
@@ -69,7 +72,7 @@ public sealed class IoTSharpTestProfile
             ["CoapServer:DefaultPort"] = CoapPort.ToString(),
             ["ConsumerThreadCount"] = ConsumerThreadCount.ToString(),
             ["DbContextPoolSize"] = DbContextPoolSize.ToString(),
-            ["JwtKey"] = "iotsharp-test-jwt-key-change-me-32-bytes-minimum",
+            ["JwtKey"] = TestJwtKey,
             ["JwtExpireHours"] = "24",
             ["JwtIssuer"] = "IoTSharp.Net",
             ["JwtAudience"] = "IoTSharp.Net",

@@ -73,6 +73,8 @@ SonnetDB Profile 会同时把关系库、时序库、缓存、对象桶和平台
 - `JwtAudience`
 - `JwtExpireHours`
 
+`JwtKey` 必须由部署环境通过外部 secret 注入。仓库中的 appsettings profile 保留空值，Compose 文件通过 `JWT_KEY` 环境变量传入。密钥至少需要 32 个 UTF-8 字节，并且不能使用占位文本、仓库默认值或重复模式。多实例部署使用同一个稳定密钥，轮换密钥后现有 access token 会失效，需要安排重新登录窗口。
+
 ### ACME / 证书
 
 如果启用 ACME 或证书通信，需要重点检查：
@@ -86,3 +88,4 @@ SonnetDB Profile 会同时把关系库、时序库、缓存、对象桶和平台
 - 开发环境和生产环境分离。
 - 不要把真实密钥直接提交到仓库。
 - Windows 服务和 Linux 服务都应显式指定环境变量。
+- 启动前为所有实例配置 `JwtKey`，缺少密钥时应用会拒绝启动。

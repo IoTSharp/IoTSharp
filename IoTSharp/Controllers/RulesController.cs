@@ -378,6 +378,9 @@ namespace IoTSharp.Controllers
                     && (!scoped || c.Customer.Id == profile.Customer)).ToList());
         }
 
+        /// <summary>
+        /// 在当前租户和客户范围内保存规则图，并停用该规则的旧流程节点。
+        /// </summary>
         [HttpPost]
         public ApiResult<bool> SaveDiagram(ModelWorkFlow m)
         {
@@ -402,9 +405,13 @@ namespace IoTSharp.Controllers
             }
 
             var profile = this.GetUserProfile();
+            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
             var CreatorId = Guid.NewGuid();
             var CreateDate = DateTime.UtcNow;
-            var rule = _context.FlowRules.Include(c => c.Customer).Include(c => c.Tenant).FirstOrDefault(c => c.RuleId == activity.RuleId);
+            var rule = _context.FlowRules.Include(c => c.Customer).Include(c => c.Tenant).FirstOrDefault(c =>
+                c.RuleId == activity.RuleId
+                && c.Tenant.Id == profile.Tenant
+                && (!scoped || c.Customer.Id == profile.Customer));
             if (rule is null)
             {
                 return new ApiResult<bool>(ApiCode.CantFindObject, "can't find that rule", false);
@@ -413,7 +420,9 @@ namespace IoTSharp.Controllers
             rule.DefinitionsXml = m.Xml;
             rule.Creator = profile.Id.ToString();
             rule.CreateId = CreatorId;
-            _context.Flows.Where(c => c.FlowRule.RuleId == rule.RuleId).ToList().ForEach(c =>
+            _context.Flows.Where(c => c.FlowRule.RuleId == rule.RuleId
+                && c.Tenant.Id == profile.Tenant
+                && (!scoped || c.Customer.Id == profile.Customer)).ToList().ForEach(c =>
             {
                 c.FlowStatus = -1;
             });
@@ -691,19 +700,37 @@ namespace IoTSharp.Controllers
         }
 
 
+        /// <summary>
+        /// 在当前租户和客户范围内保存节点式规则图，并停用该规则的旧流程节点。
+        /// </summary>
         [HttpPost]
-
         public ApiResult<bool> SaveDiagramV(ModelDiagram m)
         {
+            if (m is null || m.RuleId == Guid.Empty)
+            {
+                return new ApiResult<bool>(ApiCode.InValidData, "diagram payload is invalid", false);
+            }
+
             var profile = this.GetUserProfile();
+            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
             try
             {
                 var CreatorId = Guid.NewGuid();
                 var CreateDate = DateTime.UtcNow;
-                var rule = _context.FlowRules.Include(c => c.Customer).Include(c => c.Tenant).FirstOrDefault(c => c.RuleId == m.RuleId);
+                var rule = _context.FlowRules.Include(c => c.Customer).Include(c => c.Tenant).FirstOrDefault(c =>
+                    c.RuleId == m.RuleId
+                    && c.Tenant.Id == profile.Tenant
+                    && (!scoped || c.Customer.Id == profile.Customer));
+                if (rule is null)
+                {
+                    return new ApiResult<bool>(ApiCode.CantFindObject, "can't find that rule", false);
+                }
+
                 rule.Creator = profile.Id.ToString();
                 rule.CreateId = CreatorId;
-                _context.Flows.Where(c => c.FlowRule.RuleId == rule.RuleId).ToList().ForEach(c =>
+                _context.Flows.Where(c => c.FlowRule.RuleId == rule.RuleId
+                    && c.Tenant.Id == profile.Tenant
+                    && (!scoped || c.Customer.Id == profile.Customer)).ToList().ForEach(c =>
                 {
                     c.FlowStatus = -1;
                 });

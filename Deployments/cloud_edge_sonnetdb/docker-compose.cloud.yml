@@ -28,7 +28,7 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       ASPNETCORE_ENVIRONMENT: SonnetDB
       ASPNETCORE_URLS: http://+:8080
-      JwtKey: ${JWT_KEY:-development-only-cloud-edge-sonnetdb-jwt-key-change-me-32-bytes-minimum}
+      JwtKey: ${JWT_KEY:?JWT_KEY must be set}
       ConnectionStrings__IoTSharp: Data Source=sonnetdb+http://cloud-sonnetdb:5080/iotsharp;Token=${CLOUD_SONNETDB_TOKEN:-iotsharp_cloud_sonnetdb_token_change_me};Timeout=100
       ConnectionStrings__TelemetryStorage: Data Source=sonnetdb+http://cloud-sonnetdb:5080/telemetry;Token=${CLOUD_SONNETDB_TOKEN:-iotsharp_cloud_sonnetdb_token_change_me};Timeout=100;Measurement=TelemetryData;AutoCreate=true
       CachingUseSonnetDBConnectionString: Data Source=sonnetdb+http://cloud-sonnetdb:5080/cache;Token=${CLOUD_SONNETDB_TOKEN:-iotsharp_cloud_sonnetdb_token_change_me};Timeout=100

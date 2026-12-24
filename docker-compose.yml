@@ -28,6 +28,7 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
+      JwtKey: ${JWT_KEY:?JWT_KEY must be set}
       ConnectionStrings__IoTSharp: Server=pg_iotsharp_db;Database=${PG_IOTSHARP_POSTGRES_DB:-IoTSharp};Username=${PG_IOTSHARP_POSTGRES_USER:-postgres};Password=${PG_IOTSHARP_POSTGRES_PASSWORD:-iotsharp_pg_dev_password_change_me};Pooling=true;MaxPoolSize=1024;
       ConnectionStrings__TelemetryStorage: Server=pg_iotsharp_db;Database=${PG_IOTSHARP_POSTGRES_DB:-IoTSharp};Username=${PG_IOTSHARP_POSTGRES_USER:-postgres};Password=${PG_IOTSHARP_POSTGRES_PASSWORD:-iotsharp_pg_dev_password_change_me};Pooling=true;MaxPoolSize=1024;
       ConnectionStrings__EventBusStore: ""
@@ -88,6 +89,7 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
+      JwtKey: ${JWT_KEY:?JWT_KEY must be set}
       ConnectionStrings__IoTSharp: Data Source=sonnetdb+http://sonnetdb:5080/iotsharp;Token=iotsharp_sonnetdb_dev_token_change_me;Timeout=100
       ConnectionStrings__TelemetryStorage: Data Source=sonnetdb+http://sonnetdb:5080/telemetry;Token=iotsharp_sonnetdb_dev_token_change_me;Timeout=100;Measurement=TelemetryData;AutoCreate=true
       CachingUseSonnetDBConnectionString: Data Source=sonnetdb+http://sonnetdb:5080/cache;Token=iotsharp_sonnetdb_dev_token_change_me;Timeout=100

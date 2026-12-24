@@ -227,10 +227,10 @@ namespace IoTSharp.Controllers
             _logger.LogInformation(
                 "Dispatched edge task {TaskId} to {TargetKey}, type {TaskType}, runtime {RuntimeType}, instance {InstanceId}",
                 request.TaskId,
-                request.Address.TargetKey,
+                SanitizeLogValue(request.Address.TargetKey),
                 request.TaskType,
-                request.Address.RuntimeType,
-                request.Address.InstanceId);
+                SanitizeLogValue(request.Address.RuntimeType),
+                SanitizeLogValue(request.Address.InstanceId));
 
             return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.Success, "OK", request));
         }
@@ -2656,5 +2656,8 @@ namespace IoTSharp.Controllers
 
             public string status { get; set; }
         }
+
+        private static string SanitizeLogValue(string value)
+            => (value ?? string.Empty).Replace("\r", "\\r").Replace("\n", "\\n");
     }
 }
