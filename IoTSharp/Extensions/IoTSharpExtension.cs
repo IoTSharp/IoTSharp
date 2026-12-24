@@ -322,104 +322,75 @@ namespace IoTSharp
             end.BaseEvent = new BaseEvent() { EventId = peroperation.BaseEvent.EventId };
             end.Flow = new Flow() { FlowId = flow.FlowId };
         }
-        /// <summary>
-        /// 创建网关的子设备。 
-        /// </summary>
-        /// <param name="device">父设备</param>
-        /// <param name="devname">子设备名称</param>
-        /// <param name="_scopeFactor"></param>
-        /// <param name="_logger"></param>
-        /// <returns></returns>
-        internal static Device JudgeOrCreateNewDevice(this Device device, string devname, IServiceScopeFactory _scopeFactor, ILogger _logger)
+
+        /// <summary>单条上报和批量上报共用相同的网关、子设备及归属检查，禁止失败时回退到其他设备。</summary>
+        internal static Device JudgeOrCreateNewDevice(this Device device, string devname, IServiceScopeFactory factory,
+            ILogger logger, bool allowCreate = true)
         {
-            Device devicedatato = null;
-            var changed = false;
-            using (var scope = _scopeFactor.CreateScope())
-            using (var _dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>())
-            {
-
-                if (devname != "me" && device.DeviceType == DeviceType.Gateway)
-                {
-                    var ch = from g in _dbContext.Gateway.Include(g => g.Tenant).Include(g => g.Customer).Include(c => c.Children) where g.Id == device.Id select g;
-                    var gw = ch.FirstOrDefault();
-                    if (gw == null)
-                    {//未处理null的情况
-
-                        devicedatato = _dbContext.Device.Find(device.Id);
-                    }
-                    else
-                    {
-
-                        var subdev = from cd in gw.Children where cd.Name == devname select cd;
-                        if (!subdev.Any())
-                        {
-                            devicedatato = PrepareGatewayChild(_dbContext, gw, devname);
-                            changed = true;
-                            _logger.LogInformation($"网关 {gw.Id}-{gw.Name}在线.添加了子设备{devicedatato.Name}");
-                        }
-                        else
-                        {
-                            devicedatato = subdev.FirstOrDefault();
-                            _logger.LogDebug($"网关子设备 {devicedatato.Id}-{devicedatato.Name}在线.");
-                        }
-                    }
-                }
-                else
-                {
-                    devicedatato = device;
-                    _logger.LogDebug($"独立设备 {devicedatato.Id}-{devicedatato.Name}在线.");
-                }
-                if (changed)
-                {
-                    _dbContext.SaveChanges();
-                }
-            }
-            return devicedatato;
+            if (device == null || device.Deleted || device.Id == Guid.Empty || string.IsNullOrWhiteSpace(devname))
+                throw new InvalidOperationException("设备身份无效。");
+            if (MqttTopicAuthorization.IsSelf(device, devname))
+                return device;
+            if (device.DeviceType != DeviceType.Gateway)
+                throw new InvalidOperationException("直连设备不能代理其他设备。");
+            using var scope = factory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var gateway = GatewayQuery(context, device).SingleOrDefault();
+            var targets = ResolveChildren(context, gateway, [devname], allowCreate);
+            if (context.ChangeTracker.HasChanges())
+                context.SaveChanges();
+            return targets[devname];
         }
 
-        /// <summary>按完整上报包一次加载当前网关的绑定，按原名称返回设备 ID，仅为不存在的名称创建子设备。</summary>
-        /// <remarks>会话副本可能不含租户及客户标识，必须以数据库中的网关和归属关系为准。</remarks>
+        /// <summary>批量上报先核对整包所属网关、租户和客户，再由同一个事务创建新子设备。</summary>
         internal static async Task<IReadOnlyDictionary<string, Guid>> ResolveGatewayReportTargetsAsync(
             this Device session, IReadOnlyCollection<string> names, IServiceScopeFactory scopeFactory)
         {
-            if (session.Deleted || session.Id == Guid.Empty)
-                throw new InvalidOperationException("上报设备不可用。");
-            if (session.DeviceType != DeviceType.Gateway || names.All(name => name == "me"))
-                return names.ToDictionary(name => name, _ => session.Id, StringComparer.Ordinal);
+            if (session == null || session.Deleted || session.Id == Guid.Empty || session.DeviceType != DeviceType.Gateway)
+                throw new InvalidOperationException("上报网关不可用。");
 
             using var scope = scopeFactory.CreateScope();
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var gateway = await context.Gateway.AsTracking()
-                .Include(g => g.Tenant).Include(g => g.Customer).Include(g => g.Children)
-                .FirstOrDefaultAsync(g => g.Id == session.Id && !g.Deleted);
-            if (gateway?.Tenant is not { Deleted: false } || gateway.Customer is not { Deleted: false }
-                || (session.TenantId.HasValue && session.TenantId != gateway.TenantId)
-                || (session.CustomerId.HasValue && session.CustomerId != gateway.CustomerId))
-                throw new InvalidOperationException("网关或所属租户、客户不可用。");
+            var gateway = await GatewayQuery(context, session).SingleOrDefaultAsync();
+            var targets = ResolveChildren(context, gateway, names, allowCreate: true);
+            if (context.ChangeTracker.HasChanges())
+                await context.SaveChangesAsync();
+            return targets.ToDictionary(item => item.Key, item => item.Value.Id, StringComparer.Ordinal);
+        }
 
+        private static IQueryable<Gateway> GatewayQuery(ApplicationDbContext db, Device session) =>
+            db.Device.AsTracking().WithActiveOwnership().OfType<Gateway>()
+                .Include(g => g.Tenant).Include(g => g.Customer).Include(g => g.Children)
+                .Where(g => g.Id == session.Id && g.TenantId == session.TenantId && g.CustomerId == session.CustomerId);
+
+        private static Dictionary<string, Device> ResolveChildren(ApplicationDbContext context, Gateway gateway,
+            IReadOnlyCollection<string> names, bool allowCreate)
+        {
+            if (gateway == null || names.Any(string.IsNullOrWhiteSpace))
+                throw new InvalidOperationException("网关或所属租户、客户不可用。");
             var requested = names.ToHashSet(StringComparer.Ordinal);
-            var targets = new Dictionary<string, Guid>(names.Count, StringComparer.Ordinal);
-            if (requested.Remove("me"))
-                targets.Add("me", gateway.Id);
+            var targets = new Dictionary<string, Device>(names.Count, StringComparer.Ordinal);
+            foreach (var self in names.Where(name => MqttTopicAuthorization.IsSelf(gateway, name)))
+            {
+                requested.Remove(self);
+                targets.Add(self, gateway);
+            }
             foreach (var child in gateway.Children)
             {
                 if (!requested.Contains(child.Name))
                     continue;
-                if (child.Deleted || child.TenantId != gateway.TenantId || child.CustomerId != gateway.CustomerId
-                    || !targets.TryAdd(child.Name, child.Id))
+                if (child.Deleted || child.DeviceType != DeviceType.Device || child.TenantId != gateway.TenantId
+                    || child.CustomerId != gateway.CustomerId || !targets.TryAdd(child.Name, child))
                     throw new InvalidOperationException("网关子设备归属异常或名称不唯一。");
             }
-
-            var changed = false;
             foreach (var name in names)
             {
                 if (targets.ContainsKey(name))
                     continue;
-                targets.Add(name, PrepareGatewayChild(context, gateway, name).Id);
-                changed = true;
+                if (!allowCreate)
+                    throw new InvalidOperationException("子设备未绑定。");
+                targets.Add(name, PrepareGatewayChild(context, gateway, name));
             }
-            if (changed)
-                await context.SaveChangesAsync();
             return targets;
         }
 

@@ -51,12 +51,13 @@ namespace IoTSharp.Services.MQTTControllers
         }
 
         [MqttRoute()]
-        public Task UpdateStatus()
+        public async Task UpdateStatus()
         {
             var dto = JsonObjectSerializer.Deserialize<CreateAlarmDto>(Message.ConvertPayloadToString());
-            dto.OriginatorName = device.Name;
-            _queue.PublishDeviceAlarm(dto);
-            return Ok();
+            dto.OriginatorName = device.Id.ToString("D");
+            dto.OriginatorType = device.DeviceType == DeviceType.Gateway ? OriginatorType.Gateway : OriginatorType.Device;
+            await _queue.PublishDeviceAlarm(dto);
+            await Ok();
         }
     }
 }

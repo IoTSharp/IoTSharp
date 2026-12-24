@@ -16,7 +16,7 @@ namespace IoTSharp.Test.Api.Authorization;
 public sealed class TokenErrorRedactionTests(AppFixture fixture)
 {
     [Theory(Timeout = 30000)]
-    [InlineData("POST", "Devices/{0}/Rpc/probe", HttpStatusCode.OK)]
+    [InlineData("POST", "Devices/{0}/Rpc/probe", HttpStatusCode.Unauthorized)]
     [InlineData("POST", "Devices/{0}/Telemetry", HttpStatusCode.OK)]
     [InlineData("GET", "Devices/{0}/Attributes/AnySide", HttpStatusCode.OK)]
     [InlineData("POST", "Devices/{0}/Attributes", HttpStatusCode.OK)]
@@ -46,6 +46,8 @@ public sealed class TokenErrorRedactionTests(AppFixture fixture)
         Assert.Equal(status, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync(cancellation);
         Assert.False(body.Contains(token, StringComparison.OrdinalIgnoreCase), "The error response exposed the credential.");
+        if (status == HttpStatusCode.Unauthorized)
+            return;
         var result = await response.Content.ReadFromJsonAsync<ApiResult>(cancellation);
         Assert.Equal((int)ApiCode.NotFoundDevice, result!.Code);
     }

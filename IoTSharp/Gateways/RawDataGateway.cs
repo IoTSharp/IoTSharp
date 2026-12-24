@@ -107,7 +107,7 @@ namespace IoTSharp.Gateways
                                 string _devname = buid_dev_name(atts, jt, jo);
                                 if (!string.IsNullOrEmpty(_devname))
                                 {
-                                    push_one_device_data_with_json(jo, jt, _dev, _devname, atts, ts_field, ts_format);
+                                    await PublishMappedDeviceAsync(jo, jt, _dev, _devname, atts, ts_field, ts_format);
                                 }
                                 else
                                 {
@@ -130,7 +130,7 @@ namespace IoTSharp.Gateways
                         string _devname = buid_dev_name(atts, jt, null);
                         if (!string.IsNullOrEmpty(_devname))
                         {
-                            push_one_device_data_with_json(jt, jroot, _dev, _devname, atts, ts_field, ts_format);
+                            await PublishMappedDeviceAsync(jt, jroot, _dev, _devname, atts, ts_field, ts_format);
                             result = new ApiResult(ApiCode.Success, "OK");
                         }
                         else
@@ -190,7 +190,7 @@ namespace IoTSharp.Gateways
             return _result;
         }
 
-        private async void push_one_device_data_with_json(JsonNode jt, JsonNode jroot, Device _dev, string _devname, AttributeLatest[] atts, string ts_field, string ts_format)
+        private async Task PublishMappedDeviceAsync(JsonNode jt, JsonNode jroot, Device _dev, string _devname, AttributeLatest[] atts, string ts_field, string ts_format)
         {
             var device = _dev.JudgeOrCreateNewDevice(_devname, _scopeFactor, _logger);
             var pairs_att = new Dictionary<string, object>();

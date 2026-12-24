@@ -59,7 +59,7 @@ namespace IoTSharp.Services.MQTTControllers
             {
                 _devname = value;
                 _dev = GetSessionItem<Device>();
-                device = _dev.JudgeOrCreateNewDevice(devname, _scopeFactor, _logger);
+                device = _dev.JudgeOrCreateNewDevice(devname, _scopeFactor, _logger, allowCreate: false);
                 _queue.PublishActive(_dev.Id, ActivityStatus.Activity);
                 if (_dev.DeviceType == DeviceType.Gateway)
                 {

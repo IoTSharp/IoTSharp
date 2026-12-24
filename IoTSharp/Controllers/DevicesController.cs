@@ -95,15 +95,9 @@ namespace IoTSharp.Controllers
         [ProducesDefaultResponseType]
         public async Task<ApiResult<List<Device>>> GetAllDevices([FromQuery] Guid customerId)
         {
-            var profile = this.GetUserProfile();
-            var scopedCustomerId = User.IsInRole(nameof(UserRole.TenantAdmin)) && customerId != Guid.Empty
-                ? customerId
-                : profile.Customer;
-            var f = from c in _context.Device
-                    where c.CustomerId == scopedCustomerId
-                        && c.TenantId == profile.Tenant
-                        && !c.Deleted
-                    select c;
+            var scope = DeviceUserScope.From(User);
+            var scopedCustomerId = scope.SelectCustomer(customerId);
+            var f = scope.Filter(_context).AsNoTracking().Where(c => c.CustomerId == scopedCustomerId);
             if (!f.Any())
             {
                 return new ApiResult<List<Device>>(ApiCode.CustomerDoesNotHaveDevice, $"The customer {scopedCustomerId} does not have any device", null);
@@ -126,19 +120,13 @@ namespace IoTSharp.Controllers
         [ProducesDefaultResponseType]
         public async Task<ApiResult<PagedData<DeviceDetailDto>>> GetDevices([FromQuery] DeviceParam m)
         {
-            var profile = this.GetUserProfile();
+            var scope = DeviceUserScope.From(User);
             m.Limit = m.Limit < 5 ? 5 : m.Limit;
             try
             {
 
-                var scopedCustomerId = User.IsInRole(nameof(UserRole.TenantAdmin)) && m.customerId != Guid.Empty
-                    ? m.customerId
-                    : profile.Customer;
-                var query = from c in _context.Device
-                            where c.CustomerId == scopedCustomerId
-                                && c.TenantId == profile.Tenant
-                                && !c.Deleted
-                            select c;
+                var scopedCustomerId = scope.SelectCustomer(m.customerId);
+                var query = scope.Filter(_context).Where(c => c.CustomerId == scopedCustomerId);
                 if (m.OnlyActive)
                 {
                     var al = from a in _context.AttributeLatest
@@ -203,8 +191,9 @@ namespace IoTSharp.Controllers
                     .Skip((m.Offset) * m.Limit)
                     .Take(m.Limit)
                     .ToListAsync();
-                await EnsureDeviceIdentitiesAsync(devices);
-                var lst = devices.Select(ToDeviceDetailDto).ToList();
+                if (scope.CanManage)
+                    await EnsureDeviceIdentitiesAsync(devices);
+                var lst = devices.Select(x => ToDeviceDetailDto(x, scope.CanManage)).ToList();
                 await QueryActivityInfo(lst);
                 ApplyOnlineState(lst, DateTime.UtcNow);
                 return new ApiResult<PagedData<DeviceDetailDto>>(ApiCode.Success, "OK", new PagedData<DeviceDetailDto>
@@ -335,16 +324,20 @@ namespace IoTSharp.Controllers
             }
         }
 
-        private static DeviceDetailDto ToDeviceDetailDto(Device x)
+        private static DeviceDetailDto ToDeviceDetailDto(Device x, bool canManage)
         {
             return new DeviceDetailDto()
             {
                 Id = x.Id,
                 Name = x.Name,
-                IdentityId = x.DeviceIdentity?.IdentityId,
-                IdentityValue = x.DeviceIdentity?.IdentityType == IdentityType.X509Certificate ? "" : x.DeviceIdentity?.IdentityValue,
+                IdentityId = canManage ? x.DeviceIdentity?.IdentityId : null,
+                IdentityValue = !canManage || x.DeviceIdentity?.IdentityType == IdentityType.X509Certificate
+                    ? "" : x.DeviceIdentity?.IdentityValue,
                 DeviceType = x.DeviceType,
-                Owner = x.Owner,
+                Owner = x.Owner == null ? null : new Gateway
+                {
+                    Id = x.Owner.Id, Name = x.Owner.Name, DeviceType = DeviceType.Gateway, Timeout = x.Owner.Timeout
+                },
                 OwnerName = x.Owner?.Name ?? x.Product?.Name,
                 OwnerType = x.Owner != null ? nameof(DeviceType.Gateway) : x.Product != null ? "Product" : null,
                 TenantId = x.Tenant.Id,
@@ -412,14 +405,14 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="deviceId"></param>
         /// <returns></returns>
-        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpGet("{deviceId}/Identity")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
         [ProducesDefaultResponseType]
         public async Task<ApiResult<DeviceIdentity>> GetIdentity(Guid deviceId)
         {
-            var dev = await FoundAsync(deviceId);
+            var dev = await FoundAsync(deviceId, manage: true);
             if (dev == null)
             {
                 return new ApiResult<DeviceIdentity>(ApiCode.CantFindObject, "CantFindObject", null);
@@ -510,6 +503,7 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="deviceId">设备标识；沿用设备查询的租户和客户权限范围。</param>
         /// <returns>一个压缩包，包含ca.crt client.crt client.key</returns>
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpGet("{deviceId}/DownloadCertificates")]
         [ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
         [ProducesResponseType(typeof(ApiResult), StatusCodes.Status400BadRequest)]
@@ -518,7 +512,7 @@ namespace IoTSharp.Controllers
         {
             try
             {
-                var device = await FoundAsync(deviceId);
+                var device = await FoundAsync(deviceId, manage: true);
                 var dt = device?.DeviceIdentity;
                 if (dt == null || dt.IdentityType != IdentityType.X509Certificate || string.IsNullOrEmpty(dt.IdentityValue))
                 {
@@ -637,10 +631,7 @@ namespace IoTSharp.Controllers
         [ProducesDefaultResponseType]
         public async Task<ApiResult<List<AttributeDataDto>>> GetAttributeLatestByKeyNameAndDeviceId(AttributeLatestByKeyNameAndDeviceIdDto dto)
         {
-            var profile = this.GetUserProfile();
-            var tenantWide = User.IsInRole(nameof(UserRole.TenantAdmin));
-            var accessible = _context.Device.Where(d => !d.Deleted && d.TenantId == profile.Tenant
-                && (tenantWide || d.CustomerId == profile.Customer)).Select(d => d.Id);
+            var accessible = DeviceUserScope.From(User).Filter(_context).Select(d => d.Id);
             var latest = await _context.AttributeLatest
                 .Where(p => dto.deviceIds.Any(c => c == p.DeviceId)
                     && accessible.Contains(p.DeviceId)
@@ -703,58 +694,15 @@ namespace IoTSharp.Controllers
 
 
 
-        private async Task<bool> CanAccessDeviceAsync(Guid deviceId)
-        {
-            if (User.IsInRole(nameof(UserRole.TenantAdmin)))
-            {
-                var tid = Guid.Parse(User.Claims.First(c => c.Type == IoTSharpClaimTypes.Tenant).Value);
-                return await _context.Device
-                    .AsNoTracking()
-                    .AnyAsync(d => d.Id == deviceId
-                        && d.TenantId == tid
-                        && !d.Deleted);
-            }
+        /// <summary>批量读取、单设备读取与写操作共享同一资源范围。</summary>
+        private Task<bool> CanAccessDeviceAsync(Guid deviceId) =>
+            DeviceUserScope.From(User).Filter(_context).AnyAsync(d => d.Id == deviceId);
 
-            if (User.IsInRole(nameof(UserRole.NormalUser)))
-            {
-                var cid = Guid.Parse(User.Claims.First(c => c.Type == IoTSharpClaimTypes.Customer).Value);
-                return await _context.Device
-                    .AsNoTracking()
-                    .AnyAsync(d => d.Id == deviceId
-                        && d.CustomerId == cid
-                        && !d.Deleted);
-            }
-
-            return false;
-        }
-
-        private async Task<Device> FoundAsync(Guid deviceId)
-        {
-            Device dev = null;
-            if (User.IsInRole(nameof(UserRole.TenantAdmin)))
-            {
-                var tid = Guid.Parse(User.Claims.First(c => c.Type == IoTSharpClaimTypes.Tenant).Value);
-                dev = await _context.Device
-                    .Include(d => d.Tenant)
-                    .Include(d => d.Customer)
-                    .Include(d => d.DeviceIdentity)
-                    .Include(d => d.Owner)
-                    .Include(d => d.Product)
-                    .FirstOrDefaultAsync(d => d.Id == deviceId && d.TenantId == tid && !d.Deleted);
-            }
-            else if (User.IsInRole(nameof(UserRole.NormalUser)))
-            {
-                var profile = this.GetUserProfile();
-                dev = await _context.Device
-                    .Include(d => d.Tenant)
-                    .Include(d => d.Customer)
-                    .Include(d => d.DeviceIdentity)
-                    .Include(d => d.Owner)
-                    .Include(d => d.Product)
-                    .FirstOrDefaultAsync(d => d.Id == deviceId && d.TenantId == profile.Tenant && d.CustomerId == profile.Customer && !d.Deleted);
-            }
-            return dev;
-        }
+        private Task<Device> FoundAsync(Guid deviceId, bool manage = false) =>
+            DeviceUserScope.From(User).Filter(_context, manage)
+                .Include(d => d.Tenant).Include(d => d.Customer).Include(d => d.DeviceIdentity)
+                .Include(d => d.Owner).Include(d => d.Product)
+                .FirstOrDefaultAsync(d => d.Id == deviceId);
 
 
 
@@ -918,12 +866,10 @@ namespace IoTSharp.Controllers
             }
             else
             {
-                if (x.DeviceIdentity == null)
-                {
+                var scope = DeviceUserScope.From(User);
+                if (scope.CanManage && x.DeviceIdentity == null)
                     await EnsureDeviceIdentityAsync(x);
-                }
-
-                var device = ToDeviceDetailDto(x);
+                var device = ToDeviceDetailDto(x, scope.CanManage);
                 await QueryActivityInfo(device);
                 return new ApiResult<DeviceDetailDto>(ApiCode.Success, "Ok", device);
             }
@@ -955,26 +901,9 @@ namespace IoTSharp.Controllers
                 return new ApiResult<bool>(ApiCode.InValidData, "Device's Identity not InValidData", false);
             }
 
-            var cid = User.Claims.First(c => c.Type == IoTSharpClaimTypes.Customer);
-            var tid = User.Claims.First(c => c.Type == IoTSharpClaimTypes.Tenant);
-            var dev = _context.Device
-                .Include(d => d.Tenant)
-                .Include(d => d.Customer)
-                .Include(d => d.DeviceIdentity)
-                .FirstOrDefault(d => d.Id == device.Id);
-
+            var dev = await FoundAsync(device.Id, manage: true);
             if (dev == null)
-            {
-                return new ApiResult<bool>(ApiCode.NotFoundDevice, "Device's Identity not found", false);
-            }
-
-            var tenid = dev.Tenant?.Id;
-            var cusid = dev.Customer?.Id;
-
-            if (dev.Tenant?.Id.ToString() != tid.Value || dev.Customer?.Id.ToString() != cid.Value)
-            {
-                return new ApiResult<bool>(ApiCode.DoNotAllow, "Do not allow access to devices from other customers or tenants", false);
-            }
+                return new ApiResult<bool>(ApiCode.NotFoundDevice, "Device not found", false);
             dev.Name = device.Name;
             dev.Timeout = device.Timeout;
             dev.DeviceType = device.DeviceType;
@@ -1034,7 +963,9 @@ namespace IoTSharp.Controllers
         [ProducesDefaultResponseType]
         public async Task<ApiResult<Device>> PostDevice(Guid id, DevicePostProductDto device)
         {
-            var profile = this.GetUserProfile();
+            var profile = DeviceUserScope.From(User);
+            if (!profile.CanManage)
+                return new ApiResult<Device>(ApiCode.DoNotAllow, "Access denied", null);
             var product = await _context.Products.Include(p => p.DefaultAttributes)
                 .FirstOrDefaultAsync(p => p.Id == id
                     && !p.Deleted
@@ -1068,23 +999,20 @@ namespace IoTSharp.Controllers
         [ProducesDefaultResponseType]
         public async Task<ApiResult<Device>> PostDevice(DevicePostDto device)
         {
-            var cid = User.Claims.First(c => c.Type == IoTSharpClaimTypes.Customer);
-            var tid = User.Claims.First(c => c.Type == IoTSharpClaimTypes.Tenant);
-            var devvalue = new Device()
-            {
-                Name = device.Name,
-                DeviceType = device.DeviceType,
-                Timeout = device.Timeout,
-                Deleted = false,
-
-            };
-            devvalue.Tenant = _context.Tenant.Find(new Guid(tid.Value));
-            devvalue.Customer = _context.Customer.Find(new Guid(cid.Value));
-
-            if (devvalue.Tenant == null || devvalue.Customer == null)
-            {
+            var scope = DeviceUserScope.From(User);
+            var customer = scope.CanManage
+                ? await _context.Customer.Include(c => c.Tenant).SingleOrDefaultAsync(c =>
+                    c.Id == scope.Customer && !c.Deleted && c.Tenant.Id == scope.Tenant && !c.Tenant.Deleted)
+                : null;
+            if (customer == null)
                 return new ApiResult<Device>(ApiCode.NotFoundTenantOrCustomer, "Not found Tenant or Customer", null);
-            }
+
+            Device devvalue = device.DeviceType == DeviceType.Gateway ? new Gateway() : new Device();
+            devvalue.Name = device.Name;
+            devvalue.DeviceType = device.DeviceType;
+            devvalue.Timeout = device.Timeout;
+            devvalue.Tenant = customer.Tenant;
+            devvalue.Customer = customer;
             Product product = null;
             if (device.ProductId.HasValue && device.ProductId.Value != Guid.Empty)
             {
@@ -1139,7 +1067,7 @@ namespace IoTSharp.Controllers
         [ProducesDefaultResponseType]
         public async Task<ApiResult<bool>> DeleteDevice(Guid id)
         {
-            Device device = await FoundAsync(id);
+            Device device = await FoundAsync(id, manage: true);
 
             if (device == null)
             {
@@ -1241,66 +1169,72 @@ namespace IoTSharp.Controllers
             return _context.Device.Any(e => e.Id == id);
         }
 
-        /// <summary>
-        /// 远程控制指定设备， 此方法通过给远程设备发送mqtt消息进行控制，设备在收到信息后回复结果，此方法才算调用结束
-        /// </summary>
-        /// <param name="access_token"></param>
-        /// <param name="method"></param>
-        /// <param name="timeout"></param>
-        /// <param name="args"></param>
-        /// <returns></returns>
-        [AllowAnonymous]
+        /// <summary>兼容原令牌路由。令牌只定位目标，必须另有管理权限并通过设备归属校验。</summary>
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpPost("{access_token}/Rpc/{method}")]
-        [ProducesResponseType(StatusCodes.Status200OK)]
-        [ProducesResponseType(typeof(ApiResult<Dic>), StatusCodes.Status404NotFound)]
-        [ProducesDefaultResponseType]
         public async Task<ActionResult<string>> Rpc(string access_token, string method, int timeout, object args)
         {
-            ActionResult<string> result = null;
-            var (ok, dev) = _context.GetDeviceByToken(access_token);
-            if (ok)
+            var target = await _context.Device.ResolveAccessTokenAsync(access_token, HttpContext.RequestAborted);
+            return await InvokeCommandAsync(target?.Id ?? Guid.Empty, method, timeout, args);
+        }
+
+        /// <summary>按设备 ID 下发命令，调用方使用登录凭据，无需在 URL 中暴露设备密钥。</summary>
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
+        [HttpPost("{deviceId:guid}/commands/{method}")]
+        public Task<ActionResult<string>> Command(Guid deviceId, string method, int timeout, object args) =>
+            InvokeCommandAsync(deviceId, method, timeout, args);
+
+        private async Task<ActionResult<string>> InvokeCommandAsync(Guid deviceId, string method, int timeout, object args)
+        {
+            var target = await DeviceUserScope.From(User).Filter(_context, manage: true)
+                .AsNoTracking().Include(d => d.Owner).SingleOrDefaultAsync(d => d.Id == deviceId, HttpContext.RequestAborted);
+            if (target == null)
+                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, "Device not found", null));
+            if (!MqttTopicAuthorization.IsSegment(method) || timeout is < 0 or > 120)
+                return BadRequest(new ApiResult(ApiCode.InValidData, "Invalid method or timeout"));
+
+            var duration = TimeSpan.FromSeconds(timeout == 0 ? 10 : timeout);
+            var payload = JsonObjectSerializer.Serialize(args);
+            try
             {
-                _logger.LogInformation("RPC device authentication failed");
-                return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, "device access token not found", null));
+                byte[] response;
+                var host = _setting.MqttClient?.MqttBroker;
+                if (string.IsNullOrEmpty(host) || host == "built-in")
+                {
+                    var broker = HttpContext.RequestServices.GetRequiredService<MqttBrokerAuthorization>();
+                    response = await broker.InvokeAsync(target, method, payload, duration, HttpContext.RequestAborted);
+                }
+                else
+                {
+                    // 外部 Broker 保留原协议。名称不能唯一标识子设备时禁止向公共主题下发。
+                    var name = target.Owner == null ? target.Id.ToString("D") : target.Name;
+                    if (!MqttTopicAuthorization.IsSegment(name) || (target.Owner != null &&
+                        (Guid.TryParse(name, out _) || name == "me" ||
+                         await _context.Device.AnyAsync(d => d.Id != target.Id && d.Name == name && !d.Deleted))))
+                        return BadRequest(new ApiResult(ApiCode.InValidData, "Ambiguous RPC target"));
+                    using var client = new RpcClient(_mqtt, _logger);
+                    await client.ConnectAsync();
+                    try
+                    {
+                        response = await client.ExecuteAsync(duration, name, method, payload,
+                            MqttQualityOfServiceLevel.AtMostOnce, HttpContext.RequestAborted);
+                    }
+                    finally
+                    {
+                        await client.DisconnectAsync();
+                    }
+                }
+                return Ok(System.Text.Encoding.UTF8.GetString(response));
             }
-            else
+            catch (MqttCommunicationTimedOutException)
             {
-                try
-                {
-                    _logger.LogInformation("RPC request accepted for device {DeviceId}", dev.Id);
-                    var rpcClient = new RpcClient(_mqtt, _logger);
-                    var _timeout = TimeSpan.FromSeconds(timeout);
-                    var qos = MqttQualityOfServiceLevel.AtMostOnce;
-                    var payload = JsonObjectSerializer.Serialize(args);
-                    await rpcClient.ConnectAsync();
-                    byte[] response = null;
-                    //如果是网关的子设备， 因为客户端无法知道Id，因此发至名称
-                    if (dev.DeviceType == DeviceType.Device && !string.IsNullOrEmpty(dev.Owner?.Name))
-                    {
-                        _logger.LogInformation($"RPC  设备{dev.Name} 的所有者名称不为空， 因此是子设备。 传入名称 作为topic ");
-                        response = await rpcClient.ExecuteAsync(_timeout, dev.Name, method, payload, qos);
-                    }
-                    else
-                    {
-                        _logger.LogInformation($"RPC  设备{dev.Name} 是网关或者是独立设备， 传入设备ID{dev.Id}");
-                        response = await rpcClient.ExecuteAsync(_timeout, dev.Id.ToString(), method, payload, qos);
-                    }
-                    await rpcClient.DisconnectAsync();
-                    _logger.LogInformation("RPC completed for device {DeviceId}", dev.Id);
-                    result = Ok(System.Text.Encoding.UTF8.GetString(response));
-                }
-                catch (MqttCommunicationTimedOutException)
-                {
-                    _logger.LogWarning("RPC timed out for device {DeviceId}", dev.Id);
-                    result = Ok(new ApiResult(ApiCode.RPCTimeout, "RPC timed out"));
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError("RPC failed for device {DeviceId}. ErrorType={ErrorType}", dev.Id, ex.GetType().Name);
-                    result = Ok(new ApiResult(ApiCode.RPCFailed, "RPC failed"));
-                }
+                return Ok(new ApiResult(ApiCode.RPCTimeout, "RPC timed out"));
             }
-            return result;
+            catch (Exception ex)
+            {
+                _logger.LogWarning("RPC failed. DeviceId={DeviceId}, ErrorType={ErrorType}", target.Id, ex.GetType().Name);
+                return Ok(new ApiResult(ApiCode.RPCFailed, "RPC failed"));
+            }
         }
 
         /// <summary>
@@ -1479,41 +1413,43 @@ namespace IoTSharp.Controllers
         /// <param name="access_token">token</param>
         /// <param name="alarm">警告内容</param>
         /// <returns></returns>
-        /// <remarks>如果是网关设备，当OriginatorName为网关的名称或者ID时，则我们认为他是网关本身的警告，否则我们认为是设备的警告</remarks>
+        /// <remarks>直连设备只代表自己。网关仅能指定已绑定且租户和客户一致的子设备。</remarks>
         [AllowAnonymous]
         [HttpPost("{access_token}/Alarm")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResult<Dic>), StatusCodes.Status404NotFound)]
         [ProducesDefaultResponseType]
-        public ActionResult<ApiResult> Alarm(string access_token, DeviceAlarmDto alarm)
+        public async Task<ActionResult<ApiResult>> Alarm(string access_token, DeviceAlarmDto alarm)
         {
-            var (ok, dev) = _context.GetDeviceByTokenWithTenantCustomer(access_token);
-
-            if (ok)
-            {
+            var device = await _context.Device.ResolveAccessTokenAsync(access_token, HttpContext.RequestAborted);
+            if (device == null)
                 return Ok(new ApiResult<Dic>(ApiCode.NotFoundDevice, "device access token not found", null));
-            }
-            else
+
+            var target = device;
+            var name = alarm.OriginatorName;
+            if (!string.IsNullOrWhiteSpace(name) && name != device.Name && !MqttTopicAuthorization.IsSelf(device, name))
             {
-                try
-                {
-                    _queue.PublishActive(dev.Id, ActivityStatus.Activity);
-                    var cad = new CreateAlarmDto()
-                    {
-                        AlarmDetail = alarm.AlarmDetail,
-                        AlarmType = alarm.AlarmType,
-                        OriginatorName = alarm.OriginatorName,
-                        OriginatorType = dev.DeviceType == DeviceType.Gateway ? OriginatorType.Gateway : OriginatorType.Device,
-                        Serverity = alarm.Serverity
-                    };
-                    _queue.PublishDeviceAlarm(cad);
-                    return Ok(new ApiResult());
-                }
-                catch (Exception ex)
-                {
-                    return Ok(new ApiResult(ApiCode.Exception, $"检查参数是否为空{ex.Message}"));
-                }
+                if (device.DeviceType != DeviceType.Gateway)
+                    return Ok(new ApiResult(ApiCode.NotFoundDevice, "Device not found"));
+                var byId = Guid.TryParse(name, out var id);
+                var matches = await _context.Device.AsNoTracking().WithActiveOwnership()
+                    .Where(d => d.Owner.Id == device.Id && d.DeviceType == DeviceType.Device
+                        && d.TenantId == device.TenantId && d.CustomerId == device.CustomerId
+                        && (byId ? d.Id == id : d.Name == name)).Take(2).ToListAsync(HttpContext.RequestAborted);
+                if (matches.Count != 1 || (!byId && matches[0].Name != name))
+                    return Ok(new ApiResult(ApiCode.NotFoundDevice, "Device not found"));
+                target = matches[0];
             }
+
+            await _queue.PublishActive(device.Id, ActivityStatus.Activity);
+            await _queue.PublishDeviceAlarm(new CreateAlarmDto
+            {
+                AlarmDetail = alarm.AlarmDetail, AlarmType = alarm.AlarmType,
+                OriginatorName = target.Id.ToString("D"),
+                OriginatorType = target.DeviceType == DeviceType.Gateway ? OriginatorType.Gateway : OriginatorType.Device,
+                Serverity = alarm.Serverity
+            });
+            return Ok(new ApiResult());
         }
 
         /// <summary>
@@ -1536,7 +1472,7 @@ namespace IoTSharp.Controllers
                 body = await reader.ReadToEndAsync();
             }
             var (ok, _dev) = _context.GetDeviceByToken(access_token);
-            if (ok)
+            if (ok || _dev.DeviceType != DeviceType.Gateway)
             {
                 return NotFound(new ApiResult(ApiCode.NotFoundDevice, "gateway access token not found"));
             }
@@ -1622,7 +1558,7 @@ namespace IoTSharp.Controllers
         /// <param name="access_token">保留现有路由参数；设备范围使用当前登录账号校验。</param>
         /// <param name="attribute">待新增的设备属性定义。</param>
         /// <returns>新增结果；不可访问设备和配置保留键均不会写入。</returns>
-        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpPost("{access_token}/AddAttribute")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
@@ -1634,7 +1570,7 @@ namespace IoTSharp.Controllers
                 return new ApiResult<bool>(ApiCode.InValidData, "attribute payload is invalid", false);
             }
 
-            if (await FoundAsync(attribute.DeviceId) == null)
+            if (await FoundAsync(attribute.DeviceId, manage: true) == null)
             {
                 return new ApiResult<bool>(ApiCode.NotFoundDevice, "device not found", false);
             }
@@ -1669,14 +1605,14 @@ namespace IoTSharp.Controllers
         /// <param name="devid">待修改设备标识。</param>
         /// <param name="attributes">按服务器侧、客户端侧和任意侧分组的属性值。</param>
         /// <returns>保存结果；任一侧含配置保留键时拒绝整个请求，不写入任何属性。</returns>
-        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpPost("{devid}/EditAttribute")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
         [ProducesDefaultResponseType]
         public async Task<ApiResult<Dic>> EditAttribute(Guid devid, DeviceAttrEditDto attributes)
         {
-            if (devid == Guid.Empty || await FoundAsync(devid) == null)
+            if (devid == Guid.Empty || await FoundAsync(devid, manage: true) == null)
             {
                 return new ApiResult<Dic>(ApiCode.NotFoundDevice, "device not found", null);
             }
@@ -1725,6 +1661,7 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="input">要删除的属性。</param>
         /// <returns>删除结果；不可访问设备和配置保留键均不会删除。</returns>
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpDelete("[action]")]
         public async Task<ApiResult<bool>> RemoveAttribute(RemoveDeviceAttributeInput input)
         {
@@ -1733,7 +1670,7 @@ namespace IoTSharp.Controllers
                 return new ApiResult<bool>(ApiCode.InValidData, "attribute payload is invalid", false);
             }
 
-            if (await FoundAsync(input.DeviceId) == null)
+            if (await FoundAsync(input.DeviceId, manage: true) == null)
             {
                 return new ApiResult<bool>(ApiCode.NotFoundDevice, "device not found", false);
             }
@@ -1767,39 +1704,51 @@ namespace IoTSharp.Controllers
             || string.Equals(key, Constants._EdgeCollectionConfigVersion, StringComparison.OrdinalIgnoreCase)
             || string.Equals(key, Constants._EdgeCollectionConfigUpdatedAt, StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>
-        /// SessionStatus
-        /// </summary>
-        /// <returns></returns>
+        /// <summary>仅返回可见设备的会话摘要，避免公开原始会话中的凭据和客户端自报的标识。</summary>
         [Authorize(Roles = nameof(UserRole.NormalUser))]
         [HttpGet("SessionStatus")]
-        [ProducesResponseType(StatusCodes.Status200OK)]
-        [ProducesDefaultResponseType]
-        public async Task<ApiResult<IList<MqttSessionStatus>>> GetSessionStatus()
+        public async Task<ApiResult<List<SessionSummary>>> GetSessionStatus()
         {
-            return new ApiResult<IList<MqttSessionStatus>>(ApiCode.Success, "OK", await _serverEx.GetSessionsAsync());
+            var sessions = await _serverEx.GetSessionsAsync();
+            var visible = await VisibleSessionsAsync(sessions);
+            return new(ApiCode.Success, "OK", sessions.Where(visible.ContainsKey)
+                .Select(s => new SessionSummary(visible[s], s.CreatedTimestamp, s.PendingApplicationMessagesCount)).ToList());
         }
 
-        /// <summary>
-        /// SessionStatus
-        /// </summary>
-        /// <returns></returns>
+        /// <summary>连接统计与会话统计使用相同设备范围，不暴露其他客户的网络地址。</summary>
         [Authorize(Roles = nameof(UserRole.NormalUser))]
         [HttpGet("ClientStatus")]
-        [ProducesResponseType(StatusCodes.Status200OK)]
-        [ProducesDefaultResponseType]
-        public async Task<ApiResult<IList<MqttClientStatus>>> GetClientStatus()
+        public async Task<ApiResult<List<ClientSummary>>> GetClientStatus()
         {
-            return new ApiResult<IList<MqttClientStatus>>(ApiCode.Success, "OK", await _serverEx.GetClientsAsync());
+            var clients = await _serverEx.GetClientsAsync();
+            var visible = await VisibleSessionsAsync(clients.Select(c => c.Session));
+            return new(ApiCode.Success, "OK", clients.Where(c => visible.ContainsKey(c.Session))
+                .Select(c => new ClientSummary(visible[c.Session], c.ConnectedTimestamp, c.BytesReceived, c.BytesSent)).ToList());
         }
 
         [Authorize(Roles = nameof(UserRole.NormalUser))]
         [HttpGet("SessionsCount")]
-        [ProducesResponseType(StatusCodes.Status200OK)]
-        [ProducesDefaultResponseType]
         public async Task<ApiResult<int>> GetSessionsCount()
         {
-            return new ApiResult<int>(ApiCode.Success, "OK", (await _serverEx.GetClientsAsync()).Count);
+            var clients = await _serverEx.GetClientsAsync();
+            var visible = await VisibleSessionsAsync(clients.Select(c => c.Session));
+            return new(ApiCode.Success, "OK", visible.Count);
         }
+
+        private async Task<Dictionary<MqttSessionStatus, Guid>> VisibleSessionsAsync(IEnumerable<MqttSessionStatus> sessions)
+        {
+            var active = sessions.Where(s => s?.Items[nameof(Device)] is Device)
+                .Select(s => (Session: s, Device: (Device)s.Items[nameof(Device)])).ToList();
+            var ids = active.Select(item => item.Device.Id).Distinct().ToArray();
+            var visible = await DeviceUserScope.From(User).Filter(_context)
+                .Where(d => ids.Contains(d.Id)).Select(d => new { d.Id, d.TenantId, d.CustomerId })
+                .ToDictionaryAsync(d => d.Id);
+            return active.Where(item => visible.TryGetValue(item.Device.Id, out var row)
+                    && row.TenantId == item.Device.TenantId && row.CustomerId == item.Device.CustomerId)
+                .ToDictionary(item => item.Session, item => item.Device.Id);
+        }
+
+        public sealed record SessionSummary(Guid DeviceId, DateTime CreatedTimestamp, long PendingApplicationMessagesCount);
+        public sealed record ClientSummary(Guid DeviceId, DateTime ConnectedTimestamp, long BytesReceived, long BytesSent);
     }
 }

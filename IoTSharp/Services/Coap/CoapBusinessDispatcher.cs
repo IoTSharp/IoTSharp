@@ -2,7 +2,7 @@ using CoAP.Server.Routing;
 using IoTSharp.Contracts;
 using IoTSharp.Data;
 using IoTSharp.EventBus;
-using Microsoft.EntityFrameworkCore;
+using IoTSharp.Data.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System;
@@ -185,7 +185,7 @@ namespace IoTSharp.Services.Coap
 
             await using var scope = _scopeFactory.CreateAsyncScope();
             var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var device = await FindDeviceByAccessTokenAsync(dbContext, accessToken, cancellationToken);
+            var device = await dbContext.Device.ResolveAccessTokenAsync(accessToken, cancellationToken);
             if (device == null)
             {
                 return CoapBusinessDispatchResult.Fail(CoapBusinessDispatchStatus.Unauthorized, "Access token is missing or invalid.");
@@ -243,24 +243,6 @@ namespace IoTSharp.Services.Coap
                 default:
                     return CoapBusinessDispatchResult.Fail(CoapBusinessDispatchStatus.UnsupportedOperation, "CoAP business operation is not supported.");
             }
-        }
-
-        private static async Task<Device> FindDeviceByAccessTokenAsync(ApplicationDbContext dbContext, string accessToken, CancellationToken cancellationToken)
-        {
-            var identity = await dbContext.DeviceIdentities
-                .AsNoTracking()
-                .Where(c => c.IdentityType == IdentityType.AccessToken && c.IdentityId == accessToken)
-                .Select(c => new { c.DeviceId })
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (identity == null)
-            {
-                return null;
-            }
-
-            return await dbContext.Device
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == identity.DeviceId && !c.Deleted, cancellationToken);
         }
 
         private static bool TargetMatches(CoapPlatformRouteMatch route, Device device)
@@ -395,7 +377,7 @@ namespace IoTSharp.Services.Coap
             Device device,
             CreateAlarmDto alarm)
         {
-            alarm.OriginatorName = string.IsNullOrWhiteSpace(alarm.OriginatorName) ? device.Name : alarm.OriginatorName;
+            alarm.OriginatorName = device.Id.ToString("D");
             alarm.OriginatorType = device.DeviceType == DeviceType.Gateway ? OriginatorType.Gateway : OriginatorType.Device;
             await publisher.PublishDeviceAlarm(alarm);
             return CoapBusinessDispatchResult.Success();

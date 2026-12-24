@@ -17,6 +17,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Buffers;
 
+
 namespace IoTSharp.Services.MQTTControllers
 {
     [MqttController]
@@ -62,7 +63,9 @@ namespace IoTSharp.Services.MQTTControllers
             {
                 _devname = value;
                 var _dev = GetSessionItem<Device>();
-                device = _dev.JudgeOrCreateNewDevice(devname, _scopeFactor, _logger);
+                device = _dev.JudgeOrCreateNewDevice(devname, _scopeFactor, _logger,
+                    allowCreate: MqttTopicAuthorization.Classify(_dev, Message.Topic, Message.ResponseTopic)
+                        == MqttTopicAuthorization.Operation.Upload);
                 _queue.PublishActive(_dev.Id, ActivityStatus.Activity);
                 if (_dev.DeviceType == DeviceType.Gateway)
                 {
@@ -110,6 +113,14 @@ namespace IoTSharp.Services.MQTTControllers
             await Ok();
         }
 
+        /// <summary>响应只能发回本连接请求的目标和请求号，不能通过 v5 Response Topic 改写目的地。</summary>
+        private string ResponseTopic(string requestId)
+        {
+            var session = GetSessionItem<MqttDeviceSession>();
+            return MqttTopicAuthorization.ScopeTopic(session.Device, session.Connection,
+                MqttTopicAuthorization.AttributeResponse(devname, requestId));
+        }
+
         [MqttRoute("request/{keyname}/{requestid}/xml")]
         public async Task RequestXML(string keyname, string requestid, MqttRequestContext requestContext)
         {
@@ -125,11 +136,11 @@ namespace IoTSharp.Services.MQTTControllers
                              select at;
                     var attribute = (await qf.ToListAsync())
                         .FirstOrDefault(at => AttributeExposurePolicy.CanExposeValue(at.KeyName, includeSensitiveValues: false));
-                    var responseTopic = requestContext.ResolveResponseTopic($"devices/me/attributes/response/{requestid}");
+                    var responseTopic = ResponseTopic(requestid);
                     await Server.PublishAsync(
                         MqttExtension.ServerSenderClientId,
                         responseTopic,
-                        attribute?.Value_XML,
+                        AttributeExposurePolicy.FilterValue(keyname, attribute?.Value_XML) as string,
                         requestContext,
                         contentType: "application/xml");
                 }
@@ -155,7 +166,7 @@ namespace IoTSharp.Services.MQTTControllers
                              select at;
                     var attribute = (await qf.ToListAsync())
                         .FirstOrDefault(at => AttributeExposurePolicy.CanExposeValue(at.KeyName, includeSensitiveValues: false));
-                    var responseTopic = requestContext.ResolveResponseTopic($"devices/me/attributes/response/{requestid}");
+                    var responseTopic = ResponseTopic(requestid);
                     await Server.PublishAsync(
                         MqttExtension.ServerSenderClientId,
                         responseTopic,
@@ -189,9 +200,9 @@ namespace IoTSharp.Services.MQTTControllers
                         .ToList();
                     foreach (var kv in _dts)
                     {
-                        reps.Add(kv.Key, kv.Value);
+                        reps.Add(kv.Key, AttributeExposurePolicy.FilterValue(kv.Key, kv.Value));
                     }
-                    var responseTopic = requestContext.ResolveResponseTopic($"devices/me/attributes/response/{requestid}");
+                    var responseTopic = ResponseTopic(requestid);
                     await Server.PublishAsync(
                         MqttExtension.ServerSenderClientId,
                         responseTopic,

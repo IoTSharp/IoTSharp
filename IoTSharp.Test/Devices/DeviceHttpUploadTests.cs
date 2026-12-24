@@ -116,6 +116,8 @@ public sealed class DeviceHttpUploadTests
     {
         var db = services.GetRequiredService<ApplicationDbContext>();
         var device = new Device { Id = Guid.NewGuid(), Name = "http-device", DeviceType = DeviceType.Device, Timeout = 300 };
+        device.Tenant = new Tenant { Name = "http-tenant" };
+        device.Customer = new Customer { Name = "http-customer", Tenant = device.Tenant };
         device.DeviceIdentity = new DeviceIdentity
         {
             Id = Guid.NewGuid(), Device = device, DeviceId = device.Id,

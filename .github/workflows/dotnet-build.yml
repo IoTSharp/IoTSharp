@@ -32,6 +32,6 @@ jobs:
           dotnet test IoTSharp.Test/IoTSharp.Test.csproj --configuration Release
           -p:StaticWebAssetsEnabled=false -p:ShouldRunNpmInstall=false
           -p:ShouldRunBuildScript=false -p:GeneratePackageOnBuild=false
-          --filter 'FullyQualifiedName~ApiContractTests|FullyQualifiedName~ConfigurationLeaseMigrationTests|FullyQualifiedName~ConfigurationOperationLeaseTests|FullyQualifiedName~EdgeContractSerializationTests|FullyQualifiedName~MqttRoutingTests|FullyQualifiedName~TestProfileContractTests'
+          --filter 'FullyQualifiedName~ApiContractTests|FullyQualifiedName~ConfigurationLeaseMigrationTests|FullyQualifiedName~ConfigurationOperationLeaseTests|FullyQualifiedName~EdgeContractSerializationTests|FullyQualifiedName~MqttRoutingTests|FullyQualifiedName~MqttTopicAuthorizationTests|FullyQualifiedName~MqttBrokerAuthorizationTests|FullyQualifiedName~MqttUploadTests|FullyQualifiedName~TestProfileContractTests'
       - name: Test IoTSharp.Data.JsonDB
         run: dotnet test IoTSharp.Data.JsonDB/tests/IoTSharp.Data.JsonDB.Tests/IoTSharp.Data.JsonDB.Tests.csproj --configuration Release

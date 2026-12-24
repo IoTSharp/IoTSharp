@@ -157,7 +157,7 @@ namespace IoTSharp.Test.Transport.Coap
         public async Task DispatchAlarmPublishesDeviceAlarm()
         {
             using var services = BuildServices();
-            await SeedDeviceAsync(services, "device-001", DeviceType.Device, "token-001");
+            var deviceId = await SeedDeviceAsync(services, "device-001", DeviceType.Device, "token-001");
             var dispatcher = services.GetRequiredService<ICoapBusinessDispatcher>();
             var publisher = services.GetRequiredService<RecordingPublisher>();
 
@@ -170,7 +170,7 @@ namespace IoTSharp.Test.Transport.Coap
 
             Assert.Equal(CoapBusinessDispatchStatus.Success, result.Status);
             var alarm = Assert.Single(publisher.Alarms);
-            Assert.Equal("device-001", alarm.OriginatorName);
+            Assert.Equal(deviceId.ToString("D"), alarm.OriginatorName);
             Assert.Equal(OriginatorType.Device, alarm.OriginatorType);
             Assert.Equal("HighTemperature", alarm.AlarmType);
         }
@@ -271,6 +271,8 @@ namespace IoTSharp.Test.Transport.Coap
             var device = deviceType == DeviceType.Gateway
                 ? new Gateway { Id = Guid.NewGuid(), Name = name, DeviceType = deviceType, Timeout = 300 }
                 : new Device { Id = Guid.NewGuid(), Name = name, DeviceType = deviceType, Timeout = 300 };
+            device.Tenant = new Tenant { Name = "coap-tenant" };
+            device.Customer = new Customer { Name = "coap-customer", Tenant = device.Tenant };
             var identity = new DeviceIdentity
             {
                 Id = Guid.NewGuid(),

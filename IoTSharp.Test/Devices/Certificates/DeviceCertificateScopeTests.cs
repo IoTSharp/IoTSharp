@@ -186,7 +186,8 @@ public sealed class DeviceCertificateScopeTests
         {
             new(IoTSharpClaimTypes.Tenant, seeded.TenantId.ToString()),
             new(IoTSharpClaimTypes.Customer, seeded.CustomerId.ToString()),
-            new(ClaimTypes.Role, nameof(UserRole.NormalUser))
+            new(ClaimTypes.Role, nameof(UserRole.NormalUser)),
+            new(ClaimTypes.Role, nameof(UserRole.CustomerAdmin))
         };
         // 根据当前测试条件选择对应的验证路径。
         if (tenantAdmin)

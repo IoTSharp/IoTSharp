@@ -15,24 +15,22 @@ namespace IoTSharp.Data
 {
     public static class DataExtension
     {
-        public static (bool ok, Device device) GetDeviceByTokenWithTenantCustomer(this ApplicationDbContext _context, string access_token)
-        {
-            var deviceIdentity = from id in _context.DeviceIdentities.Include(di => di.Device) where id.IdentityId == access_token && id.IdentityType == IdentityType.AccessToken select id;
-            var devices = from dev in _context.Device.Include(g => g.Customer).Include(g => g.Tenant)
-                          where deviceIdentity.Any() && dev.Id == deviceIdentity.FirstOrDefault().Device.Id && !dev.Deleted
-                          select dev;
+        /// <summary>兼容原返回约定，ok 为 true 表示未找到唯一的有效设备。</summary>
+        public static (bool ok, Device device) GetDeviceByTokenWithTenantCustomer(this ApplicationDbContext context, string access_token) =>
+            ResolveToken(context.Device.Include(d => d.Tenant).Include(d => d.Customer), access_token);
 
-            bool ok = deviceIdentity == null || !devices.Any();
-            return (ok, devices.FirstOrDefault());
-        }
-        public static (bool ok, Device device) GetDeviceByToken(this ApplicationDbContext _context, string access_token)
+        /// <summary>按设备令牌验证完整归属，返回设备和所属网关。ok 为 true 表示认证失败。</summary>
+        public static (bool ok, Device device) GetDeviceByToken(this ApplicationDbContext context, string access_token) =>
+            ResolveToken(context.Device.Include(d => d.Owner), access_token);
+
+        private static (bool, Device) ResolveToken(IQueryable<Device> devices, string token)
         {
-            var deviceIdentity = from id in _context.DeviceIdentities.Include(di => di.Device) where id.IdentityId == access_token && id.IdentityType == IdentityType.AccessToken select id;
-            var devices = from dev in _context.Device.Include(c => c.Owner)
-                          where deviceIdentity.Any() && dev.Id == deviceIdentity.FirstOrDefault().Device.Id && !dev.Deleted
-                          select dev;
-            bool ok = deviceIdentity == null || !devices.Any();
-            return (ok, devices.FirstOrDefault());
+            if (string.IsNullOrWhiteSpace(token))
+                return (true, null);
+            var matches = devices.ForAccessToken(token)
+                .Select(d => new { Device = d, d.DeviceIdentity.IdentityId }).Take(2).ToList();
+            return matches.Count == 1 && string.Equals(matches[0].IdentityId, token, StringComparison.Ordinal)
+                ? (false, matches[0].Device) : (true, null);
         }
 
         /// <summary>
@@ -41,18 +39,22 @@ namespace IoTSharp.Data
         /// </summary>
         public static (bool ok, Product Product) GetProductByToken(this ApplicationDbContext _context, string product_token)
         {
-            if (string.IsNullOrEmpty(product_token))
-            {
+            if (string.IsNullOrWhiteSpace(product_token))
                 return (true, null);
-            }
 
-            var Product = _context.Products
-                .Include(p => p.Customer)
-                .Include(p => p.Tenant)
-                .Include(p => p.Devices)
-                .FirstOrDefault(p => p.ProductToken == product_token && p.ProductToken != null && p.Deleted == false);
-            bool ok = Product == null;
-            return (ok, Product);
+            var matches = _context.Products.AsNoTracking().Include(p => p.Customer).Include(p => p.Tenant)
+                .Where(p => p.ProductToken == product_token && !p.Deleted && p.Tenant != null
+                    && !p.Tenant.Deleted && p.Customer != null && !p.Customer.Deleted
+                    && p.Customer.Tenant.Id == p.Tenant.Id && p.Tenant.Id != Guid.Empty && p.Customer.Id != Guid.Empty)
+                .Take(2).ToList();
+            if (matches.Count != 1 || matches[0].ProductToken != product_token)
+                return (true, null);
+
+            var product = matches[0];
+            product.Devices = _context.Device.AsNoTracking().WithActiveOwnership()
+                .Where(d => d.Product.Id == product.Id && d.TenantId == product.Tenant.Id
+                    && d.CustomerId == product.Customer.Id).ToList();
+            return (false, product);
         }
         /// <summary>
         /// Save Data to Device's and <typeparamref name="L"/>

@@ -13,6 +13,7 @@ using IoTSharp.Dtos;
 using IoTSharp.EventBus;
 using IoTSharp.Extensions;
 using IoTSharp.Models;
+using IoTSharp.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -50,10 +51,9 @@ namespace IoTSharp.Controllers
         [HttpGet]
         public async Task<ApiResult<PagedData<ProductDto>>> List([FromQuery] QueryDto m)
         {
-            var profile = this.GetUserProfile();
+            var profile = DeviceUserScope.From(User);
             m.Limit = m.Limit < 5 ? 5 : m.Limit;
-            var query = _context.Products
-                .Where(x => x.Customer.Id == profile.Customer && x.Tenant.Id == profile.Tenant && !x.Deleted);
+            var query = CurrentProducts(profile);
             if (!string.IsNullOrEmpty(m.Name))
             {
                 query = query.Where(x => x.Name.StartsWith(m.Name) || x.Name.Contains(m.Name) || x.Name.EndsWith(m.Name));
@@ -81,9 +81,11 @@ namespace IoTSharp.Controllers
                 foreach (var row in rows)
                 {
                     var ProductId = row.Id;
-                    row.Devices = await _context.Device
-                        .Where(d => !d.Deleted && d.Product.Id == ProductId)
-                        .ToListAsync();
+                    var productDevices = profile.Filter(_context).AsNoTracking()
+                        .Where(d => d.Product.Id == ProductId);
+                    if (!profile.Global && !profile.TenantWide)
+                        productDevices = productDevices.Where(d => d.CustomerId == profile.Customer);
+                    row.Devices = await productDevices.ToListAsync();
                 }
             }
 
@@ -137,8 +139,8 @@ namespace IoTSharp.Controllers
                     DefaultIdentityType = result.DefaultIdentityType,
                     DefaultTimeout = result.DefaultTimeout,
                     Description = result.Description,
-                    ProductToken = result.ProductToken,
-                    GatewayConfiguration = result.GatewayConfiguration,
+                    ProductToken = DeviceUserScope.From(User).CanManage ? result.ProductToken : null,
+                    GatewayConfiguration = DeviceUserScope.From(User).CanManage ? result.GatewayConfiguration : null,
                     GatewayType = result.GatewayType,
                     Name = result.Name
 
@@ -157,6 +159,7 @@ namespace IoTSharp.Controllers
         /// <param name="ProductId">产品ID</param>
         /// <returns></returns>
 
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpGet]
         public async Task<ApiResult<bool>> Delete(Guid ProductId)
         {
@@ -193,16 +196,19 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="dto"></param>
         /// <returns></returns>
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpPost]
         public async Task<ApiResult<bool>> Save(ProductAddDto dto)
         {
 
             try
             {
-                var profile = this.GetUserProfile();
-                var Product = new Product();
-                Product.Customer = _context.Customer.Find(profile.Customer);
-                Product.Tenant = _context.Tenant.Find(profile.Tenant);
+                var profile = DeviceUserScope.From(User);
+                var customer = await _context.Customer.Include(c => c.Tenant).SingleOrDefaultAsync(c =>
+                    c.Id == profile.Customer && !c.Deleted && c.Tenant.Id == profile.Tenant && !c.Tenant.Deleted);
+                if (!profile.CanManage || customer == null)
+                    return new ApiResult<bool>(ApiCode.DoNotAllow, "Access denied", false);
+                var Product = new Product { Customer = customer, Tenant = customer.Tenant };
                 Product.DefaultDeviceType = dto.DefaultDeviceType;
                 Product.DefaultIdentityType = dto.DefaultIdentityType;
                 Product.DefaultTimeout = dto.DefaultTimeout;
@@ -238,6 +244,7 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="dto"></param>
         /// <returns></returns>
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpPut]
         public async Task<ApiResult<bool>> Update(ProductAddDto dto)
         {
@@ -340,14 +347,11 @@ namespace IoTSharp.Controllers
         [HttpGet]
         public async Task<ApiResult<List<ProductCommandDto>>> GetProductCommandsByDevice(Guid id)
         {
-            var profile = this.GetUserProfile();
-            var productId = await _context.Device
-                .Where(d => d.Id == id
-                    && !d.Deleted
-                    && d.TenantId == profile.Tenant
-                    && d.CustomerId == profile.Customer
-                    && d.Product != null
-                    && !d.Product.Deleted)
+            var profile = DeviceUserScope.From(User);
+            var productId = await profile.Filter(_context)
+                .Where(d => d.Id == id && d.CustomerId == profile.Customer
+                    && d.Product != null && !d.Product.Deleted && d.Product.Tenant.Id == d.TenantId
+                    && d.Product.Customer.Id == d.CustomerId)
                 .Select(d => d.Product.Id)
                 .FirstOrDefaultAsync();
 
@@ -511,14 +515,19 @@ namespace IoTSharp.Controllers
         /// <returns></returns>
         private Task<Product> FindCurrentProductAsync(Guid ProductId)
         {
-            var profile = this.GetUserProfile();
-            return _context.Products
-                .Include(p => p.Tenant)
-                .Include(p => p.Customer)
-                .SingleOrDefaultAsync(p => p.Id == ProductId
-                    && !p.Deleted
-                    && p.Tenant.Id == profile.Tenant
-                    && p.Customer.Id == profile.Customer);
+            return CurrentProducts(DeviceUserScope.From(User)).Include(p => p.Tenant).Include(p => p.Customer)
+                .SingleOrDefaultAsync(p => p.Id == ProductId);
+        }
+
+        /// <summary>产品模板及其共享凭据使用当前客户范围，拒绝已失效或不一致的归属。</summary>
+        private IQueryable<Product> CurrentProducts(DeviceUserScope profile)
+        {
+            var query = _context.Products.Where(p => !p.Deleted && !p.Tenant.Deleted && !p.Customer.Deleted
+                && p.Customer.Tenant.Id == p.Tenant.Id && p.Tenant.Id != Guid.Empty && p.Customer.Id != Guid.Empty);
+            return profile.Global
+                ? query
+                : query.Where(p => p.Tenant.Id == profile.Tenant
+                    && (profile.TenantWide || p.Customer.Id == profile.Customer));
         }
 
         private static ProductCommandDto ToProductCommandDto(ProductCommand command)
@@ -540,6 +549,7 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="dto"></param>
         /// <returns></returns>
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpPost]
         public async Task<ApiResult<bool>> EditProductData(ProductDataEditDto dto)
         {
@@ -613,12 +623,8 @@ namespace IoTSharp.Controllers
         [HttpGet]
         public async Task<ApiResult<List<ProductDictionary>>> GetProductDictionary(Guid ProductId)
         {
-            var Product = await _context.Products
-                .Include(c => c.Dictionaries)
-                .SingleOrDefaultAsync(c => c.Id == ProductId
-                    && !c.Deleted
-                    && c.Tenant.Id == this.GetUserProfile().Tenant
-                    && c.Customer.Id == this.GetUserProfile().Customer);
+            var Product = await CurrentProducts(DeviceUserScope.From(User))
+                .Include(c => c.Dictionaries).SingleOrDefaultAsync(c => c.Id == ProductId);
             if (Product != null)
             {
                 var dic = Product.Dictionaries.Where(d => !d.Deleted).ToList();
@@ -634,18 +640,15 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="dto"></param>
         /// <returns></returns>
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpPost]
         public async Task<ApiResult<bool>> EditProductDictionary(ProductDictionaryEditDto dto)
         {
-            var profile = this.GetUserProfile();
+            var profile = DeviceUserScope.From(User);
             try
             {
-                var Product = await _context.Products
-                    .Include(c => c.Dictionaries)
-                    .SingleOrDefaultAsync(c => c.Id == dto.ProductId
-                        && !c.Deleted
-                        && c.Tenant.Id == profile.Tenant
-                        && c.Customer.Id == profile.Customer);
+                var Product = await CurrentProducts(profile)
+                    .Include(c => c.Dictionaries).SingleOrDefaultAsync(c => c.Id == dto.ProductId);
                 if (Product != null)
                 {
                     var deletedic = Product.Dictionaries.Select(c => c.Id)
@@ -754,6 +757,7 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="dto"></param>
         /// <returns></returns>
+        [Authorize(Roles = nameof(UserRole.CustomerAdmin) + "," + nameof(UserRole.TenantAdmin))]
         [HttpPost]
         public async Task<ApiResult<bool>> SaveDataMappings([FromBody] SaveProductDataMappingsDto dto)
         {
@@ -782,7 +786,7 @@ namespace IoTSharp.Controllers
                             return new ApiResult<bool>(ApiCode.InValidData, "Product mapping contains an invalid key or device", false);
                         }
 
-                        var deviceBelongsToProduct = await _context.Device.AnyAsync(d => d.Id == item.DeviceId
+                        var deviceBelongsToProduct = await _context.Device.WithActiveOwnership().AnyAsync(d => d.Id == item.DeviceId
                             && !d.Deleted
                             && d.Product.Id == Product.Id
                             && d.TenantId == Product.Tenant.Id
@@ -829,7 +833,7 @@ namespace IoTSharp.Controllers
         {
             var (ok, Product) = _context.GetProductByToken(product_token);
             if (ok)
-                return Ok(new ApiResult(ApiCode.CantFindObject, $"{product_token} is not a valid Product token"));
+                return Ok(new ApiResult(ApiCode.CantFindObject, "Invalid product token"));
             try
             {
                 var mappings = await _context.ProductDataMappings
@@ -861,7 +865,8 @@ namespace IoTSharp.Controllers
             }
             catch (Exception ex)
             {
-                return Ok(new ApiResult(ApiCode.Exception, ex.Message));
+                _logger.LogWarning(ex, "Product telemetry ingestion failed. ProductToken is omitted from the log.");
+                return Ok(new ApiResult(ApiCode.Exception, "Product telemetry ingestion failed."));
             }
         }
 
@@ -872,7 +877,7 @@ namespace IoTSharp.Controllers
         /// <param name="dataSide">Specifying data side</param>
         /// <param name="keys">Comma-separated product key names (optional filter)</param>
         /// <returns></returns>
-        [AllowAnonymous]
+        [Authorize(Roles = nameof(UserRole.NormalUser))]
         [HttpGet("/api/Products/{product_token}/Attributes/{dataSide}")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
@@ -880,8 +885,8 @@ namespace IoTSharp.Controllers
         public async Task<ActionResult<ApiResult>> ProductAttributes(string product_token, DataSide dataSide, string keys)
         {
             var (ok, Product) = _context.GetProductByToken(product_token);
-            if (ok)
-                return Ok(new ApiResult(ApiCode.CantFindObject, $"{product_token} is not a valid Product token"));
+            if (ok || !await CurrentProducts(DeviceUserScope.From(User)).AnyAsync(p => p.Id == Product.Id))
+                return Ok(new ApiResult(ApiCode.CantFindObject, "Invalid product token"));
             try
             {
                 var mappings = await _context.ProductDataMappings
@@ -929,7 +934,8 @@ namespace IoTSharp.Controllers
             }
             catch (Exception ex)
             {
-                return Ok(new ApiResult(ApiCode.Exception, ex.Message));
+                _logger.LogWarning(ex, "Product attribute read failed. ProductToken is omitted from the log.");
+                return Ok(new ApiResult(ApiCode.Exception, "Product attribute read failed."));
             }
         }
 
@@ -948,7 +954,7 @@ namespace IoTSharp.Controllers
         {
             var (ok, Product) = _context.GetProductByToken(product_token);
             if (ok)
-                return Ok(new ApiResult(ApiCode.CantFindObject, $"{product_token} is not a valid Product token"));
+                return Ok(new ApiResult(ApiCode.CantFindObject, "Invalid product token"));
             try
             {
                 var mappings = await _context.ProductDataMappings
@@ -980,7 +986,8 @@ namespace IoTSharp.Controllers
             }
             catch (Exception ex)
             {
-                return Ok(new ApiResult(ApiCode.Exception, ex.Message));
+                _logger.LogWarning(ex, "Product attribute ingestion failed. ProductToken is omitted from the log.");
+                return Ok(new ApiResult(ApiCode.Exception, "Product attribute ingestion failed."));
             }
         }
 
@@ -1004,9 +1011,10 @@ namespace IoTSharp.Controllers
 
         private async Task SyncProductDeviceIdentitiesAsync(Product Product)
         {
-            var devices = await _context.Device
+            var devices = await _context.Device.WithActiveOwnership()
                 .Include(d => d.DeviceIdentity)
-                .Where(d => !d.Deleted && d.Product.Id == Product.Id)
+                .Where(d => d.Product.Id == Product.Id && d.TenantId == Product.Tenant.Id
+                    && d.CustomerId == Product.Customer.Id)
                 .ToListAsync();
 
             foreach (var device in devices)

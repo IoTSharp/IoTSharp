@@ -81,7 +81,7 @@ public sealed class MqttUploadTests
         context.Gateway.AddRange(gateway, other);
         await context.SaveChangesAsync(timeout.Token);
         context.ChangeTracker.Clear();
-        var session = new Device { Id = gateway.Id, DeviceType = DeviceType.Gateway };
+        var session = new Device { Id = gateway.Id, DeviceType = DeviceType.Gateway, TenantId = tenant.Id, CustomerId = customer.Id };
         var factory = provider.GetRequiredService<IServiceScopeFactory>();
         var names = new[] { "meter", "me", "Meter" };
         if (invalidTenant)
@@ -120,14 +120,24 @@ public sealed class MqttUploadTests
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var queue = new ControlledPublisher();
+        var gateway = topic.StartsWith("gateway/", StringComparison.Ordinal);
+        var tenant = new Tenant { Name = "tenant" };
+        var customer = new Customer { Name = "customer", Tenant = tenant };
+        var device = new Device { Name = "meter-A", Tenant = tenant, Customer = customer };
+        var sender = gateway ? new Gateway
+        {
+            Name = "gateway", Tenant = tenant, Customer = customer, DeviceType = DeviceType.Gateway, Children = [device]
+        } : device;
         using var host = MqttRoutingTestHost.Create(services =>
         {
             ControlledPublisher.AddDeviceDatabase(services);
             services.AddSingleton<IPublisher>(queue);
             services.AddIoTSharpMqttServer(new MqttBrokerSetting());
         });
-        var device = new Device { Id = Guid.NewGuid(), Name = "meter-A", DeviceType = DeviceType.Device };
-        var gateway = topic.StartsWith("gateway/", StringComparison.Ordinal);
+        using var scope = host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        db.Device.Add(sender);
+        await db.SaveChangesAsync(timeout.Token);
         var first = new DateTime(2026, 12, 14, 1, 20, 0, DateTimeKind.Utc);
         var second = first.AddSeconds(-1);
         var payload = gateway
@@ -136,7 +146,7 @@ public sealed class MqttUploadTests
                 """
             : """{"Reading":"A-1"}""";
         var invocation = host.InvokeControllerAsync(MqttTestMessages.Create(topic, payload),
-            sessionItems: new Dictionary<string, object> { [nameof(Device)] = device },
+            sessionItems: new Dictionary<string, object> { [nameof(Device)] = sender },
             cancellationToken: timeout.Token);
 
         await Task.WhenAny(queue.Started.Task, invocation).WaitAsync(timeout.Token);

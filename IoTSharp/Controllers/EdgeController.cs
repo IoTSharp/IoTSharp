@@ -1,5 +1,6 @@
 using IoTSharp.Contracts;
 using IoTSharp.Data;
+using IoTSharp.Data.Extensions;
 using IoTSharp.EventBus;
 using IoTSharp.Extensions;
 using IoTSharp.Models;
@@ -779,20 +780,19 @@ namespace IoTSharp.Controllers
 
         private async Task<Device> GetGatewayByAccessTokenAsync(string accessToken)
         {
-            return await _context.Device
-                .Include(c => c.DeviceIdentity)
-                .Include(c => c.Customer)
-                .Include(c => c.Tenant)
-                .FirstOrDefaultAsync(c =>
-                    c.DeviceIdentity.IdentityId == accessToken &&
-                    c.DeviceIdentity.IdentityType == IdentityType.AccessToken &&
-                    c.DeviceType == DeviceType.Gateway &&
-                    !c.Deleted);
+            var authenticated = await _context.Device.ResolveAccessTokenAsync(accessToken);
+            if (authenticated?.DeviceType != DeviceType.Gateway)
+                return null;
+            return await _context.Device.WithActiveOwnership()
+                .Include(g => g.Customer).Include(g => g.Tenant)
+                .SingleOrDefaultAsync(g => g.Id == authenticated.Id && g.DeviceType == DeviceType.Gateway
+                    && g.TenantId == authenticated.TenantId && g.CustomerId == authenticated.CustomerId
+                    && g.DeviceIdentity.IdentityType == IdentityType.AccessToken && g.DeviceIdentity.IdentityId == accessToken);
         }
 
         private async Task<Device> GetGatewayForProfileAsync(Guid id, Guid tenantId, Guid customerId)
         {
-            return await _context.Device
+            return await _context.Device.WithActiveOwnership()
                 .FirstOrDefaultAsync(c => c.Id == id && c.Customer.Id == customerId && c.Tenant.Id == tenantId && !c.Deleted && c.DeviceType == DeviceType.Gateway);
         }
 

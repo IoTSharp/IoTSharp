@@ -50,6 +50,7 @@ public sealed class OperationalEndpointTests
     /// <summary>验证 ManagementEndpoints_WhenAnonymous_ReturnUnauthorized 对应的测试场景。</summary>
     [Theory]
     [InlineData("/api/Products/List?offset=0&limit=10")]
+    [InlineData("/api/Products/missing-token/Attributes/ClientSide?keys=x")]
     [InlineData("/api/Asset/List?offset=0&limit=10")]
     [InlineData("/api/BlobStorage/List")]
     public async Task ManagementEndpoints_WhenAnonymous_ReturnUnauthorized(string path)

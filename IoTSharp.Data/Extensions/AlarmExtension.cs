@@ -23,30 +23,15 @@ namespace IoTSharp.Data.Extensions
             OriginatorType originatorType = cad.OriginatorType;
             if (cad.OriginatorType == OriginatorType.Device || cad.OriginatorType == OriginatorType.Gateway || cad.OriginatorType == OriginatorType.Unknow)
             {
-                var dev = await _context.Device.Include(d => d.Tenant).Include(d => d.Customer)
-                    .FirstOrDefaultAsync(d => d.Id == sourceId || d.Name == cad.OriginatorName);
+                // 设备协议入口传入已认证的 ID。禁止同名设备或把 GUID 当名称的设备截获该告警。
+                var devices = _context.Device.WithActiveOwnership().Include(d => d.Tenant).Include(d => d.Customer);
+                var candidates = await devices.Where(d => sourceId.HasValue
+                    ? d.Id == sourceId : d.Name == cad.OriginatorName).Take(2).ToListAsync();
+                var dev = candidates.Count == 1 ? candidates[0] : null;
                 if (dev != null)
                 {
-                    if (dev.DeviceType == DeviceType.Gateway)
-                    {
-                        if (dev.Id != sourceId && dev.Name != cad.OriginatorName)
-                        {
-                            var subdev = from g in _context.Device.Include(d => d.Tenant).Include(d => d.Customer).Include(g => g.Owner) where g.Owner == dev && g.Name == cad.OriginatorName select g;
-                            var orig = await subdev.FirstOrDefaultAsync();
-                            OriginatorId = orig.Id;
-                            originatorType = OriginatorType.Device;
-                        }
-                        else
-                        {
-                            originatorType = OriginatorType.Gateway;
-                            OriginatorId = dev.Id;
-                        }
-                    }
-                    else if (dev.DeviceType == DeviceType.Device)
-                    {
-                        originatorType = OriginatorType.Device;
-                        OriginatorId = dev.Id;
-                    }
+                    originatorType = dev.DeviceType == DeviceType.Gateway ? OriginatorType.Gateway : OriginatorType.Device;
+                    OriginatorId = dev.Id;
                     return await _context.OccurredAlarm(cad, _alarm =>
                     {
                         _alarm.OriginatorType = originatorType;

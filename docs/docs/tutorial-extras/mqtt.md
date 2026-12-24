@@ -190,16 +190,19 @@ v1/gateway/attributes
 
 
 
-第三方服务调用时我们建议通过通过 Web Api 发起， 示例如下
+第三方服务调用时建议使用登录后的管理身份通过 Web API 发起，设备令牌只用于设备上报。控制请求会同时检查租户、客户、设备和网关子设备归属。
 
 ```sh
 curl -X 'POST' \
-  'https://host.iotsharp.net/api/Devices/{设备的TOKEN}/Rpc/方法名称?timeout={超时时间}' \
+  'https://host.iotsharp.net/api/Devices/{设备ID}/commands/{方法名称}?timeout={超时时间}' \
+  -H 'Authorization: Bearer {登录访问令牌}' \
   -H 'accept: application/json' \
   -H 'Content-Type: application/json' \
   -d '"{参数， 可以是json}"'
 
 ```
+
+旧版的 `/{设备TOKEN}/Rpc/{方法}` 路由仅作为兼容入口，仍要求 `CustomerAdmin` 或 `TenantAdmin` 登录身份，并再次核对当前用户的设备范围。不要把设备令牌放入新的控制调用。
 
 ## KepServerEx 
 

@@ -54,6 +54,7 @@ namespace IoTSharp
             });
             services.AddSingleton<MqttServer>();
             services.AddSingleton<MQTTService>();
+            services.AddSingleton<MqttBrokerAuthorization>();
             services.AddMqttTcpServerAdapter();
             services.AddHostedMqttServerWithServices(options =>
             {
@@ -90,7 +91,6 @@ namespace IoTSharp
                     options.WithoutEncryptedEndpoint();
                 }
                 options.WithDefaultCommunicationTimeout(TimeSpan.FromSeconds(5));
-                options.WithPersistentSessions();
                 options.Build();
             }).AddMqttConnectionHandler()
                     .AddConnections();
@@ -117,17 +117,18 @@ namespace IoTSharp
         public static void UseIotSharpMqttServer(this IApplicationBuilder app)
         {
             var mqttEvents = app.ApplicationServices.GetRequiredService<MQTTService>();
+            var authorization = app.ApplicationServices.GetRequiredService<MqttBrokerAuthorization>();
             app.UseMqttServer(server =>
-                {
-                    server.WithAttributeRouting(app.ApplicationServices, allowUnmatchedRoutes: true);
-                    server.ClientConnectedAsync += mqttEvents.Server_ClientConnectedAsync;
-                    server.StartedAsync += mqttEvents.Server_Started;
-                    server.StoppedAsync += mqttEvents.Server_Stopped;
-                    server.ClientSubscribedTopicAsync += mqttEvents.Server_ClientSubscribedTopic;
-                    server.ClientUnsubscribedTopicAsync += mqttEvents.Server_ClientUnsubscribedTopic;
-                    server.ValidatingConnectionAsync += mqttEvents.Server_ClientConnectionValidator;
-                    server.ClientDisconnectedAsync += mqttEvents.Server_ClientDisconnected;
-                });
+            {
+                server.WithAttributeRouting(app.ApplicationServices, authorization, allowUnmatchedRoutes: false);
+                server.ValidatingConnectionAsync += mqttEvents.Server_ClientConnectionValidator;
+                server.ClientConnectedAsync += mqttEvents.Server_ClientConnectedAsync;
+                server.ClientDisconnectedAsync += mqttEvents.Server_ClientDisconnected;
+                server.InterceptingSubscriptionAsync += authorization.SubscribeAsync;
+                server.InterceptingPublishAsync += authorization.PublishAsync;
+                server.InterceptingInboundPacketAsync += authorization.ScopeUnsubscribeAsync;
+                server.InterceptingOutboundPacketAsync += authorization.DeliverAsync;
+            });
         }
 
 
