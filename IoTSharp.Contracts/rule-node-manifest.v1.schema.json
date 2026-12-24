@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.iotsharp.net/rule-node-manifest-v1.schema.json",
+  "title": "IoTSharp RuleNodeManifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contractVersion", "nodeType", "category", "displayName", "nodeVersion", "inputs", "outputs", "configurationSchema", "defaultConfiguration", "permissions", "timeoutMs", "retry", "sideEffects", "secretReferences"],
+  "properties": {
+    "contractVersion": { "const": "rule-node-manifest-v1" },
+    "nodeType": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "category": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "displayName": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "nodeVersion": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "help": { "type": ["string", "null"] },
+    "helpUrl": { "type": ["string", "null"], "format": "uri-reference" },
+    "inputs": { "$ref": "#/$defs/ports" },
+    "outputs": { "$ref": "#/$defs/ports" },
+    "configurationSchema": {},
+    "defaultConfiguration": {},
+    "permissions": { "type": "array", "items": { "type": "string" } },
+    "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 300000 },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxAttempts", "backoffMilliseconds"],
+      "properties": {
+        "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 11 },
+        "backoffMilliseconds": { "type": "integer", "minimum": 0, "maximum": 300000 }
+      }
+    },
+    "sideEffects": { "type": "array", "items": { "type": "string" } },
+    "secretReferences": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "ports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "schema"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "description": { "type": ["string", "null"] },
+          "schema": {}
+        }
+      }
+    }
+  }
+}

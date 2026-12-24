@@ -16,7 +16,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Update="README.md" Pack="true" PackagePath="docs\" />
+    <None Update="README.md" Pack="true" PackagePath="" />
     <None Update="*.schema.json" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="schemas\" />
     <None Update="examples\**\*.json" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="\" />
     <None Update="docs\**\*.md" Pack="true" PackagePath="\" />

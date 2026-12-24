@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.iotsharp.net/rule-message-v1.schema.json",
+  "title": "IoTSharp RuleMessage v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractVersion",
+    "messageId",
+    "traceId",
+    "tenantId",
+    "primaryOriginator",
+    "messageType",
+    "payload",
+    "metadata",
+    "context",
+    "occurredAt",
+    "receivedAt"
+  ],
+  "properties": {
+    "contractVersion": { "const": "rule-message-v1" },
+    "messageId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "traceId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "tenantId": { "type": "string", "format": "uuid" },
+    "primaryOriginator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["Product", "Device", "Asset", "Gateway", "EdgeNode", "CollectionTemplate"]
+        },
+        "id": { "type": "string", "format": "uuid" }
+      }
+    },
+    "messageType": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "payload": {},
+    "metadata": { "type": "object", "maxProperties": 64 },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "productId": { "type": ["string", "null"], "format": "uuid" },
+        "assetId": { "type": ["string", "null"], "format": "uuid" },
+        "gatewayId": { "type": ["string", "null"], "format": "uuid" },
+        "edgeNodeId": { "type": ["string", "null"], "format": "uuid" },
+        "collectionTemplateId": { "type": ["string", "null"], "format": "uuid" }
+      }
+    },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "receivedAt": { "type": "string", "format": "date-time" }
+  }
+}

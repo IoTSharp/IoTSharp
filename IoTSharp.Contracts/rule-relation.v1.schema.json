@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.iotsharp.net/rule-relation-v1.schema.json",
+  "title": "IoTSharp RuleRelation v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contractVersion", "kind"],
+  "properties": {
+    "contractVersion": { "const": "rule-relation-v1" },
+    "kind": { "enum": ["Success", "Failure", "Timeout", "Error", "Unmatched", "Custom"] },
+    "name": { "type": ["string", "null"], "maxLength": 256 },
+    "description": { "type": ["string", "null"] }
+  }
+}

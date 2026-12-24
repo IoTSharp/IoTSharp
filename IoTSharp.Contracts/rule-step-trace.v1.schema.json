@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.iotsharp.net/rule-step-trace-v1.schema.json",
+  "title": "IoTSharp RuleStepTrace v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contractVersion", "stepId", "executionId", "traceId", "nodeId", "nodeType", "status", "relation", "startedAt"],
+  "properties": {
+    "contractVersion": { "const": "rule-step-trace-v1" },
+    "stepId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "executionId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "traceId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "nodeId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "nodeType": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "status": { "enum": ["Running", "Succeeded", "Failed", "TimedOut", "Cancelled", "Error"] },
+    "relation": {
+      "type": "object",
+      "required": ["contractVersion", "kind"],
+      "properties": {
+        "contractVersion": { "const": "rule-relation-v1" },
+        "kind": { "enum": ["Success", "Failure", "Timeout", "Error", "Unmatched", "Custom"] },
+        "name": { "type": ["string", "null"] }
+      }
+    },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "completedAt": { "type": ["string", "null"], "format": "date-time" },
+    "input": {},
+    "output": {},
+    "error": { "type": ["object", "null"] },
+    "sideEffects": { "type": "array", "items": { "type": "string" } }
+  }
+}
