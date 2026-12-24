@@ -1,10 +1,10 @@
-import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
-import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
-import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
-import htmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker';
-import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
+import editorWorker from '/@/workers/monaco-editor.worker?worker';
+import jsonWorker from '/@/workers/monaco-json.worker?worker';
+import cssWorker from '/@/workers/monaco-css.worker?worker';
+import htmlWorker from '/@/workers/monaco-html.worker?worker';
+import tsWorker from '/@/workers/monaco-typescript.worker?worker';
 
-export type MonacoModule = typeof import('monaco-editor/esm/vs/editor/editor.api');
+export type MonacoModule = typeof import('monaco-editor/editor/editor.api.js');
 
 const featureAliases: Record<string, string> = {
 	json: 'json',
@@ -20,11 +20,11 @@ const featureAliases: Record<string, string> = {
 };
 
 const featureImporters: Record<string, () => Promise<unknown>> = {
-	json: () => import('monaco-editor/esm/vs/language/json/monaco.contribution'),
-	css: () => import('monaco-editor/esm/vs/language/css/monaco.contribution'),
-	html: () => import('monaco-editor/esm/vs/language/html/monaco.contribution'),
-	typescript: () => import('monaco-editor/esm/vs/language/typescript/monaco.contribution'),
-	go: () => import('monaco-editor/esm/vs/basic-languages/go/go.contribution'),
+	json: () => import('monaco-editor/language/json/monaco.contribution.js'),
+	css: () => import('monaco-editor/language/css/monaco.contribution.js'),
+	html: () => import('monaco-editor/language/html/monaco.contribution.js'),
+	typescript: () => import('monaco-editor/language/typescript/monaco.contribution.js'),
+	go: () => import('/@/utils/monacoGoContribution'),
 };
 
 const featurePromises = new Map<string, Promise<unknown>>();
@@ -33,7 +33,7 @@ let monacoEnvironmentConfigured = false;
 let typescriptDefaultsConfigured = false;
 
 const getMonacoModule = () => {
-	monacoPromise ??= import('monaco-editor/esm/vs/editor/editor.api');
+	monacoPromise ??= import('monaco-editor/editor/editor.api.js');
 	return monacoPromise;
 };
 

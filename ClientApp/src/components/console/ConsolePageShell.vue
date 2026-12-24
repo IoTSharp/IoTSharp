@@ -3,6 +3,7 @@
 		<header class="console-page-shell__header">
 			<div class="console-page-shell__headline">
 				<div class="console-page-shell__copy">
+					<span v-if="eyebrow" class="console-page-shell__eyebrow">{{ eyebrow }}</span>
 					<h1>{{ title }}</h1>
 					<p>{{ description }}</p>
 				</div>
@@ -86,6 +87,17 @@ withDefaults(
 
 .console-page-shell__copy {
 	max-width: 74ch;
+}
+
+.console-page-shell__eyebrow {
+	display: block;
+	margin-bottom: 4px;
+	color: var(--workspace-accent, var(--iotsharp-data-accent, var(--iotsharp-accent)));
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.12em;
+	line-height: 1.3;
+	text-transform: uppercase;
 }
 
 .console-page-shell__copy h1 {

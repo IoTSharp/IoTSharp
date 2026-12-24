@@ -360,11 +360,11 @@ body,
 	}
 }
 
-:deep(.el-scrollbar__view) {
+.el-scrollbar__view {
 	height: 100% !important;
 }
 
-:deep(.layout-main) {
+.layout-main {
 	height: 100% !important;
 }
 // 图标 + span, 自动加边距

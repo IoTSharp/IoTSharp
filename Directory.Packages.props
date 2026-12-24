@@ -8,7 +8,7 @@
     <PackageVersion Include="AWSSDK.Core" Version="4.1.100.2" />
     <PackageVersion Include="Alba" Version="8.5.2" />
     <PackageVersion Include="Apache.IoTDB.Data" Version="2.0.11" />
-    <PackageVersion Include="AutoMapper" Version="16.1.1" />
+    <PackageVersion Include="AutoMapper" Version="17.0.0" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageVersion Include="CAP.Extensions" Version="1.0.37" />
@@ -35,14 +35,14 @@
     <PackageVersion Include="DotNetDiag.HealthChecks.MySql" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.NpgSql" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Oracle" Version="10.0.8" />
-    <PackageVersion Include="DotNetDiag.HealthChecks.Publisher.HealthchecksIO" Version="11.0.2" />
+    <PackageVersion Include="DotNetDiag.HealthChecks.Publisher.HealthchecksIO" Version="11.0.6" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Rabbitmq" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Redis" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Sqlite" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.SqlServer" Version="10.0.8" />
-    <PackageVersion Include="DotNetDiag.HealthChecks.System" Version="10.0.7" />
-    <PackageVersion Include="DotNetDiag.HealthChecks.UI" Version="10.0.7" />
-    <PackageVersion Include="DotNetDiag.HealthChecks.UI.Client" Version="10.0.7" />
+    <PackageVersion Include="DotNetDiag.HealthChecks.System" Version="10.0.16" />
+    <PackageVersion Include="DotNetDiag.HealthChecks.UI" Version="10.0.16" />
+    <PackageVersion Include="DotNetDiag.HealthChecks.UI.Client" Version="10.0.16" />
     <PackageVersion Include="DotNetDiag.HealthChecks.UI.Core" Version="10.0.7" />
     <PackageVersion Include="DotNetDiag.HealthChecks.UI.InMemory.Storage" Version="10.0.7" />
     <PackageVersion Include="DotNetDiag.HealthChecks.UI.MySql.Storage" Version="10.0.7" />
@@ -75,14 +75,14 @@
     <PackageVersion Include="LettuceEncrypt-Archon" Version="2.0.0" />
     <PackageVersion Include="LiteDB" Version="5.0.21" />
     <PackageVersion Include="MaiKeBing.CAP.LiteDB" Version="1.0.37" />
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.9" />
-    <PackageVersion Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.9" />
-    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.9" />
-    <PackageVersion Include="Microsoft.AspNetCore.Identity.UI" Version="10.0.9" />
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.ViewFeatures" Version="2.3.12" />
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.9" />
-    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.11" />
-    <PackageVersion Include="Microsoft.AspNetCore.SpaProxy" Version="10.0.9" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.Identity.UI" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.ViewFeatures" Version="2.3.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.SpaProxy" Version="10.0.16" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Common" Version="5.3.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.3.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.14" />
@@ -100,18 +100,18 @@
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" Condition="'$(TargetFramework)' == 'net9.0'" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" Condition="'$(TargetFramework)' != 'net9.0'" />
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.9" Condition="'$(TargetFramework)' == 'net9.0'" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.9" Condition="'$(TargetFramework)' != 'net9.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" Condition="'$(TargetFramework)' == 'net9.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" Condition="'$(TargetFramework)' != 'net9.0'" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.9" />
     <PackageVersion Include="Microsoft.Extensions.ObjectPool" Version="10.0.9" Condition="'$(TargetFramework)' == 'net9.0'" />
     <PackageVersion Include="Microsoft.Extensions.ObjectPool" Version="10.0.8" Condition="'$(TargetFramework)' != 'net9.0'" />
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.9" />
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.7.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.7.1" />
     <PackageVersion Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.23.0" />
     <PackageVersion Include="Microting.EntityFrameworkCore.MySql" Version="10.0.5" />
     <PackageVersion Include="MimeMapping" Version="4.0.0" />
-    <PackageVersion Include="ModelContextProtocol" Version="1.4.0" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="1.4.0" />
+    <PackageVersion Include="ModelContextProtocol" Version="1.4.2" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="1.4.2" />
     <PackageVersion Include="MoonSharp" Version="2.0.0" />
     <PackageVersion Include="MQTTnet" Version="5.2.0.1603" Condition="'$(MSBuildProjectName)' != 'IoTSharp.Sdk.MQTT'" />
     <PackageVersion Include="MQTTnet" Version="5.2.0.1603" Condition="'$(MSBuildProjectName)' == 'IoTSharp.Sdk.MQTT'" />
@@ -119,19 +119,19 @@
     <PackageVersion Include="MQTTnet.AspNetCore.Routing" Version="5.3.2" />
     <PackageVersion Include="MSTest.TestAdapter" Version="4.1.0" />
     <PackageVersion Include="MSTest.TestFramework" Version="4.1.0" />
-    <PackageVersion Include="MXLogger" Version="2.1.5" />
+    <PackageVersion Include="MXLogger" Version="2.1.6" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.2" />
     <PackageVersion Include="NServiceBus" Version="10.2.7" />
     <PackageVersion Include="NSwag.AspNetCore" Version="14.7.1" />
     <PackageVersion Include="Oracle.EntityFrameworkCore" Version="10.23.26200" />
-    <PackageVersion Include="Packaging.Targets" Version="0.1.232" />
+    <PackageVersion Include="Packaging.Targets" Version="0.1.249" />
     <PackageVersion Include="Portable.BouncyCastle" Version="1.9.0" />
     <PackageVersion Include="PrettyLogging.Console" Version="1.0.3" />
     <PackageVersion Include="Quartz.AspNetCore" Version="3.18.2" />
     <PackageVersion Include="RestSharp" Version="114.0.0" />
     <PackageVersion Include="Rin" Version="2.6.0" />
     <PackageVersion Include="Rin.Mvc" Version="2.6.0" />
-    <PackageVersion Include="RulesEngine" Version="6.0.0" />
+    <PackageVersion Include="RulesEngine" Version="6.0.1" />
     <PackageVersion Include="Savorboard.CAP.InMemoryMessageQueue" Version="10.0.0" />
     <PackageVersion Include="SharpCompress" Version="0.48.0" />
     <PackageVersion Include="ShardingCore" Version="7.10.2.1" />
@@ -146,10 +146,10 @@
     <PackageVersion Include="SonnetDB.Quartz" Version="5.2.0" />
     <PackageVersion Include="SonnetDB.Testcontainers" Version="5.2.0" />
     <PackageVersion Include="Storage.Net" Version="9.3.0" />
-    <PackageVersion Include="System.Linq.Dynamic.Core" Version="1.7.2" />
+    <PackageVersion Include="System.Linq.Dynamic.Core" Version="1.7.4" />
     <PackageVersion Include="System.Private.ServiceModel" Version="4.10.3" />
-    <PackageVersion Include="System.Resources.Extensions" Version="10.0.9" />
-    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.11" />
+    <PackageVersion Include="System.Resources.Extensions" Version="10.0.16" />
+    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.16" />
     <PackageVersion Include="System.ServiceModel.Primitives" Version="10.0.652802" />
     <PackageVersion Include="System.Text.Json" Version="10.0.9" />
     <PackageVersion Include="Testcontainers" Version="4.16.0" />

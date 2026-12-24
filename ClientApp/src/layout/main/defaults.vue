@@ -1,5 +1,6 @@
 <template>
 	<div class="iotsharp-shell">
+		<a class="iotsharp-skip-link" href="#iotsharp-main-content">跳转到主要内容</a>
 		<el-container class="layout-container iotsharp-shell__container">
 			<el-drawer
 				v-if="isMobile"
@@ -51,6 +52,27 @@ watch([isMobile, () => route.fullPath], () => { mobileOpen.value = false; });
 .iotsharp-shell {
 	min-height: 100%;
 	background: var(--iotsharp-page);
+}
+
+.iotsharp-skip-link {
+	position: fixed;
+	top: -120px;
+	left: 16px;
+	z-index: 3000;
+	padding: 9px 14px;
+	border: 1px solid var(--iotsharp-border-strong);
+	border-radius: var(--iotsharp-radius-control);
+	background: var(--iotsharp-surface);
+	box-shadow: var(--iotsharp-shadow-float);
+	color: var(--iotsharp-ink);
+	font-size: 12px;
+	font-weight: 650;
+	text-decoration: none;
+	transition: top 160ms ease;
+}
+
+.iotsharp-skip-link:focus {
+	top: 12px;
 }
 
 .iotsharp-shell__container {

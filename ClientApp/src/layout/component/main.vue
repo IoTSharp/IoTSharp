@@ -1,5 +1,5 @@
 <template>
-	<el-main class="layout-main iotsharp-main" :class="{ 'iotsharp-main--immersive': isImmersiveRoute }">
+	<el-main id="iotsharp-main-content" class="layout-main iotsharp-main" :class="{ 'iotsharp-main--immersive': isImmersiveRoute }" tabindex="-1" aria-label="主要内容">
 		<el-scrollbar ref="layoutScrollbarRef" class="iotsharp-main__scrollbar" :class="{ 'layout-scrollbar': !isImmersiveRoute }">
 			<div class="iotsharp-main__body" :class="{ 'iotsharp-main__body--immersive': isImmersiveRoute }">
 				<TagsView v-if="showPageTabs && !isImmersiveRoute" variant="page" class="iotsharp-main__tabs" />
@@ -114,7 +114,7 @@ export default defineComponent({
 	min-height: 0;
 }
 
-.iotsharp-main__scrollbar > :deep(.el-scrollbar__wrap > .el-scrollbar__view) {
+.iotsharp-main__scrollbar > ::v-deep(.el-scrollbar__wrap > .el-scrollbar__view) {
 	display: flex;
 	flex-direction: column;
 	min-block-size: 100%;
@@ -144,28 +144,28 @@ export default defineComponent({
 }
 
 .iotsharp-main__content,
-.iotsharp-main__content > :deep(.iotsharp-route-view) {
+.iotsharp-main__content > ::v-deep(.iotsharp-route-view) {
 	display: flex;
 	flex: 1 0 auto;
 	flex-direction: column;
 	min-width: 0;
 }
 
-.iotsharp-main__content > :deep(.iotsharp-route-view > .iotsharp-route-page) {
+.iotsharp-main__content > ::v-deep(.iotsharp-route-view > .iotsharp-route-page) {
 	flex: 1 0 auto;
 	min-inline-size: 0;
 }
 
 @media (min-width: 768px) and (min-height: 660px) {
 	.iotsharp-main:not(.iotsharp-main--immersive):has(.iotsharp-route-view > .console-list-page) {
-		.iotsharp-main__scrollbar > :deep(.el-scrollbar__wrap > .el-scrollbar__view) {
+		.iotsharp-main__scrollbar > ::v-deep(.el-scrollbar__wrap > .el-scrollbar__view) {
 			block-size: 100%;
 		}
 
 		.iotsharp-main__body,
 		.iotsharp-main__content,
-		.iotsharp-main__content > :deep(.iotsharp-route-view),
-		.iotsharp-main__content > :deep(.iotsharp-route-view > .console-list-page) {
+		.iotsharp-main__content > ::v-deep(.iotsharp-route-view),
+		.iotsharp-main__content > ::v-deep(.iotsharp-route-view > .console-list-page) {
 			flex: 1 1 0;
 			min-block-size: 0;
 		}

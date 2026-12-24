@@ -7,6 +7,7 @@
 		<section class="console-crud-workspace" :class="{ 'console-list-panel': list || fastCrud }">
 			<header class="console-crud-workspace__head">
 				<div class="console-crud-workspace__copy">
+					<span v-if="cardEyebrow" class="console-crud-workspace__eyebrow">{{ cardEyebrow }}</span>
 					<h2>{{ cardTitle }}</h2>
 					<p v-if="cardDescription">{{ cardDescription }}</p>
 				</div>
@@ -77,6 +78,17 @@ withDefaults(
 
 .console-crud-workspace__copy {
 	min-width: 0;
+}
+
+.console-crud-workspace__eyebrow {
+	display: block;
+	margin-bottom: 3px;
+	color: var(--workspace-accent, var(--iotsharp-data-accent, var(--iotsharp-accent)));
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.1em;
+	line-height: 1.3;
+	text-transform: uppercase;
 }
 
 .console-crud-workspace__head h2 {
