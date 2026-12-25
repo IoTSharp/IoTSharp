@@ -111,15 +111,15 @@ onBeforeRouteUpdate((to) => {
 	display: flex;
 	align-items: center;
 	min-width: 0;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 
 	.layout-navbars-breadcrumb-icon {
 		cursor: pointer;
-		font-size: 18px;
+		font-size: var(--iotsharp-font-subtitle);
 		color: #526070;
-		height: 34px;
-		width: 34px;
-		border-radius: 10px;
+		height: var(--iotsharp-size-34);
+		width: var(--iotsharp-size-34);
+		border-radius: var(--iotsharp-radius-panel);
 		border: 1px solid rgba(223, 231, 241, 0.96);
 		background: #f8fbff;
 		opacity: 1;
@@ -138,8 +138,8 @@ onBeforeRouteUpdate((to) => {
 	}
 
 	.layout-navbars-breadcrumb-iconfont {
-		font-size: 14px;
-		margin-right: 5px;
+		font-size: var(--iotsharp-font-body);
+		margin-right: var(--iotsharp-space-6);
 	}
 
 	.layout-navbars-breadcrumb-hide {

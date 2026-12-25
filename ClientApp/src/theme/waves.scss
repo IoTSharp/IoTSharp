@@ -23,10 +23,10 @@
 .waves-effect .waves-ripple {
 	position: absolute;
 	border-radius: 50%;
-	width: 20px;
-	height: 20px;
-	margin-top: -10px;
-	margin-left: -10px;
+	width: var(--iotsharp-size-icon-lg);
+	height: var(--iotsharp-size-icon-lg);
+	margin-top: calc(-1 * var(--iotsharp-space-10));
+	margin-left: calc(-1 * var(--iotsharp-space-10));
 	opacity: 0;
 	background: rgba(0, 0, 0, 0.2);
 	transition: all 0.7s ease-out;
@@ -76,7 +76,7 @@
 	-webkit-mask-image: -webkit-radial-gradient(circle, #fff 100%, #000 100%);
 }
 .waves-input-wrapper {
-	border-radius: 0.2em;
+	border-radius: var(--iotsharp-radius-small);
 	vertical-align: bottom;
 }
 .waves-input-wrapper .waves-button-input {
@@ -87,9 +87,9 @@
 }
 .waves-circle {
 	text-align: center;
-	width: 2.5em;
-	height: 2.5em;
-	line-height: 2.5em;
+	width: var(--iotsharp-wave-size);
+	height: var(--iotsharp-wave-size);
+	line-height: var(--iotsharp-wave-size);
 	border-radius: 50%;
 	-webkit-mask-image: none;
 }

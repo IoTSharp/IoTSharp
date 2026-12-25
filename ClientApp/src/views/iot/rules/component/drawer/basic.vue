@@ -117,18 +117,18 @@ const submitPanel = async () => {
 .drawer-panel {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .drawer-panel__grid {
 	display: grid;
-	grid-template-columns: minmax(0, 1.45fr) 280px;
-	gap: 18px;
+	grid-template-columns: minmax(0, 1.45fr) var(--iotsharp-size-drawer);
+	gap: var(--iotsharp-space-20);
 }
 
 .drawer-card {
-	padding: 20px;
-	border-radius: 22px;
+	padding: var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background:
 		radial-gradient(circle at top right, rgba(59, 130, 246, 0.08), transparent 30%),
@@ -137,45 +137,45 @@ const submitPanel = async () => {
 }
 
 .drawer-card__header {
-	margin-bottom: 16px;
+	margin-bottom: var(--iotsharp-space-16);
 
 	h3 {
-		margin: 0 0 8px;
+		margin: 0 0 var(--iotsharp-space-8);
 		color: #123b6d;
-		font-size: 20px;
+		font-size: var(--iotsharp-font-metric);
 		letter-spacing: -0.04em;
 	}
 
 	p {
 		margin: 0;
 		color: #64748b;
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		line-height: 1.75;
 	}
 }
 
 .drawer-card :deep(.el-input__wrapper) {
-	border-radius: 16px;
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 .drawer-tips {
 	margin: 0;
-	padding-left: 18px;
+	padding-left: var(--iotsharp-space-20);
 	color: #475569;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	line-height: 1.8;
 }
 
 .drawer-actions {
 	display: flex;
 	justify-content: flex-end;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .drawer-actions :deep(.el-button) {
-	min-width: 108px;
-	height: 42px;
-	border-radius: 14px;
+	min-width: var(--iotsharp-size-rule-field);
+	height: var(--iotsharp-size-42);
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 @media (max-width: 1080px) {
@@ -186,8 +186,8 @@ const submitPanel = async () => {
 
 @media (max-width: 767px) {
 	.drawer-card {
-		padding: 16px;
-		border-radius: 20px;
+		padding: var(--iotsharp-panel-padding);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.drawer-actions {

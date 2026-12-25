@@ -1,8 +1,8 @@
 <template>
     <el-form :inline="true" class="demo-form-inline">
-        <el-input size="default" placeholder="地图中心点经度" style="max-width: 180px" v-model="state.centerX" v-if="false">
+        <el-input size="default" placeholder="地图中心点经度" style="max-width: var(--iotsharp-size-column)" v-model="state.centerX" v-if="false">
         </el-input>
-        <el-input size="default" placeholder="地图中心点维度" style="max-width: 180px" v-model="state.centerY" v-if="false">
+        <el-input size="default" placeholder="地图中心点维度" style="max-width: var(--iotsharp-size-column)" v-model="state.centerY" v-if="false">
         </el-input>
 
 
@@ -30,9 +30,9 @@
             </el-button> </el-form-item>
 
     </el-form>
-    <div class="layout-padding" style="height: 1000px; ">
+    <div class="layout-padding" style="height: var(--iotsharp-size-map); ">
         <div class="layout-padding-auto layout-padding-view">
-            <div ref="echartsMapRef" style="height: 1000px;"></div>
+            <div ref="echartsMapRef" style="height: var(--iotsharp-size-map);"></div>
         </div>
     </div>
 </template>

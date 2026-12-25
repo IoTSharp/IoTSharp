@@ -394,30 +394,30 @@ onUnmounted(() => {
 .rule-simulator {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .simulator-workspace {
-	padding: 20px 22px;
-	border-radius: 28px;
+	padding: var(--iotsharp-space-20) var(--iotsharp-space-24);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background: linear-gradient(180deg, rgba(248, 251, 255, 0.96), rgba(255, 255, 255, 0.98));
 	box-shadow: 0 18px 42px rgba(15, 23, 42, 0.05);
 }
 
 .simulator-toolbar {
-	padding: 4px 0 16px;
+	padding: var(--iotsharp-space-4) 0 var(--iotsharp-space-16);
 }
 
 .simulator-layout {
 	display: grid;
-	grid-template-columns: minmax(0, 1.7fr) 360px;
-	gap: 18px;
+	grid-template-columns: minmax(0, 1.7fr) var(--iotsharp-size-panel);
+	gap: var(--iotsharp-space-20);
 }
 
 .simulator-panel {
-	padding: 18px;
-	border-radius: 24px;
+	padding: var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background:
 		radial-gradient(circle at top right, rgba(59, 130, 246, 0.08), transparent 32%),
@@ -430,30 +430,30 @@ onUnmounted(() => {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
-	margin-bottom: 14px;
+	gap: var(--iotsharp-gap-content);
+	margin-bottom: var(--iotsharp-space-16);
 
 	span {
 		display: block;
 		color: #123b6d;
-		font-size: 18px;
+		font-size: var(--iotsharp-font-subtitle);
 		font-weight: 700;
 		letter-spacing: -0.03em;
 	}
 
 	small {
 		display: block;
-		margin-top: 4px;
+		margin-top: var(--iotsharp-space-4);
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		line-height: 1.6;
 	}
 }
 
 .workflow-stage {
 	position: relative;
-	min-height: 720px;
-	border-radius: 22px;
+	min-height: var(--iotsharp-size-editor);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background: rgba(255, 255, 255, 0.76);
 	overflow: hidden;
@@ -461,7 +461,7 @@ onUnmounted(() => {
 
 .workflow-right {
 	position: relative;
-	height: 720px;
+	height: var(--iotsharp-size-editor);
 	overflow: hidden;
 	background:
 		linear-gradient(90deg, rgba(191, 219, 254, 0.28) 1px, transparent 1px),
@@ -476,9 +476,9 @@ onUnmounted(() => {
 }
 
 .workflow-right-box {
-	min-width: 148px;
-	padding: 10px;
-	border-radius: 18px;
+	min-width: var(--iotsharp-size-editor-tools);
+	padding: var(--iotsharp-space-10);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.88);
 	background: rgba(255, 255, 255, 0.95);
 	box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
@@ -488,17 +488,17 @@ onUnmounted(() => {
 .workflow-right-box__inner {
 	display: flex;
 	align-items: center;
-	gap: 12px;
-	min-height: 52px;
+	gap: var(--iotsharp-gap-content);
+	min-height: var(--iotsharp-size-52);
 }
 
 .workflow-right-box__icon {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 44px;
-	height: 44px;
-	border-radius: 14px;
+	width: var(--iotsharp-touch);
+	height: var(--iotsharp-touch);
+	border-radius: var(--iotsharp-radius-panel);
 	color: #123b6d;
 	flex-shrink: 0;
 }
@@ -506,12 +506,12 @@ onUnmounted(() => {
 .workflow-right-box__copy {
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: var(--iotsharp-space-4);
 	min-width: 0;
 
 	strong {
 		color: #0f172a;
-		font-size: 14px;
+		font-size: var(--iotsharp-font-body);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -519,7 +519,7 @@ onUnmounted(() => {
 
 	span {
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		text-transform: uppercase;
 	}
 }
@@ -536,12 +536,12 @@ onUnmounted(() => {
 }
 
 :deep(.jtk-overlay):not(.aLabel) {
-	padding: 6px 10px;
+	padding: var(--iotsharp-space-6) var(--iotsharp-space-10);
 	border: 1px solid rgba(191, 219, 254, 0.72) !important;
 	color: #475569 !important;
 	background: rgba(255, 255, 255, 0.95) !important;
-	border-radius: 999px;
-	font-size: 11px;
+	border-radius: var(--iotsharp-radius-pill);
+	font-size: var(--iotsharp-font-label);
 	box-shadow: 0 10px 20px rgba(15, 23, 42, 0.08);
 }
 
@@ -550,29 +550,29 @@ onUnmounted(() => {
 }
 
 .timeline-tabs {
-	min-height: 720px;
+	min-height: var(--iotsharp-size-editor);
 }
 
 .timeline-panel {
-	max-height: 650px;
-	padding-right: 8px;
+	max-height: var(--iotsharp-size-simulator);
+	padding-right: var(--iotsharp-space-8);
 	overflow: auto;
 }
 
 .timeline-card {
-	border-radius: 18px;
+	border-radius: var(--iotsharp-radius-panel);
 	box-shadow: none;
 
 	h4 {
-		margin: 0 0 8px;
+		margin: 0 0 var(--iotsharp-space-8);
 		color: #123b6d;
-		font-size: 14px;
+		font-size: var(--iotsharp-font-body);
 	}
 
 	p {
 		margin: 0;
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		line-height: 1.75;
 		white-space: pre-wrap;
 		word-break: break-word;
@@ -591,13 +591,13 @@ onUnmounted(() => {
 }
 
 .workflow-mask__content {
-	max-width: 320px;
-	padding: 18px 20px;
-	border-radius: 20px;
+	max-width: var(--iotsharp-size-panel-sm);
+	padding: var(--iotsharp-space-20) var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.88);
 	background: rgba(255, 255, 255, 0.94);
 	color: #475569;
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 	line-height: 1.8;
 	text-align: center;
 }
@@ -607,11 +607,11 @@ onUnmounted(() => {
 }
 
 .simulator-dialog :deep(.el-dialog) {
-	border-radius: 24px;
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 .simulator-dialog__body {
-	border-radius: 20px;
+	border-radius: var(--iotsharp-radius-panel);
 	overflow: hidden;
 }
 
@@ -622,8 +622,8 @@ onUnmounted(() => {
 
 	.workflow-stage,
 	.workflow-right {
-		min-height: 560px;
-		height: 560px;
+		min-height: var(--iotsharp-size-dialog);
+		height: var(--iotsharp-size-dialog);
 	}
 
 	.timeline-tabs {
@@ -631,19 +631,19 @@ onUnmounted(() => {
 	}
 
 	.timeline-panel {
-		max-height: 360px;
+		max-height: var(--iotsharp-size-panel);
 	}
 }
 
 @media (max-width: 767px) {
 	.simulator-workspace {
-		padding: 18px;
-		border-radius: 22px;
+		padding: var(--iotsharp-space-20);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.simulator-panel {
-		padding: 16px;
-		border-radius: 20px;
+		padding: var(--iotsharp-panel-padding);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 }
 </style>

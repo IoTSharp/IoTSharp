@@ -140,7 +140,7 @@ export default defineComponent({
 .el-menu-horizontal-warp {
 	flex: 1;
 	overflow: hidden;
-	margin-right: 30px;
+	margin-right: var(--iotsharp-space-32);
 	:deep(.el-scrollbar__bar.is-vertical) {
 		display: none;
 	}

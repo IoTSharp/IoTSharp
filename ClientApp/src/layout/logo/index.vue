@@ -59,11 +59,11 @@ export default defineComponent({
 .layout-logo {
 	width: auto;
 	max-width: 100%;
-	height: 64px;
+	height: var(--iotsharp-size-rail);
 	display: flex;
 	align-items: center;
 	justify-content: flex-start;
-	padding: 0 6px 0 0;
+	padding: 0 var(--iotsharp-space-6) 0 0;
 	border-radius: 0;
 	border: none;
 	background: transparent;
@@ -79,7 +79,7 @@ export default defineComponent({
 .layout-logo-size {
 	width: auto;
 	max-width: 100%;
-	height: 64px;
+	height: var(--iotsharp-size-rail);
 	display: flex;
 	align-items: center;
 	justify-content: center;

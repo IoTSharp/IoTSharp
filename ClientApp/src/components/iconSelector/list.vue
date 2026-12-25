@@ -44,10 +44,10 @@ const onColClick = (v: unknown | string) => {
 
 <style scoped lang="scss">
 .icon-selector-warp-row {
-	height: 230px;
+	height: var(--iotsharp-size-icon-list);
 	overflow: hidden;
 	.el-row {
-		padding: 15px;
+		padding: var(--iotsharp-panel-padding);
 	}
 	.el-scrollbar__bar.is-horizontal {
 		display: none;
@@ -57,11 +57,11 @@ const onColClick = (v: unknown | string) => {
 		justify-content: center;
 		align-items: center;
 		border: 1px solid var(--el-border-color);
-		border-radius: 5px;
-		margin-bottom: 10px;
-		height: 30px;
+		border-radius: var(--iotsharp-radius-control);
+		margin-bottom: var(--iotsharp-space-10);
+		height: var(--iotsharp-size-30);
 		i {
-			font-size: 20px;
+			font-size: var(--iotsharp-font-metric);
 			color: var(--el-text-color-regular);
 		}
 		&:hover {

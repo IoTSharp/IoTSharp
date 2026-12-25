@@ -62,22 +62,22 @@ const titleParts = computed(() => {
 .app-logo {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--iotsharp-gap-content);
   min-width: 0;
   user-select: none;
 }
 
 .app-logo__original {
 	display: block;
-	width: min(164px, 100%);
+	width: min(var(--iotsharp-size-logo), 100%);
 	height: auto;
 	filter: brightness(0) invert(1);
 }
 
 .app-logo__original-icon {
 	display: block;
-	width: 34px;
-	height: 34px;
+	width: var(--iotsharp-size-34);
+	height: var(--iotsharp-size-34);
 }
 
 .app-logo--icon-only {
@@ -86,17 +86,17 @@ const titleParts = computed(() => {
 
 .app-logo__mark {
   position: relative;
-  width: 30px;
-  height: 22px;
+  width: var(--iotsharp-size-30);
+  height: var(--iotsharp-size-22);
   flex-shrink: 0;
 }
 
 .app-logo__shape {
   position: absolute;
   display: block;
-  width: 17px;
-  height: 17px;
-  border-radius: 6px;
+  width: var(--iotsharp-size-17);
+  height: var(--iotsharp-size-17);
+  border-radius: var(--iotsharp-radius-control);
   transform: rotate(45deg);
   box-shadow: 0 7px 16px rgba(var(--iotsharp-accent-rgb), 0.18);
 }
@@ -116,11 +116,11 @@ const titleParts = computed(() => {
 .app-logo__wordmark {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
+  gap: var(--iotsharp-space-4);
   min-width: 0;
   color: var(--app-logo-text, var(--iotsharp-ink));
   font-family: 'Segoe UI Variable', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-size: 28px;
+  font-size: var(--iotsharp-font-headline);
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0;
@@ -134,22 +134,22 @@ const titleParts = computed(() => {
 
 @media (max-width: 767px) {
   .app-logo {
-    gap: 10px;
+    gap: var(--iotsharp-space-10);
   }
 
   .app-logo__mark {
-    width: 28px;
-    height: 20px;
+    width: var(--iotsharp-size-28);
+    height: var(--iotsharp-size-icon-lg);
   }
 
   .app-logo__shape {
-    width: 15px;
-    height: 15px;
-    border-radius: 5px;
+    width: var(--iotsharp-size-15);
+    height: var(--iotsharp-size-15);
+    border-radius: var(--iotsharp-radius-control);
   }
 
   .app-logo__wordmark {
-    font-size: 24px;
+    font-size: var(--iotsharp-font-heading);
   }
 }
 </style>

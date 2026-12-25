@@ -178,19 +178,19 @@ defineExpose({
 }
 
 :deep(.Product-device-drawer .el-drawer__body) {
-	padding: 18px;
+	padding: var(--iotsharp-space-20);
 	background: linear-gradient(180deg, #f8fbff 0%, #f3f7fc 100%);
 }
 
 .Product-device-layout {
 	display: grid;
-	grid-template-columns: minmax(0, 1.4fr) 320px;
-	gap: 18px;
+	grid-template-columns: minmax(0, 1.4fr) var(--iotsharp-size-panel-sm);
+	gap: var(--iotsharp-space-20);
 }
 
 .form-card {
-	padding: 22px;
-	border-radius: 24px;
+	padding: var(--iotsharp-space-24);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background:
 		radial-gradient(circle at top right, rgba(59, 130, 246, 0.08), transparent 32%),
@@ -199,32 +199,32 @@ defineExpose({
 }
 
 .form-card__header {
-	margin-bottom: 16px;
+	margin-bottom: var(--iotsharp-space-16);
 
 	h3 {
-		margin: 0 0 8px;
+		margin: 0 0 var(--iotsharp-space-8);
 		color: #123b6d;
-		font-size: 20px;
+		font-size: var(--iotsharp-font-metric);
 		letter-spacing: -0.04em;
 	}
 
 	p {
 		margin: 0;
 		color: #64748b;
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		line-height: 1.75;
 	}
 }
 
 .form-card :deep(.el-input__wrapper) {
-	border-radius: 16px;
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 .device-tips {
 	margin: 0;
-	padding-left: 18px;
+	padding-left: var(--iotsharp-space-20);
 	color: #475569;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	line-height: 1.8;
 }
 
@@ -240,12 +240,12 @@ defineExpose({
 	}
 
 	:deep(.Product-device-drawer .el-drawer__body) {
-		padding: 12px;
+		padding: var(--iotsharp-space-12);
 	}
 
 	.form-card {
-		padding: 16px;
-		border-radius: 20px;
+		padding: var(--iotsharp-panel-padding);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 }
 </style>

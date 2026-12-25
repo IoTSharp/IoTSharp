@@ -1,5 +1,230 @@
 :root,
 :root.dark[data-ui-theme='night-indigo'] {
+	/* 间距、文字与交互角色。保留 14px 默认根字号，响应浏览器字体偏好。 */
+	--iotsharp-space-2: 2px;
+	--iotsharp-space-4: 4px;
+	--iotsharp-space-6: 6px;
+	--iotsharp-space-8: 8px;
+	--iotsharp-space-10: 10px;
+	--iotsharp-space-12: 12px;
+	--iotsharp-space-16: 16px;
+	--iotsharp-space-20: 20px;
+	--iotsharp-space-24: 24px;
+	--iotsharp-space-28: 28px;
+	--iotsharp-space-32: 32px;
+	--iotsharp-space-36: 36px;
+	--iotsharp-space-40: 40px;
+	--iotsharp-space-44: 44px;
+	--iotsharp-space-48: 48px;
+	--iotsharp-space-56: 56px;
+	--iotsharp-space-64: 64px;
+	--iotsharp-space-72: 72px;
+	--iotsharp-space-80: 80px;
+	--iotsharp-space-96: 96px;
+	--iotsharp-space-112: 112px;
+	--iotsharp-space-128: 128px;
+	--iotsharp-space-144: 144px;
+	--iotsharp-gap-icon: var(--iotsharp-space-6);
+	--iotsharp-gap-compact: var(--iotsharp-space-8);
+	--iotsharp-gap-content: var(--iotsharp-space-12);
+	--iotsharp-panel-padding: var(--iotsharp-space-16);
+	--iotsharp-section-gap: var(--iotsharp-space-24);
+	--iotsharp-radius-pill: 999px;
+	--iotsharp-radius-detail: 2px;
+	--iotsharp-radius-shell: 12px;
+	--iotsharp-font-root: 87.5%;
+	--iotsharp-font-family: 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+	--iotsharp-line-label: 1.35;
+	--iotsharp-line-body: 1.55;
+	--iotsharp-line-title: 1.3;
+	--iotsharp-control-sm: 24px;
+	--iotsharp-control-md: 32px;
+	--iotsharp-control-lg: 40px;
+	--iotsharp-touch: 44px;
+	--iotsharp-code-min: 12em;
+	--iotsharp-wave-size: 2.5em;
+	--iotsharp-tool: 36px;
+	--iotsharp-form-height: var(--iotsharp-control-lg);
+	--iotsharp-topbar-height: 64px;
+	--iotsharp-nav-compact: 64px;
+	--iotsharp-drawer-width: min(280px, 88vw);
+	--iotsharp-dialog-width: min(480px, calc(100vw - 24px));
+	--iotsharp-picker-width: 408px;
+	--iotsharp-page-gutter: var(--iotsharp-space-24);
+	--iotsharp-metric-columns: 6;
+	--iotsharp-landing-width: min(1180px, calc(100% - 48px));
+	--iotsharp-landing-narrow: min(100% - 32px, 560px);
+	--iotsharp-font-diagram: calc(10rem / 14);
+	--iotsharp-font-label: calc(12rem / 14);
+	--iotsharp-font-compact: calc(13rem / 14);
+	--iotsharp-font-body: 1rem;
+	--iotsharp-font-title: calc(16rem / 14);
+	--iotsharp-font-subtitle: calc(18rem / 14);
+	--iotsharp-font-metric: calc(20rem / 14);
+	--iotsharp-font-heading: calc(24rem / 14);
+	--iotsharp-font-headline: calc(28rem / 14);
+	--iotsharp-font-display: calc(32rem / 14);
+	--iotsharp-font-hero: calc(40rem / 14);
+	--iotsharp-font-poster: calc(48rem / 14);
+	--iotsharp-font-banner: calc(56rem / 14);
+	--iotsharp-font-jumbo: calc(64rem / 14);
+	--iotsharp-font-art: calc(100rem / 14);
+	--iotsharp-action-height: var(--iotsharp-control-md);
+	--iotsharp-page-title: var(--iotsharp-font-heading);
+	--iotsharp-topbar-with-tabs: calc(var(--iotsharp-topbar-height) + var(--iotsharp-control-lg));
+
+	/* 图表、画布、布局与编辑器的固有尺寸，按数值排序。常规控件优先使用上面的语义角色。 */
+	--iotsharp-size-rule: 1px;
+	--iotsharp-size-focus: 2px;
+	--iotsharp-size-marker: 3px;
+	--iotsharp-size-tick: 4px;
+	--iotsharp-size-dot-xs: 5px;
+	--iotsharp-size-dot-sm: 6px;
+	--iotsharp-size-dot: 7px;
+	--iotsharp-size-dot-lg: 8px;
+	--iotsharp-size-indicator: 9px;
+	--iotsharp-size-badge: 10px;
+	--iotsharp-size-icon-xs: 12px;
+	--iotsharp-size-icon-sm: 14px;
+	--iotsharp-size-15: 15px;
+	--iotsharp-size-icon: 16px;
+	--iotsharp-size-17: 17px;
+	--iotsharp-size-icon-md: 18px;
+	--iotsharp-size-19: 19px;
+	--iotsharp-size-icon-lg: 20px;
+	--iotsharp-size-21: 21px;
+	--iotsharp-size-22: 22px;
+	--iotsharp-size-icon-xl: 24px;
+	--iotsharp-size-25: 25px;
+	--iotsharp-size-26: 26px;
+	--iotsharp-size-28: 28px;
+	--iotsharp-size-30: 30px;
+	--iotsharp-size-33: 33px;
+	--iotsharp-size-34: 34px;
+	--iotsharp-size-35: 35px;
+	--iotsharp-size-tool-desktop: 36px;
+	--iotsharp-size-38: 38px;
+	--iotsharp-size-42: 42px;
+	--iotsharp-size-46: 46px;
+	--iotsharp-size-row-lg: 48px;
+	--iotsharp-size-50: 50px;
+	--iotsharp-size-52: 52px;
+	--iotsharp-size-54: 54px;
+	--iotsharp-size-56: 56px;
+	--iotsharp-size-58: 58px;
+	--iotsharp-size-60: 60px;
+	--iotsharp-size-62: 62px;
+	--iotsharp-size-rail: 64px;
+	--iotsharp-size-layout-tab: 65px;
+	--iotsharp-size-tile: 70px;
+	--iotsharp-size-74: 74px;
+	--iotsharp-size-120: 120px;
+	--iotsharp-size-145: 145px;
+	--iotsharp-size-185: 185px;
+	--iotsharp-size-picker-sm: 340px;
+	--iotsharp-size-masthead: 76px;
+	--iotsharp-size-metric-min: 78px;
+	--iotsharp-size-banner-min: 80px;
+	--iotsharp-size-edge-status: 86px;
+	--iotsharp-size-strip: 87px;
+	--iotsharp-size-signal: 88px;
+	--iotsharp-size-90: 90px;
+	--iotsharp-size-edge-icon: 92px;
+	--iotsharp-size-auth-badge: 94px;
+	--iotsharp-size-option: 96px;
+	--iotsharp-size-summary: 98px;
+	--iotsharp-size-thumbnail: 100px;
+	--iotsharp-size-rule-field: 108px;
+	--iotsharp-size-donut: 110px;
+	--iotsharp-size-header-offset: 111px;
+	--iotsharp-size-step: 112px;
+	--iotsharp-size-node: 116px;
+	--iotsharp-size-diagram: 122px;
+	--iotsharp-size-compact-tile: 130px;
+	--iotsharp-size-drawer-summary: 132px;
+	--iotsharp-size-snapshot-sm: 136px;
+	--iotsharp-size-summary-wide: 140px;
+	--iotsharp-size-wordmark: 144px;
+	--iotsharp-size-editor-tools: 148px;
+	--iotsharp-size-preview-sm: 150px;
+	--iotsharp-size-snapshot: 152px;
+	--iotsharp-size-detail-offset: 160px;
+	--iotsharp-size-release-flow: 161px;
+	--iotsharp-size-logo: 164px;
+	--iotsharp-size-inbox-sidebar: 175px;
+	--iotsharp-size-chart-inset: 176px;
+	--iotsharp-size-column: 180px;
+	--iotsharp-size-chart-card: 186px;
+	--iotsharp-size-account: 190px;
+	--iotsharp-size-chart-compact: 196.24px;
+	--iotsharp-size-table-min: 200px;
+	--iotsharp-size-submenu-inset: 204px;
+	--iotsharp-size-submenu-width: 208px;
+	--iotsharp-size-brand: 214px;
+	--iotsharp-size-designer-rail: 220px;
+	--iotsharp-size-224: 16rem;
+	--iotsharp-size-signal-height: 228px;
+	--iotsharp-size-icon-list: 230px;
+	--iotsharp-size-detail-column: 240px;
+	--iotsharp-size-trend-sm: 246px;
+	--iotsharp-size-inbox-pane: 248px;
+	--iotsharp-size-illustration: 250px;
+	--iotsharp-size-selector: 260px;
+	--iotsharp-size-overlay-inset: 274px;
+	--iotsharp-size-drawer: 280px;
+	--iotsharp-size-trend: 296px;
+	--iotsharp-size-field-max: 300px;
+	--iotsharp-size-table-tool: 303px;
+	--iotsharp-size-context-menu: 312px;
+	--iotsharp-size-panel-sm: 320px;
+	--iotsharp-size-graph: 330px;
+	--iotsharp-size-preview: 350px;
+	--iotsharp-size-panel: 360px;
+	--iotsharp-size-welcome: 390px;
+	--iotsharp-size-chart: 400px;
+	--iotsharp-size-diagram-lg: 420px;
+	--iotsharp-size-asset-offset: 430px;
+	--iotsharp-size-hero-body: 435px;
+	--iotsharp-size-error-image: 450px;
+	--iotsharp-size-edge-map: 470px;
+	--iotsharp-size-form: 480px;
+	--iotsharp-size-feature-min: 490px;
+	--iotsharp-size-asset-tabs-offset: 500px;
+	--iotsharp-size-dialog: 560px;
+	--iotsharp-size-hero: 570px;
+	--iotsharp-size-prose: 620px;
+	--iotsharp-size-simulator: 650px;
+	--iotsharp-size-hero-caption: 660px;
+	--iotsharp-size-hero-height: 670px;
+	--iotsharp-size-auth-height: 680px;
+	--iotsharp-size-editor: 720px;
+	--iotsharp-size-intro: 730px;
+	--iotsharp-size-texture: 850px;
+	--iotsharp-size-splash: 900px;
+	--iotsharp-size-map: 1000px;
+	--iotsharp-size-auth-shell: 1080px;
+	--iotsharp-size-profile: 1180px;
+	--iotsharp-size-setup-panel: 500px;
+	--iotsharp-size-setup: 1260px;
+
+	/* 流式排版只在此处定义上下界。 */
+	--iotsharp-fluid-splash-pad: clamp(20px, 5vw, 72px);
+	--iotsharp-fluid-splash-title: clamp(28px, 4vw, 42px);
+	--iotsharp-fluid-card-value: clamp(30px, 3.2vw, 40px);
+	--iotsharp-fluid-list-pad: var(--iotsharp-gap-content);
+	--iotsharp-fluid-landing-title: clamp(52px, 6vw, 84px);
+	--iotsharp-fluid-landing-section: clamp(42px, 5vw, 65px);
+	--iotsharp-fluid-landing-action: clamp(38px, 4.2vw, 57px);
+	--iotsharp-fluid-landing-title-sm: clamp(32px, 10vw, 48px);
+	--iotsharp-fluid-signup-pad: clamp(22px, 5vw, 36px);
+	--iotsharp-fluid-inbox-pad: clamp(15px, 2.2vw, 23px);
+	--iotsharp-fluid-inbox-title: clamp(17px, 2.1vw, 23px);
+	--iotsharp-fluid-profile-pad: clamp(12px, 1.5vw, 18px);
+	--iotsharp-fluid-profile-gap: clamp(12px, 2.2vw, 20px);
+	--iotsharp-fluid-avatar: clamp(56px, 7vw, 82px);
+	--iotsharp-fluid-profile-title: clamp(20px, 3vw, 29px);
+	--iotsharp-fluid-profile-heading: clamp(19px, 2.4vw, 29px);
+
 	/* 控制台基础色和功能区域色 */
 	--iotsharp-theme-dark: #1e5b4f;
 	--iotsharp-theme-light: #dceee7;
@@ -67,9 +292,19 @@
 	--iotsharp-operation-accent: #865925;
 	--iotsharp-operation-surface: #f8eedf;
 	--iotsharp-content-max-width: 1720px;
-	--iotsharp-page-gutter: clamp(18px, 2.2vw, 36px);
-	--el-border-radius-base: 6px;
-	--el-border-radius-small: 4px;
+	/* Element Plus 和 Fast Crud 共同使用相同的缩放基准。 */
+	--el-border-radius-base: var(--iotsharp-radius-control);
+	--el-border-radius-small: var(--iotsharp-radius-small);
+	--el-border-radius-round: var(--iotsharp-radius-pill);
+	--el-font-size-extra-small: var(--iotsharp-font-label);
+	--el-font-size-small: var(--iotsharp-font-compact);
+	--el-font-size-base: var(--iotsharp-font-body);
+	--el-font-size-medium: var(--iotsharp-font-title);
+	--el-font-size-large: var(--iotsharp-font-subtitle);
+	--el-font-size-extra-large: var(--iotsharp-font-metric);
+	--el-component-size-small: var(--iotsharp-control-sm);
+	--el-component-size: var(--iotsharp-control-md);
+	--el-component-size-large: var(--iotsharp-control-lg);
 	--el-border-color: var(--iotsharp-border);
 	--el-border-color-light: color-mix(in srgb, var(--iotsharp-border) 70%, var(--iotsharp-surface));
 	--el-border-color-lighter: color-mix(in srgb, var(--iotsharp-border) 55%, var(--iotsharp-surface));
@@ -88,6 +323,32 @@
 	--el-color-danger: var(--iotsharp-danger);
 	--el-color-error: var(--iotsharp-danger);
 	--el-color-info: var(--iotsharp-info);
+}
+
+/* 主题只改变颜色。用相同选择器权重，避免夜间主题覆盖窄屏尺寸。 */
+@media (max-width: 1160px) {
+	:root, :root.dark[data-ui-theme='night-indigo'] {
+		--iotsharp-metric-columns: 3;
+	}
+}
+
+@media (max-width: 1000px) {
+	:root, :root.dark[data-ui-theme='night-indigo'] {
+		--iotsharp-page-gutter: var(--iotsharp-space-16);
+		--iotsharp-tool: var(--iotsharp-touch);
+		--iotsharp-form-height: var(--iotsharp-touch);
+		--iotsharp-action-height: var(--iotsharp-touch);
+	}
+}
+
+@media (max-width: 767px) {
+	:root, :root.dark[data-ui-theme='night-indigo'] {
+		--iotsharp-page-gutter: var(--iotsharp-space-12);
+		--iotsharp-topbar-height: 60px;
+		--iotsharp-metric-columns: 2;
+		--iotsharp-page-title: var(--iotsharp-font-metric);
+		--iotsharp-panel-padding: var(--iotsharp-space-12);
+	}
 }
 
 /* 纹理限于工作区的外露底色，组件自身继续使用实色表面。 */
@@ -142,13 +403,13 @@
 }
 
 *::-webkit-scrollbar {
-	width: 8px;
-	height: 8px;
+	width: var(--iotsharp-space-8);
+	height: var(--iotsharp-space-8);
 }
 
 *::-webkit-scrollbar-thumb {
 	border: 2px solid transparent;
-	border-radius: 8px;
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(var(--iotsharp-accent-rgb), 0.38);
 	background-clip: padding-box;
 }
@@ -159,9 +420,9 @@
 }
 
 .iotsharp-theme-popover.el-popover.el-popper {
-	padding: 10px;
+	padding: var(--iotsharp-space-10);
 	border: 1px solid var(--iotsharp-border);
-	border-radius: 8px;
+	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-surface);
 	box-shadow: var(--iotsharp-shadow-float);
 	backdrop-filter: blur(18px) saturate(1.2);
@@ -169,7 +430,7 @@
 
 @media (max-width: 600px) {
 	.iotsharp-theme-popover.el-popover.el-popper {
-		width: min(340px, calc(100vw - 20px)) !important;
+		width: min(var(--iotsharp-size-picker-sm), calc(100vw - var(--iotsharp-space-24))) !important;
 	}
 }
 

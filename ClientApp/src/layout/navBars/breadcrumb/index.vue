@@ -146,11 +146,11 @@ export default defineComponent({
 
 <style scoped lang="scss">
 .layout-shell-topbar {
-	height: 64px;
+	height: var(--iotsharp-topbar-height);
 	display: flex;
 	align-items: center;
-	gap: 14px;
-	padding: 0 var(--iotsharp-page-gutter);
+	gap: var(--iotsharp-space-16);
+	padding-inline: max(var(--iotsharp-page-gutter), calc((100% - var(--iotsharp-content-max-width)) / 2 + var(--iotsharp-page-gutter)));
 	background: var(--iotsharp-topbar-gradient);
 	border-bottom: 1px solid var(--iotsharp-border);
 }
@@ -158,9 +158,9 @@ export default defineComponent({
 .layout-shell-topbar__brand {
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: var(--iotsharp-space-16);
 	min-width: 0;
-	flex: 0 1 auto;
+	flex: 1 1 auto;
 }
 
 .layout-shell-topbar__logo {
@@ -171,11 +171,11 @@ export default defineComponent({
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 34px;
-	height: 34px;
+	width: var(--iotsharp-tool);
+	height: var(--iotsharp-tool);
 	flex: 0 0 auto;
 	border: 1px solid rgba(var(--iotsharp-accent-rgb), 0.18);
-	border-radius: 6px;
+	border-radius: var(--iotsharp-radius-control);
 	background: var(--iotsharp-surface-soft);
 	color: var(--iotsharp-text-soft);
 	cursor: pointer;
@@ -194,14 +194,14 @@ export default defineComponent({
 .layout-shell-topbar__context {
 	display: flex;
 	align-items: baseline;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 	min-width: 0;
 }
 
 .layout-shell-topbar__title {
 	overflow: hidden;
 	color: var(--iotsharp-ink);
-	font-size: 16px;
+	font-size: var(--iotsharp-font-title);
 	font-weight: 600;
 	line-height: 1.2;
 	text-overflow: ellipsis;
@@ -215,16 +215,23 @@ export default defineComponent({
 
 @media (max-width: 767px) {
 	.layout-shell-topbar {
-		padding: 0 12px;
-		gap: 8px;
+		padding: 0 var(--iotsharp-page-gutter);
+		gap: var(--iotsharp-gap-compact);
 	}
 
 	.layout-shell-topbar__brand {
-		gap: 8px;
+		gap: var(--iotsharp-gap-compact);
 	}
 
 	.layout-shell-topbar__title {
-		font-size: 14px;
+		font-size: var(--iotsharp-font-body);
 	}
+}
+@media (max-width: 480px) {
+	/* 当前页标题仍在下方标签和 h1 中，优先保证工具可操作。 */
+	.layout-shell-topbar__context { display: none; }
+	.layout-shell-topbar__brand { flex: none; }
+	.layout-shell-topbar { gap: var(--iotsharp-space-4); justify-content: space-between; }
+	.layout-shell-topbar :deep(.layout-search-dialog) { position: absolute; }
 }
 </style>

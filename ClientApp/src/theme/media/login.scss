@@ -12,8 +12,8 @@
 			}
 			&::after {
 				content: '';
-				width: 100px !important;
-				height: 200px !important;
+				width: var(--iotsharp-size-thumbnail) !important;
+				height: var(--iotsharp-size-table-min) !important;
 				transition: all 0.3s ease;
 			}
 		}
@@ -40,7 +40,7 @@
 		.login-content {
 			width: 100% !important;
 			height: 100% !important;
-			padding: 20px 0 !important;
+			padding: var(--iotsharp-space-20) 0 !important;
 			border-radius: 0 !important;
 			box-shadow: unset !important;
 			border: none !important;
@@ -56,7 +56,7 @@
 @media screen and (max-width: $us) {
 	.login-container {
 		.login-content-title {
-			font-size: 18px !important;
+			font-size: var(--iotsharp-font-subtitle) !important;
 			transition: all 0.3s ease;
 		}
 	}

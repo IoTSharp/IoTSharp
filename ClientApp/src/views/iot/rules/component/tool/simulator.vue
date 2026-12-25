@@ -65,9 +65,9 @@ const { toolList } = toRefs(state);
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 18px;
-	padding: 16px 18px;
-	border-radius: 24px;
+	gap: var(--iotsharp-space-20);
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.92);
 	background:
 		radial-gradient(circle at top right, rgba(14, 165, 233, 0.12), transparent 34%),
@@ -78,7 +78,7 @@ const { toolList } = toRefs(state);
 .workflow-tool__summary {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 	min-width: 0;
 }
 
@@ -88,15 +88,15 @@ const { toolList } = toRefs(state);
 	span {
 		display: block;
 		color: #123b6d;
-		font-size: 16px;
+		font-size: var(--iotsharp-font-title);
 		font-weight: 700;
 	}
 
 	small {
 		display: block;
-		margin-top: 6px;
+		margin-top: var(--iotsharp-space-6);
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		line-height: 1.6;
 		word-break: break-word;
 	}
@@ -105,18 +105,18 @@ const { toolList } = toRefs(state);
 .workflow-tool__badges {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 8px;
+	gap: var(--iotsharp-gap-compact);
 
 	span {
 		display: inline-flex;
 		align-items: center;
-		min-height: 30px;
-		padding: 0 12px;
-		border-radius: 999px;
+		min-height: var(--iotsharp-size-30);
+		padding: 0 var(--iotsharp-space-12);
+		border-radius: var(--iotsharp-radius-pill);
 		border: 1px solid rgba(165, 243, 252, 0.92);
 		background: rgba(236, 254, 255, 0.88);
 		color: #0891b2;
-		font-size: 11px;
+		font-size: var(--iotsharp-font-label);
 		font-weight: 700;
 	}
 }
@@ -125,24 +125,24 @@ const { toolList } = toRefs(state);
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: flex-end;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .workflow-tool__action {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	height: 42px;
-	padding: 0 16px;
+	gap: var(--iotsharp-gap-compact);
+	height: var(--iotsharp-size-42);
+	padding: 0 var(--iotsharp-space-16);
 	border: 1px solid rgba(191, 219, 254, 0.88);
-	border-radius: 14px;
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(255, 255, 255, 0.82);
 	color: #0891b2;
 	cursor: pointer;
 	transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
 
 	span {
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		font-weight: 600;
 	}
 }
@@ -188,8 +188,8 @@ const { toolList } = toRefs(state);
 
 @media (max-width: 767px) {
 	.workflow-tool {
-		padding: 16px;
-		border-radius: 20px;
+		padding: var(--iotsharp-panel-padding);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.workflow-tool__actions {

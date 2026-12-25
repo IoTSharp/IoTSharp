@@ -60,7 +60,7 @@ withDefaults(
 	display: flex;
 	flex: 1 1 auto;
 	flex-direction: column;
-	gap: 8px;
+	gap: var(--iotsharp-gap-compact);
 	min-width: 0;
 	min-height: 0;
 	color: var(--iotsharp-text);
@@ -69,8 +69,8 @@ withDefaults(
 .console-page-shell__header {
 	display: grid;
 	flex: 0 0 auto;
-	gap: 8px;
-	padding: 8px 12px;
+	gap: var(--iotsharp-gap-compact);
+	padding: var(--iotsharp-space-8) var(--iotsharp-space-12);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-panel);
 	background: linear-gradient(115deg, var(--iotsharp-surface), var(--iotsharp-page));
@@ -82,7 +82,7 @@ withDefaults(
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 8px 12px;
+	gap: var(--iotsharp-gap-compact) var(--iotsharp-gap-content);
 }
 
 .console-page-shell__copy {
@@ -91,9 +91,9 @@ withDefaults(
 
 .console-page-shell__eyebrow {
 	display: block;
-	margin-bottom: 4px;
+	margin-bottom: var(--iotsharp-space-4);
 	color: var(--workspace-accent, var(--iotsharp-data-accent, var(--iotsharp-accent)));
-	font-size: 10px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.12em;
 	line-height: 1.3;
@@ -103,16 +103,16 @@ withDefaults(
 .console-page-shell__copy h1 {
 	margin: 0;
 	color: var(--iotsharp-ink);
-	font-size: 19px;
+	font-size: var(--iotsharp-page-title);
 	font-weight: 680;
 	letter-spacing: 0;
 	line-height: 1.25;
 }
 
 .console-page-shell__copy p {
-	margin: 2px 0 0;
+	margin: var(--iotsharp-space-2) 0 0;
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.45;
 }
 
@@ -121,32 +121,32 @@ withDefaults(
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: flex-end;
-	gap: 7px;
+	gap: var(--iotsharp-gap-compact);
 }
 
 .console-page-shell__badge {
 	display: inline-flex;
-	min-height: 22px;
+	min-height: var(--iotsharp-size-22);
 	align-items: center;
-	padding: 0 9px;
+	padding: 0 var(--iotsharp-space-10);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-small);
 	background: var(--iotsharp-surface);
 	color: var(--workspace-accent, var(--iotsharp-data-accent, var(--iotsharp-accent)));
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 650;
 	white-space: nowrap;
 }
 
 .console-page-shell__context {
 	align-items: end;
-	padding-top: 6px;
+	padding-top: var(--iotsharp-space-6);
 	border-top: 1px solid var(--iotsharp-border);
 }
 
 .console-page-shell__actions :deep(.el-button) {
-	height: 32px;
-	padding: 0 13px;
+	height: var(--iotsharp-action-height);
+	padding: 0 var(--iotsharp-space-12);
 	border-radius: var(--iotsharp-radius-control);
 	font-weight: 600;
 }
@@ -160,16 +160,16 @@ withDefaults(
 	flex: 1;
 	flex-wrap: wrap;
 	justify-content: flex-end;
-	row-gap: 4px;
+	row-gap: var(--iotsharp-space-4);
 	margin: 0;
 }
 
 .console-metric {
 	display: grid;
 	grid-template-columns: auto auto;
-	gap: 1px 8px;
-	min-width: 98px;
-	padding: 0 10px;
+	gap: var(--iotsharp-space-2) var(--iotsharp-gap-compact);
+	min-width: var(--iotsharp-size-summary);
+	padding: 0 var(--iotsharp-space-10);
 	border-inline-start: 1px solid var(--iotsharp-border);
 	--metric-accent: var(--workspace-accent, var(--iotsharp-data-accent, var(--iotsharp-accent)));
 }
@@ -193,13 +193,13 @@ withDefaults(
 .console-metric dt {
 	align-self: center;
 	color: var(--iotsharp-text-muted);
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 }
 
 .console-metric dd {
 	margin: 0;
 	color: var(--metric-accent);
-	font-size: 16px;
+	font-size: var(--iotsharp-font-title);
 	font-weight: 700;
 	font-variant-numeric: tabular-nums;
 }
@@ -207,7 +207,7 @@ withDefaults(
 .console-metric small {
 	grid-column: 1 / -1;
 	color: var(--iotsharp-text-muted);
-	font-size: 10px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.4;
 }
 
@@ -215,12 +215,12 @@ withDefaults(
 	display: flex;
 	flex: 1 1 auto;
 	flex-direction: column;
-	gap: 8px;
+	gap: var(--iotsharp-gap-compact);
 	min-width: 0;
 	min-height: 0;
 }
 
-@media (max-width: 1040px) {
+@media (max-width: 1000px) {
 	.console-page-shell__headline,
 	.console-page-shell__context {
 		flex-direction: column;
@@ -241,9 +241,9 @@ withDefaults(
 	}
 }
 
-@media (max-width: 680px) {
+@media (max-width: 767px) {
 	.console-page-shell__header {
-		padding: 8px 10px;
+		padding: var(--iotsharp-space-8) var(--iotsharp-space-10);
 	}
 
 	.console-page-shell__metrics {
@@ -253,14 +253,14 @@ withDefaults(
 
 	.console-metric {
 		min-width: 0;
-		padding: 4px 8px;
+		padding: var(--iotsharp-space-4) var(--iotsharp-space-8);
 		border: 1px solid var(--iotsharp-border);
 		border-radius: var(--iotsharp-radius-small);
 		background: var(--iotsharp-surface);
 	}
 
 	.console-metric:first-child {
-		padding-inline-start: 8px;
+		padding-inline-start: var(--iotsharp-space-8);
 		border-inline-start: 1px solid var(--iotsharp-border);
 	}
 

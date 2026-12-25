@@ -61,7 +61,7 @@
 
 		<el-dialog
 			v-model="dialogVisible"
-			width="480px"
+			width="var(--iotsharp-dialog-width)"
 			align-center
 			class="account-login__verify-dialog"
 			:close-on-click-modal="!loading.signIn"
@@ -344,119 +344,21 @@ const signInSuccess = () => {
 </script>
 
 <style scoped lang="scss">
-.account-login {
-	display: flex;
-	flex-direction: column;
-	gap: 22px;
-}
-
-.account-login__tip,
-.account-login__form-card {
-	padding: 18px 20px;
-	border-radius: 24px;
-	border: 1px solid rgba(226, 232, 240, 0.9);
-	background: linear-gradient(180deg, rgba(248, 251, 255, 0.94), rgba(255, 255, 255, 0.98));
-}
-
-.account-login__tip {
-	background:
-		radial-gradient(circle at top right, rgba(96, 165, 250, 0.12), transparent 34%),
-		linear-gradient(135deg, rgba(37, 99, 235, 0.06), rgba(14, 165, 233, 0.08));
-}
-
-.account-login__tip-head,
-.account-login__signup,
-.captcha-shell__footer {
+.account-login__signup, .captcha-shell__footer {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
-}
-
-.account-login__tip-title {
-	color: #113b67;
-	font-size: 14px;
-	font-weight: 700;
-}
-
-.account-login__tip-text {
-	margin-top: 6px;
-	color: #5f7289;
-	font-size: 13px;
-	line-height: 1.7;
-}
-
-.account-login__tip-badge {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	height: 32px;
-	padding: 0 12px;
-	border-radius: 999px;
-	border: 1px solid rgba(37, 99, 235, 0.12);
-	background: rgba(255, 255, 255, 0.66);
-	color: #2563eb;
-	font-size: 12px;
-	font-weight: 700;
-	white-space: nowrap;
-}
-
-.account-login__tip-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 12px;
-	margin-top: 16px;
-}
-
-.account-login__tip-item {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	min-width: 0;
-	padding: 14px 16px;
-	border-radius: 18px;
-	border: 1px solid rgba(255, 255, 255, 0.72);
-	background: rgba(255, 255, 255, 0.78);
-}
-
-.account-login__tip-item--account {
-	grid-column: 1 / -1;
-	padding: 16px 18px;
-	border-color: rgba(191, 219, 254, 0.82);
-	background: linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(239, 246, 255, 0.94));
-	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
-}
-
-.account-login__tip-item span {
-	display: block;
-	color: #64748b;
-	font-size: 12px;
-}
-
-.account-login__tip-item strong {
-	display: block;
-	margin-top: 0;
-	color: #123b6d;
-	font-size: 15px;
-	font-weight: 700;
-	line-height: 1.45;
-}
-
-.account-login__tip-item--account strong {
-	font-size: 14px;
-	letter-spacing: -0.01em;
-	overflow-wrap: anywhere;
-	word-break: break-word;
+	gap: var(--iotsharp-gap-content);
 }
 
 .account-login__form {
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: var(--iotsharp-space-4);
 }
 
 .account-login__field {
-	margin-bottom: 10px;
+	margin-bottom: var(--iotsharp-space-10);
 }
 
 .account-login__field--1 {
@@ -467,117 +369,62 @@ const signInSuccess = () => {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 8px;
-	margin-bottom: 8px;
+	gap: var(--iotsharp-gap-compact);
+	margin-bottom: var(--iotsharp-space-8);
 }
 
 .account-login__label-row--between {
-	margin: 0 0 8px;
-	padding: 0 2px;
+	margin: 0 0 var(--iotsharp-space-8);
+	padding: 0 var(--iotsharp-space-2);
 }
 
 .account-login__label {
 	display: inline-flex;
 	align-items: center;
-	min-height: 22px;
-	color: #23486f;
-	font-size: 12px;
+	min-height: var(--iotsharp-size-22);
+	color: var(--iotsharp-ink);
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.06em;
 	line-height: 1.2;
 }
 
-.account-login__label-note {
-	display: inline-flex;
-	align-items: center;
-	min-height: 18px;
-	padding: 0;
-	border: 0;
-	background: transparent;
-	color: #8a9ab0;
-	font-size: 11px;
-	font-weight: 600;
-	line-height: 1.4;
-	text-align: right;
-	white-space: nowrap;
-}
-
 .account-login__actions {
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
+	gap: var(--iotsharp-gap-content);
 	width: 100%;
-}
-
-.account-login__meta {
-	display: grid;
-	grid-template-columns: 1fr;
-	gap: 4px;
-	padding: 14px 16px;
-	border-radius: 16px;
-	border: 1px solid rgba(226, 232, 240, 0.9);
-	background: linear-gradient(180deg, rgba(248, 251, 255, 0.96), rgba(255, 255, 255, 0.98));
-	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
-}
-
-.account-login__meta-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 5px;
-	min-width: 0;
-}
-
-.account-login__meta-title {
-	color: #163c66;
-	font-size: 13px;
-	font-weight: 700;
-	line-height: 1.4;
-}
-
-.account-login__meta-text {
-	color: #6d8098;
-	font-size: 12px;
-	line-height: 1.65;
-}
-
-.account-login__submit {
-	width: 100%;
-	height: 50px;
-	border-radius: 15px;
-	letter-spacing: 0.02em;
-	font-weight: 700;
-	box-shadow: 0 18px 32px rgba(37, 99, 235, 0.2);
 }
 
 .account-login__signup {
-	margin-top: 2px;
-	padding-top: 16px;
-	border-top: 1px solid rgba(226, 232, 240, 0.9);
-	color: #68819d;
-	font-size: 13px;
+	margin-top: var(--iotsharp-space-2);
+	padding-top: var(--iotsharp-space-16);
+	border-top: 1px solid var(--iotsharp-border);
+	color: var(--iotsharp-text-soft);
+	font-size: var(--iotsharp-font-compact);
 }
 
 .account-login__password-toggle {
 	cursor: pointer;
 
 	&:hover {
-		color: #2563eb;
+		color: var(--iotsharp-accent);
 	}
 }
 
 .account-login__verify-header {
-	margin-bottom: 16px;
+	margin-bottom: var(--iotsharp-space-16);
 
 	h3 {
-		margin: 0 0 8px;
-		color: #123b6d;
-		font-size: 20px;
+		margin: 0 0 var(--iotsharp-space-8);
+		color: var(--iotsharp-ink);
+		font-size: var(--iotsharp-font-metric);
 	}
 
 	p {
 		margin: 0;
-		color: #64748b;
-		font-size: 13px;
+		color: var(--iotsharp-text-soft);
+		font-size: var(--iotsharp-font-compact);
 		line-height: 1.7;
 	}
 }
@@ -585,22 +432,22 @@ const signInSuccess = () => {
 .captcha-shell {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: var(--iotsharp-space-16);
 }
 
 .captcha-shell__error {
-	padding: 10px 12px;
-	border-radius: 14px;
+	padding: var(--iotsharp-space-10) var(--iotsharp-space-12);
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(239, 68, 68, 0.08);
-	color: #b91c1c;
-	font-size: 13px;
+	color: var(--iotsharp-danger);
+	font-size: var(--iotsharp-font-compact);
 }
 
 .captcha-shell__board {
 	position: relative;
 	overflow: hidden;
 	margin: 0 auto;
-	border-radius: 20px;
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(148, 163, 184, 0.16);
 	background: linear-gradient(180deg, rgba(248, 250, 252, 0.9), rgba(241, 245, 249, 0.9));
 	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
@@ -629,32 +476,20 @@ const signInSuccess = () => {
 }
 
 .captcha-shell__actions {
-	padding: 2px 4px 0;
+	padding: var(--iotsharp-space-2) var(--iotsharp-space-4) 0;
 }
 
 .captcha-shell__footer {
-	margin-top: 8px;
-	color: #64748b;
-	font-size: 12px;
+	margin-top: var(--iotsharp-space-8);
+	color: var(--iotsharp-text-soft);
+	font-size: var(--iotsharp-font-label);
 }
 
-:deep(.el-input__wrapper) {
-	min-height: 48px;
-	border-radius: 14px;
-}
-
-:deep(.el-input__inner::placeholder) {
-	color: #9aaabc;
-	letter-spacing: 0.01em;
-}
-
-:deep(.account-login__verify-dialog .el-dialog) {
-	border-radius: 24px;
-}
+:deep(.el-input__inner::placeholder) { color: var(--iotsharp-text-muted); }
 
 /* 认证表单使用单一实色工作面，避免在登录面板中继续嵌套说明卡片。 */
 .account-login {
-	gap: 14px;
+	gap: var(--iotsharp-space-16);
 }
 
 .account-login__form-card {
@@ -670,19 +505,19 @@ const signInSuccess = () => {
 }
 
 .account-login__submit {
-	height: 42px;
+	width: 100%;
+	min-height: var(--iotsharp-form-height);
 	border-radius: var(--iotsharp-radius-control);
 	background: var(--iotsharp-accent-gradient);
 	box-shadow: 0 9px 20px rgba(var(--iotsharp-accent-rgb), 0.18);
 }
 
 .account-login__signup {
-	border-color: var(--iotsharp-border);
-	color: var(--iotsharp-text-muted);
+	a { display: inline-flex; min-height: var(--iotsharp-form-height); align-items: center; }
 }
 
 :deep(.el-input__wrapper) {
-	min-height: 42px;
+	min-height: var(--iotsharp-form-height);
 	border-radius: var(--iotsharp-radius-control);
 }
 
@@ -694,28 +529,14 @@ const signInSuccess = () => {
 
 @media (max-width: 767px) {
 	.account-login__label-row,
-	.account-login__tip-head,
 	.account-login__signup,
 	.captcha-shell__footer {
 		flex-direction: column;
 		align-items: flex-start;
 	}
 
-	.account-login__meta {
-		gap: 10px;
-	}
-
-	.account-login__label-note {
-		text-align: left;
-		white-space: normal;
-	}
-
 	.account-login__label-row--between {
 		padding: 0;
-	}
-
-	.account-login__tip-grid {
-		grid-template-columns: 1fr;
 	}
 }
 </style>

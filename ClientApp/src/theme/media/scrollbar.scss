@@ -5,8 +5,8 @@
 @media screen and (max-width: $sm) {
 	// 滚动条的宽度
 	::-webkit-scrollbar {
-		width: 3px !important;
-		height: 3px !important;
+		width: var(--iotsharp-size-marker) !important;
+		height: var(--iotsharp-size-marker) !important;
 	}
 	::-webkit-scrollbar-track-piece {
 		background-color: var(--next-bg-main-color);
@@ -15,8 +15,8 @@
 	::-webkit-scrollbar-thumb {
 		background-color: rgba(144, 147, 153, 0.3);
 		background-clip: padding-box;
-		min-height: 28px;
-		border-radius: 5px;
+		min-height: var(--iotsharp-size-28);
+		border-radius: var(--iotsharp-radius-control);
 		transition: 0.3s background-color;
 	}
 	::-webkit-scrollbar-thumb:hover {
@@ -24,10 +24,10 @@
 	}
 	// element plus scrollbar
 	.el-scrollbar__bar.is-vertical {
-		width: 2px !important;
+		width: var(--iotsharp-size-focus) !important;
 	}
 	.el-scrollbar__bar.is-horizontal {
-		height: 2px !important;
+		height: var(--iotsharp-size-focus) !important;
 	}
 }
 
@@ -36,8 +36,8 @@
 @media screen and (min-width: 769px) {
 	// 滚动条的宽度
 	::-webkit-scrollbar {
-		width: 7px;
-		height: 7px;
+		width: var(--iotsharp-size-dot);
+		height: var(--iotsharp-size-dot);
 	}
 	::-webkit-scrollbar-track-piece {
 		background-color: var(--next-bg-main-color);
@@ -46,8 +46,8 @@
 	::-webkit-scrollbar-thumb {
 		background-color: rgba(144, 147, 153, 0.3);
 		background-clip: padding-box;
-		min-height: 28px;
-		border-radius: 5px;
+		min-height: var(--iotsharp-size-28);
+		border-radius: var(--iotsharp-radius-control);
 		transition: 0.3s background-color;
 	}
 	::-webkit-scrollbar-thumb:hover {

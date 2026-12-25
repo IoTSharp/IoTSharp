@@ -3,12 +3,12 @@
 .icon-selector-popper {
 	padding: 0 !important;
 	.icon-selector-warp {
-		height: 260px;
+		height: var(--iotsharp-size-selector);
 		overflow: hidden;
 		.icon-selector-warp-title {
-			height: 40px;
-			line-height: 40px;
-			padding: 0 15px;
+			height: var(--iotsharp-control-lg);
+			line-height: var(--iotsharp-control-lg);
+			padding: 0 var(--iotsharp-space-16);
 			.icon-selector-warp-title-tab {
 				span {
 					cursor: pointer;
@@ -24,11 +24,11 @@
 			}
 		}
 		.icon-selector-warp-row {
-			height: 230px;
+			height: var(--iotsharp-size-icon-list);
 			overflow: hidden;
 			border-top: 1px solid var(--el-border-color);
 			.el-row {
-				padding: 15px;
+				padding: var(--iotsharp-panel-padding);
 			}
 			.el-scrollbar__bar.is-horizontal {
 				display: none;
@@ -36,12 +36,12 @@
 			.icon-selector-warp-item {
 				display: flex;
 				border: 1px solid var(--el-border-color);
-				padding: 5px;
-				border-radius: 5px;
-				margin-bottom: 10px;
+				padding: var(--iotsharp-space-6);
+				border-radius: var(--iotsharp-radius-control);
+				margin-bottom: var(--iotsharp-space-10);
 				.icon-selector-warp-item-value {
 					i {
-						font-size: 20px;
+						font-size: var(--iotsharp-font-metric);
 						color: var(--el-text-color-regular);
 					}
 				}

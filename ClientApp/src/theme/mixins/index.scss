@@ -1,11 +1,11 @@
 /* 第三方图标字体间距/大小设置
 ------------------------------- */
 @mixin generalIcon {
-	font-size: 14px !important;
+	font-size: var(--iotsharp-font-body) !important;
 	display: inline-block;
 	vertical-align: middle;
-	margin-right: 5px;
-	width: 24px;
+	margin-right: var(--iotsharp-space-6);
+	width: var(--iotsharp-size-icon-xl);
 	text-align: center;
 	justify-content: center;
 }
@@ -41,14 +41,14 @@
 	}
 	// 滚动条的宽度
 	&::-webkit-scrollbar {
-		width: 9px;
-		height: 9px;
+		width: var(--iotsharp-size-indicator);
+		height: var(--iotsharp-size-indicator);
 	}
 	// 滚动条的设置
 	&::-webkit-scrollbar-thumb {
 		background-color: #dddddd;
 		background-clip: padding-box;
-		min-height: 28px;
+		min-height: var(--iotsharp-size-28);
 	}
 	&::-webkit-scrollbar-thumb:hover {
 		background-color: #bbb;

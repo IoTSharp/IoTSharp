@@ -96,8 +96,8 @@ export default defineComponent({
 	position: absolute;
 	z-index: -1;
 	inset: 0 0 auto auto;
-	width: min(70%, 850px);
-	height: min(360px, 55vh);
+	width: min(70%, var(--iotsharp-size-texture));
+	height: min(var(--iotsharp-size-panel), 55vh);
 	background: var(--iotsharp-canvas-texture, none);
 	mask-image: linear-gradient(to right, transparent, #000 52%), linear-gradient(to bottom, #000 18%, transparent);
 	mask-composite: intersect;
@@ -128,7 +128,7 @@ export default defineComponent({
 	max-width: var(--iotsharp-content-max-width);
 	min-width: 0;
 	margin-inline: auto;
-	padding: 12px var(--iotsharp-page-gutter) 16px;
+	padding: var(--iotsharp-space-12) var(--iotsharp-page-gutter) var(--iotsharp-space-16);
 	background: transparent;
 }
 
@@ -140,7 +140,7 @@ export default defineComponent({
 .iotsharp-main__tabs,
 .iotsharp-main__breadcrumb {
 	flex: 0 0 auto;
-	margin-bottom: 8px;
+	margin-bottom: var(--iotsharp-space-8);
 }
 
 .iotsharp-main__content,
@@ -175,12 +175,12 @@ export default defineComponent({
 @media (max-width: 767px) {
 	.iotsharp-main:not(.iotsharp-main--immersive)::before {
 		width: 100%;
-		height: 200px;
+		height: var(--iotsharp-size-table-min);
 		opacity: 0.75;
 	}
 
 	.iotsharp-main__body {
-		padding: 8px 10px 12px;
+		padding: var(--iotsharp-space-8) var(--iotsharp-page-gutter) var(--iotsharp-space-12);
 	}
 
 	.iotsharp-main__body--immersive { padding: 0; }

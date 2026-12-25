@@ -5,15 +5,15 @@
 	.w-e-toolbar {
 		border: 1px solid var(--el-border-color-light, #ebeef5) !important;
 		border-bottom: 1px solid var(--el-border-color-light, #ebeef5) !important;
-		border-top-left-radius: 3px;
-		border-top-right-radius: 3px;
+		border-top-left-radius: var(--iotsharp-radius-small);
+		border-top-right-radius: var(--iotsharp-radius-small);
 		z-index: 2 !important;
 	}
 	.w-e-text-container {
 		border: 1px solid var(--el-border-color-light, #ebeef5) !important;
 		border-top: none !important;
-		border-bottom-left-radius: 3px;
-		border-bottom-right-radius: 3px;
+		border-bottom-left-radius: var(--iotsharp-radius-small);
+		border-bottom-right-radius: var(--iotsharp-radius-small);
 		z-index: 1 !important;
 	}
 }

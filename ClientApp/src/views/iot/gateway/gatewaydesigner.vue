@@ -17,7 +17,7 @@
                 ref="leftNavRefs"
                 v-for="val in state.leftNavList"
                 :key="val.id"
-                :style="{ height: val.isOpen ? 'auto' : '50px', overflow: 'hidden' }"
+                :style="{ height: val.isOpen ? 'auto' : 'var(--iotsharp-size-50)', overflow: 'hidden' }"
                 class="workflow-left-id"
               >
                 <div class="workflow-left-title" @click="onTitleClick(val)">
@@ -510,11 +510,11 @@ onUnmounted(() => {
 
     .workflow-content {
       display: flex;
-      height: calc(100% - 35px);
+      height: calc(100% - var(--iotsharp-size-35));
 
       .workflow-left {
         box-sizing: border-box;
-        width: 220px;
+        width: var(--iotsharp-size-designer-rail);
         height: 100%;
         border-right: 1px solid var(--el-border-color-light, #ebeef5);
 
@@ -523,10 +523,10 @@ onUnmounted(() => {
         }
 
         .workflow-left-title {
-          height: 50px;
+          height: var(--iotsharp-size-50);
           display: flex;
           align-items: center;
-          padding: 0 10px;
+          padding: 0 var(--iotsharp-space-10);
           border-top: 1px solid var(--el-border-color-light, #ebeef5);
           color: var(--el-text-color-primary);
           cursor: default;
@@ -546,8 +546,8 @@ onUnmounted(() => {
           //padding-right: 10px;
           //border: 2px solid #9E9DAD;
           border: 2px solid transparent;
-          border-radius: 6px;
-          margin-bottom: 10px;
+          border-radius: var(--iotsharp-radius-control);
+          margin-bottom: var(--iotsharp-space-10);
           outline: 1px solid #9e9dad;
           outline-offset: -2px;
 
@@ -556,7 +556,7 @@ onUnmounted(() => {
             //transition: all 0.3s ease;
             border: 2px dashed var(--el-color-primary);
             background: var(--el-color-primary-light-9);
-            border-radius: 6px;
+            border-radius: var(--iotsharp-radius-control);
 
             i,
             .name {
@@ -566,14 +566,14 @@ onUnmounted(() => {
           }
 
           .workflow-left-item-icon {
-            height: 35px;
+            height: var(--iotsharp-size-35);
             display: flex;
             align-items: center;
             transition: all 0.3s ease;
-            padding: 5px 10px;
+            padding: var(--iotsharp-space-6) var(--iotsharp-space-10);
             border: 1px dashed transparent;
             background: var(--next-bg-color);
-            border-radius: 6px;
+            border-radius: var(--iotsharp-radius-control);
 
             i,
             .name {
@@ -597,7 +597,7 @@ onUnmounted(() => {
         flex: 1;
         position: relative;
         overflow: hidden;
-        padding: 5px;
+        padding: var(--iotsharp-space-6);
         height: 100%;
         background-image: linear-gradient(
             90deg,
@@ -615,8 +615,8 @@ onUnmounted(() => {
   position: relative;
   &:after {
     content: " ";
-    width: 32px;
-    height: 32px;
+    width: var(--iotsharp-control-md);
+    height: var(--iotsharp-control-md);
     left: 0;
     top: 0;
     z-index: 1000;

@@ -152,8 +152,8 @@ defineExpose({
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 16px;
-	padding-right: 18px;
+	gap: var(--iotsharp-space-16);
+	padding-right: var(--iotsharp-space-20);
 	cursor: move;
 }
 
@@ -167,24 +167,24 @@ defineExpose({
 
 	strong {
 		color: #123b6d;
-		font-size: 24px;
+		font-size: var(--iotsharp-font-heading);
 		font-weight: 700;
 		letter-spacing: -0.04em;
 	}
 
 	small {
-		margin-top: 8px;
+		margin-top: var(--iotsharp-space-8);
 		color: #64748b;
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		line-height: 1.7;
 	}
 }
 
 .workflow-tool-help__eyebrow {
 	display: inline-flex;
-	margin-bottom: 10px;
+	margin-bottom: var(--iotsharp-space-10);
 	color: #2563eb;
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.14em;
 	text-transform: uppercase;
@@ -194,14 +194,14 @@ defineExpose({
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	min-width: 108px;
-	height: 34px;
-	padding: 0 14px;
-	border-radius: 999px;
+	min-width: var(--iotsharp-size-rule-field);
+	height: var(--iotsharp-size-34);
+	padding: 0 var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-pill);
 	border: 1px solid rgba(191, 219, 254, 0.92);
 	background: rgba(239, 246, 255, 0.84);
 	color: #2563eb;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	white-space: nowrap;
 }
@@ -209,13 +209,13 @@ defineExpose({
 .workflow-tool-help__body {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .workflow-tool-help__hero {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 12px;
+	gap: var(--iotsharp-gap-content);
 }
 
 .workflow-tool-help__hero-card,
@@ -227,8 +227,8 @@ defineExpose({
 }
 
 .workflow-tool-help__hero-card {
-	padding: 18px;
-	border-radius: 22px;
+	padding: var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	background:
 		radial-gradient(circle at top right, rgba(59, 130, 246, 0.08), transparent 32%),
 		linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.96));
@@ -240,20 +240,20 @@ defineExpose({
 
 	span {
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 	}
 
 	strong {
-		margin-top: 8px;
+		margin-top: var(--iotsharp-space-8);
 		color: #123b6d;
-		font-size: 16px;
+		font-size: var(--iotsharp-font-title);
 		line-height: 1.5;
 	}
 
 	p {
-		margin: 10px 0 0;
+		margin: var(--iotsharp-space-10) 0 0;
 		color: #5f7289;
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		line-height: 1.8;
 	}
 }
@@ -261,13 +261,13 @@ defineExpose({
 .workflow-tool-help__section {
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: var(--iotsharp-space-16);
 }
 
 .workflow-tool-help__section--aside {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	gap: 14px;
+	gap: var(--iotsharp-space-16);
 }
 
 .workflow-tool-help__section-title {
@@ -278,15 +278,15 @@ defineExpose({
 
 	span {
 		color: #123b6d;
-		font-size: 18px;
+		font-size: var(--iotsharp-font-subtitle);
 		font-weight: 700;
 		letter-spacing: -0.03em;
 	}
 
 	small {
-		margin-top: 6px;
+		margin-top: var(--iotsharp-space-6);
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		line-height: 1.6;
 	}
 }
@@ -294,27 +294,27 @@ defineExpose({
 .workflow-tool-help__steps {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 12px;
+	gap: var(--iotsharp-gap-content);
 }
 
 .workflow-tool-help__step {
 	display: flex;
 	align-items: flex-start;
-	gap: 14px;
-	padding: 18px;
-	border-radius: 22px;
+	gap: var(--iotsharp-space-16);
+	padding: var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 .workflow-tool-help__step-index {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 44px;
-	height: 44px;
-	border-radius: 16px;
+	width: var(--iotsharp-touch);
+	height: var(--iotsharp-touch);
+	border-radius: var(--iotsharp-radius-panel);
 	background: linear-gradient(135deg, rgba(37, 99, 235, 0.16), rgba(59, 130, 246, 0.08));
 	color: #2563eb;
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 	font-weight: 700;
 	flex-shrink: 0;
 }
@@ -323,59 +323,59 @@ defineExpose({
 	strong {
 		display: block;
 		color: #123b6d;
-		font-size: 15px;
+		font-size: var(--iotsharp-font-title);
 		font-weight: 700;
 	}
 
 	p {
-		margin: 8px 0 0;
+		margin: var(--iotsharp-space-8) 0 0;
 		color: #5f7289;
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		line-height: 1.8;
 	}
 }
 
 .workflow-tool-help__panel {
-	padding: 18px;
-	border-radius: 22px;
+	padding: var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 .workflow-tool-help__chips {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 10px;
-	margin-top: 14px;
+	gap: var(--iotsharp-space-10);
+	margin-top: var(--iotsharp-space-16);
 
 	span {
 		display: inline-flex;
 		align-items: center;
-		min-height: 36px;
-		padding: 0 14px;
-		border-radius: 999px;
+		min-height: var(--iotsharp-size-tool-desktop);
+		padding: 0 var(--iotsharp-space-16);
+		border-radius: var(--iotsharp-radius-pill);
 		border: 1px solid rgba(191, 219, 254, 0.9);
 		background: rgba(239, 246, 255, 0.82);
 		color: #2563eb;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		font-weight: 700;
 	}
 }
 
 .workflow-tool-help__tips {
-	margin: 14px 0 0;
-	padding-left: 18px;
+	margin: var(--iotsharp-space-16) 0 0;
+	padding-left: var(--iotsharp-space-20);
 	color: #5f7289;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	line-height: 1.9;
 }
 
 .workflow-tool-help__footer {
 	display: flex;
 	justify-content: flex-end;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .workflow-tool-help__dialog :deep(.el-dialog) {
-	border-radius: 30px;
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.78);
 	background:
 		radial-gradient(circle at top right, rgba(96, 165, 250, 0.14), transparent 28%),
@@ -385,16 +385,16 @@ defineExpose({
 }
 
 .workflow-tool-help__dialog :deep(.el-dialog__header) {
-	padding: 28px 30px 0;
+	padding: var(--iotsharp-space-28) var(--iotsharp-space-32) 0;
 	margin-right: 0;
 }
 
 .workflow-tool-help__dialog :deep(.el-dialog__body) {
-	padding: 22px 30px 12px;
+	padding: var(--iotsharp-space-24) var(--iotsharp-space-32) var(--iotsharp-space-12);
 }
 
 .workflow-tool-help__dialog :deep(.el-dialog__footer) {
-	padding: 0 30px 28px;
+	padding: 0 var(--iotsharp-space-32) var(--iotsharp-space-28);
 }
 
 @media (max-width: 960px) {
@@ -412,20 +412,20 @@ defineExpose({
 	}
 
 	.workflow-tool-help__dialog :deep(.el-dialog) {
-		width: calc(100vw - 20px) !important;
-		border-radius: 24px;
+		width: calc(100vw - var(--iotsharp-size-icon-lg)) !important;
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.workflow-tool-help__dialog :deep(.el-dialog__header) {
-		padding: 24px 20px 0;
+		padding: var(--iotsharp-space-24) var(--iotsharp-space-20) 0;
 	}
 
 	.workflow-tool-help__dialog :deep(.el-dialog__body) {
-		padding: 18px 20px 12px;
+		padding: var(--iotsharp-space-20) var(--iotsharp-space-20) var(--iotsharp-space-12);
 	}
 
 	.workflow-tool-help__dialog :deep(.el-dialog__footer) {
-		padding: 0 20px 22px;
+		padding: 0 var(--iotsharp-space-20) var(--iotsharp-space-24);
 	}
 
 	.workflow-tool-help__footer {

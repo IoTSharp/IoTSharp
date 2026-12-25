@@ -255,21 +255,21 @@ export default defineComponent({
 			left: 30px;
 			bottom: 50px;
 			&-time {
-				font-size: 100px;
+				font-size: var(--iotsharp-font-art);
 				color: var(--el-color-white);
 			}
 			&-info {
-				font-size: 40px;
+				font-size: var(--iotsharp-font-hero);
 				color: var(--el-color-white);
 			}
 			&-minutes {
-				font-size: 16px;
+				font-size: var(--iotsharp-font-title);
 			}
 		}
 		&-top {
-			width: 40px;
-			height: 40px;
-			line-height: 40px;
+			width: var(--iotsharp-control-lg);
+			height: var(--iotsharp-control-lg);
+			line-height: var(--iotsharp-control-lg);
 			border-radius: 100%;
 			border: 1px solid var(--el-border-color-light, #ebeef5);
 			background: rgba(255, 255, 255, 0.1);
@@ -288,13 +288,13 @@ export default defineComponent({
 				opacity: 0;
 				position: absolute;
 				top: 150%;
-				font-size: 12px;
+				font-size: var(--iotsharp-font-label);
 				color: var(--el-color-white);
 				left: 50%;
 				line-height: 1.2;
 				transform: translate(-50%, -50%);
 				transition: all 0.3s ease;
-				width: 35px;
+				width: var(--iotsharp-size-35);
 			}
 			&:hover {
 				border: 1px solid rgba(255, 255, 255, 0.5);
@@ -330,8 +330,8 @@ export default defineComponent({
 			text-align: center;
 			margin: auto;
 			&-img {
-				width: 180px;
-				height: 180px;
+				width: var(--iotsharp-size-column);
+				height: var(--iotsharp-size-column);
 				margin: auto;
 				img {
 					width: 100%;
@@ -340,8 +340,8 @@ export default defineComponent({
 				}
 			}
 			&-name {
-				font-size: 26px;
-				margin: 15px 0 30px;
+				font-size: var(--iotsharp-font-headline);
+				margin: var(--iotsharp-space-16) 0 var(--iotsharp-space-32);
 			}
 		}
 		&-icon {
@@ -349,8 +349,8 @@ export default defineComponent({
 			right: 30px;
 			bottom: 30px;
 			i {
-				font-size: 20px;
-				margin-left: 15px;
+				font-size: var(--iotsharp-font-metric);
+				margin-left: var(--iotsharp-space-16);
 				cursor: pointer;
 				opacity: 0.8;
 				&:hover {
@@ -362,7 +362,7 @@ export default defineComponent({
 }
 :deep(.el-input-group__append) {
 	background: var(--el-color-white);
-	padding: 0px 15px;
+	padding: 0 var(--iotsharp-space-16);
 }
 :deep(.el-input__inner) {
 	border-right-color: var(--el-border-color-extra-light);

@@ -149,9 +149,9 @@ export default defineComponent({
 
 <style scoped lang="scss">
 .notice-bar {
-	padding: 0 15px;
+	padding: 0 var(--iotsharp-space-16);
 	width: 100%;
-	border-radius: 4px;
+	border-radius: var(--iotsharp-radius-small);
 	.notice-bar-warp {
 		display: flex;
 		align-items: center;
@@ -179,11 +179,11 @@ export default defineComponent({
 			}
 		}
 		.notice-bar-warp-left-icon {
-			width: 24px;
+			width: var(--iotsharp-size-icon-xl);
 			font-size: inherit !important;
 		}
 		.notice-bar-warp-right-icon {
-			width: 24px;
+			width: var(--iotsharp-size-icon-xl);
 			text-align: right;
 			font-size: inherit !important;
 			&:hover {

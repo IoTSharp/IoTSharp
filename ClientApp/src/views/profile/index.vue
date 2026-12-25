@@ -299,15 +299,15 @@ onMounted(loadProfile);
 	--security-surface: var(--iotsharp-security-surface, #fff1df);
 	--panel-border: var(--iotsharp-border, #dfe7e4);
 	--panel-surface: var(--iotsharp-surface, #fff);
-	width: min(100%, 1180px);
+	width: min(100%, var(--iotsharp-size-profile));
 	min-width: 0;
 	margin: 0 auto;
 	padding: 0;
 	color: var(--iotsharp-text, #23332f);
 
 	h1 {
-		margin: 0 0 10px;
-		font-size: 22px;
+		margin: 0 0 var(--iotsharp-space-10);
+		font-size: var(--iotsharp-font-heading);
 		font-weight: 740;
 		line-height: 1.18;
 		letter-spacing: -0.035em;
@@ -318,16 +318,16 @@ onMounted(loadProfile);
 	display: grid;
 	grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
 	align-items: stretch;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .identity-panel,
 .personal-panel,
 .personal-state {
 	min-width: 0;
-	padding: clamp(12px, 1.5vw, 18px);
+	padding: var(--iotsharp-fluid-profile-pad);
 	border: 1px solid var(--panel-border);
-	border-radius: var(--iotsharp-radius-panel, 8px);
+	border-radius: var(--iotsharp-radius-panel);
 	background: var(--panel-surface);
 }
 
@@ -343,18 +343,18 @@ onMounted(loadProfile);
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 11px;
+	gap: var(--iotsharp-gap-content);
 }
 
 .identity-overview {
 	flex-wrap: nowrap;
-	gap: clamp(12px, 2.2vw, 20px);
+	gap: var(--iotsharp-fluid-profile-gap);
 }
 
 .identity-avatar {
 	display: grid;
 	flex: none;
-	width: clamp(56px, 7vw, 82px);
+	width: var(--iotsharp-fluid-avatar);
 	aspect-ratio: 1;
 	place-items: center;
 	overflow: hidden;
@@ -362,7 +362,7 @@ onMounted(loadProfile);
 	border-radius: 50%;
 	background: var(--account-accent);
 	color: var(--account-on-accent);
-	font-size: clamp(20px, 3vw, 29px);
+	font-size: var(--iotsharp-fluid-profile-title);
 	font-weight: 700;
 
 	img {
@@ -379,15 +379,15 @@ onMounted(loadProfile);
 	h2 {
 		margin: 0;
 		color: var(--account-accent);
-		font-size: clamp(19px, 2.4vw, 29px);
+		font-size: var(--iotsharp-fluid-profile-heading);
 		letter-spacing: -0.025em;
 		line-height: 1.25;
 	}
 
 	p {
-		margin: 5px 0 0;
+		margin: var(--iotsharp-space-6) 0 0;
 		color: var(--iotsharp-text-soft, #52635f);
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		line-height: 1.5;
 	}
 
@@ -398,7 +398,7 @@ onMounted(loadProfile);
 }
 
 .identity-actions {
-	margin-top: 14px;
+	margin-top: var(--iotsharp-space-16);
 
 	.el-button + .el-button {
 		margin-left: 0;
@@ -407,8 +407,8 @@ onMounted(loadProfile);
 
 .identity-hint,
 .personal-error {
-	margin: 8px 0 0;
-	font-size: 12px;
+	margin: var(--iotsharp-space-8) 0 0;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.5;
 }
 
@@ -421,11 +421,11 @@ onMounted(loadProfile);
 }
 
 .panel-heading {
-	margin-bottom: 17px;
+	margin-bottom: var(--iotsharp-space-16);
 
 	h2 {
 		margin: 0;
-		font-size: 16px;
+		font-size: var(--iotsharp-font-title);
 		font-weight: 700;
 	}
 }
@@ -449,26 +449,26 @@ onMounted(loadProfile);
 
 .panel-icon {
 	display: grid;
-	width: 33px;
+	width: var(--iotsharp-size-33);
 	aspect-ratio: 1;
 	place-items: center;
-	border-radius: 7px;
+	border-radius: var(--iotsharp-radius-control);
 	background: var(--panel-tint);
 	color: var(--panel-accent);
-	font-size: 16px;
+	font-size: var(--iotsharp-font-title);
 }
 
 .access-fields {
 	display: grid;
-	gap: 11px;
+	gap: var(--iotsharp-gap-content);
 	margin: 0;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 
 	> div {
 		display: grid;
-		grid-template-columns: minmax(90px, 0.8fr) minmax(0, 1.2fr);
+		grid-template-columns: minmax(var(--iotsharp-size-90), 0.8fr) minmax(0, 1.2fr);
 		align-items: baseline;
-		gap: 8px;
+		gap: var(--iotsharp-gap-compact);
 	}
 
 	dt {
@@ -484,21 +484,21 @@ onMounted(loadProfile);
 .access-roles {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 5px;
+	gap: var(--iotsharp-gap-icon);
 
 	span {
-		padding: 2px 7px;
-		border-radius: 4px;
+		padding: var(--iotsharp-space-2) var(--iotsharp-space-8);
+		border-radius: var(--iotsharp-radius-small);
 		background: var(--panel-tint);
 		color: var(--panel-accent);
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 	}
 }
 
 .profile-form,
 .profile-fields {
 	display: grid;
-	gap: 13px;
+	gap: var(--iotsharp-gap-content);
 }
 
 .profile-fields {
@@ -508,8 +508,8 @@ onMounted(loadProfile);
 .profile-field {
 	display: grid;
 	min-width: 0;
-	gap: 5px;
-	font-size: 13px;
+	gap: var(--iotsharp-gap-icon);
+	font-size: var(--iotsharp-font-compact);
 
 	label {
 		font-weight: 550;
@@ -540,7 +540,7 @@ onMounted(loadProfile);
 
 .personal-state {
 	p {
-		margin: 0 0 10px;
+		margin: 0 0 var(--iotsharp-space-10);
 	}
 }
 

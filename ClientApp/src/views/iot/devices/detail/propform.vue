@@ -260,6 +260,6 @@ defineExpose({
 </script>
 <style lang="scss" scoped>
 .df-card {
-  margin-top: 1rem;
+  margin-top: var(--iotsharp-space-16);
 }
 </style>

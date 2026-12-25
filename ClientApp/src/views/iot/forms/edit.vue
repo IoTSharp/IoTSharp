@@ -1,4 +1,4 @@
-<template><div id="codeEditBox" style="height: 300px"></div></template>
+<template><div id="codeEditBox" style="height: var(--iotsharp-size-field-max)"></div></template>
 
 <script lang="ts">
 import { ref, toRefs, reactive, onMounted, defineComponent ,nextTick} from "vue";

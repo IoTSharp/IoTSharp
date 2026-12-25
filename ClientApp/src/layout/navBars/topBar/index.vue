@@ -117,15 +117,15 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 .layout-navbars-breadcrumb-index {
-	min-height: 64px;
+	min-height: var(--iotsharp-size-rail);
 	display: flex;
 	align-items: center;
-	gap: 18px;
-	padding: 10px 16px;
-	border-radius: var(--iotsharp-radius-card);
+	gap: var(--iotsharp-space-20);
+	padding: var(--iotsharp-space-10) var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(255, 255, 255, 0.66);
-	background: linear-gradient(180deg, var(--iotsharp-surface-base), var(--iotsharp-surface-soft));
-	box-shadow: var(--iotsharp-shadow-card);
+	background: linear-gradient(180deg, var(--iotsharp-surface), var(--iotsharp-surface-soft));
+	box-shadow: var(--iotsharp-shadow-panel);
 	backdrop-filter: blur(20px);
 }
 
@@ -134,37 +134,37 @@ onUnmounted(() => {
 	min-width: 0;
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: var(--iotsharp-gap-content);
 }
 
 .layout-navbars-breadcrumb-index__status {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .shell-pill {
 	display: inline-flex;
 	align-items: center;
-	height: 34px;
-	padding: 0 14px;
-	border-radius: 999px;
+	height: var(--iotsharp-size-34);
+	padding: 0 var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-pill);
 	border: 1px solid var(--iotsharp-border-strong);
 	background: rgba(248, 250, 252, 0.88);
-	color: var(--iotsharp-brand-slate);
-	font-size: 12px;
+	color: var(--iotsharp-text-soft);
+	font-size: var(--iotsharp-font-label);
 	font-weight: 600;
 	letter-spacing: 0.02em;
 	white-space: nowrap;
 }
 
 .shell-pill--brand {
-	background: var(--iotsharp-highlight-bg);
+	background: var(--iotsharp-selection);
 	color: #0f766e;
 }
 
 .shell-pill--version {
-	color: var(--iotsharp-brand-ink);
+	color: var(--iotsharp-ink);
 }
 
 @media (max-width: 1200px) {
@@ -175,8 +175,8 @@ onUnmounted(() => {
 
 @media (max-width: 767px) {
 	.layout-navbars-breadcrumb-index {
-		padding: 8px 12px;
-		border-radius: 20px;
+		padding: var(--iotsharp-space-8) var(--iotsharp-space-12);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 }
 </style>

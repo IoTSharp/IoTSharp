@@ -193,21 +193,21 @@ export default defineComponent({
 <style scoped lang="scss">
 .layout-navbars-breadcrumb-user {
 	display: flex;
-	flex: 1;
+	flex: 0 0 auto;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 7px;
+	gap: var(--iotsharp-gap-compact);
 	min-width: 0;
 }
 
 .topbar-tool,
 .account-trigger {
 	display: inline-flex;
-	height: 36px;
+	height: var(--iotsharp-tool);
 	align-items: center;
 	justify-content: center;
 	border: 1px solid rgba(var(--iotsharp-accent-rgb), 0.18);
-	border-radius: 6px;
+	border-radius: var(--iotsharp-radius-control);
 	background: var(--iotsharp-surface-soft);
 	color: var(--iotsharp-text-soft);
 	font: inherit;
@@ -216,7 +216,7 @@ export default defineComponent({
 }
 
 .topbar-tool {
-	width: 36px;
+	width: var(--iotsharp-tool);
 	flex: 0 0 auto;
 }
 
@@ -235,14 +235,14 @@ export default defineComponent({
 .inbox-trigger__count {
 	position: absolute;
 	inset: -5px -5px auto auto;
-	min-width: 16px;
-	padding: 1px 4px;
-	border-radius: 10px;
+	min-width: var(--iotsharp-size-icon);
+	padding: var(--iotsharp-space-2) var(--iotsharp-space-4);
+	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-inbox-accent);
 	color: var(--iotsharp-inbox-on-accent);
-	font-size: 10px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
-	line-height: 14px;
+	line-height: var(--iotsharp-size-icon-sm);
 	text-align: center;
 }
 
@@ -257,39 +257,39 @@ export default defineComponent({
 }
 
 .account-trigger {
-	gap: 8px;
-	max-width: 190px;
-	padding: 0 9px 0 5px;
+	gap: var(--iotsharp-gap-compact);
+	max-width: var(--iotsharp-size-account);
+	padding: 0 var(--iotsharp-space-10) 0 var(--iotsharp-space-6);
 	color: var(--iotsharp-ink);
 }
 
 .account-trigger__photo,
 .account-trigger__initial {
 	display: inline-flex;
-	width: 26px;
-	height: 26px;
+	width: var(--iotsharp-size-26);
+	height: var(--iotsharp-size-26);
 	flex: 0 0 auto;
 	align-items: center;
 	justify-content: center;
 	border-radius: 50%;
 	background: var(--iotsharp-profile-accent);
 	color: var(--iotsharp-profile-on-accent);
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	object-fit: cover;
 }
 
 .account-trigger__name {
 	overflow: hidden;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 600;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
 	.layout-navbars-breadcrumb-user {
-		gap: 5px;
+		gap: var(--iotsharp-gap-icon);
 	}
 
 	.topbar-tool--desktop,
@@ -298,7 +298,7 @@ export default defineComponent({
 	}
 
 	.account-trigger {
-		width: 36px;
+		width: var(--iotsharp-tool);
 		padding: 0;
 	}
 
@@ -307,9 +307,10 @@ export default defineComponent({
 	}
 }
 
-@media (max-width: 470px) {
-	.topbar-tool:nth-of-type(2) {
-		display: none;
+@media (max-width: 480px) {
+	.layout-navbars-breadcrumb-user {
+		display: contents;
+		gap: var(--iotsharp-space-4);
 	}
 }
 </style>

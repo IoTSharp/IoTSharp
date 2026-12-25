@@ -6,7 +6,7 @@
 				v-if="isMobile"
 				v-model="mobileOpen"
 				direction="ltr"
-				size="min(280px, 88vw)"
+				size="var(--iotsharp-drawer-width)"
 				class="iotsharp-navigation-drawer"
 				:title="t('message.consoleLayout.navigation')"
 			>
@@ -59,13 +59,13 @@ watch([isMobile, () => route.fullPath], () => { mobileOpen.value = false; });
 	top: -120px;
 	left: 16px;
 	z-index: 3000;
-	padding: 9px 14px;
+	padding: var(--iotsharp-space-10) var(--iotsharp-space-16);
 	border: 1px solid var(--iotsharp-border-strong);
 	border-radius: var(--iotsharp-radius-control);
 	background: var(--iotsharp-surface);
 	box-shadow: var(--iotsharp-shadow-float);
 	color: var(--iotsharp-ink);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 650;
 	text-decoration: none;
 	transition: top 160ms ease;

@@ -89,7 +89,7 @@ export default defineComponent({
 				el?.parentNode?.removeChild(el);
 			}, 300);
 			const clientWidth = document.body.clientWidth;
-			if (clientWidth < 1000) themeConfig.value.isCollapse = false;
+			if (clientWidth <= 1000) themeConfig.value.isCollapse = false;
 			document.body.setAttribute('class', '');
 		};
 
@@ -191,7 +191,7 @@ export default defineComponent({
 }
 
 .layout-aside--compact {
-	width: 64px;
+	width: var(--iotsharp-nav-compact);
 	transition: width 180ms ease;
 }
 
@@ -203,7 +203,7 @@ export default defineComponent({
 	display: flex;
 	flex-direction: column;
 	height: 100%;
-	padding: 0 10px 10px;
+	padding: 0 var(--iotsharp-space-10) var(--iotsharp-space-10);
 	background: var(--iotsharp-nav-gradient);
 	border-inline-end: 1px solid var(--iotsharp-nav-divider);
 }
@@ -212,9 +212,9 @@ export default defineComponent({
 	display: flex;
 	align-items: center;
 	justify-content: flex-start;
-	height: 64px;
-	flex: 0 0 64px;
-	padding: 0 10px;
+	height: var(--iotsharp-topbar-height);
+	flex: 0 0 var(--iotsharp-topbar-height);
+	padding: 0 var(--iotsharp-space-10);
 	border-bottom: 1px solid var(--iotsharp-nav-divider);
 	background: transparent;
 	--app-logo-text: #ffffff;
@@ -228,12 +228,12 @@ export default defineComponent({
 .layout-aside__scroll {
 	flex: 1 1 auto;
 	min-height: 0;
-	padding: 10px 4px 12px;
+	padding: var(--iotsharp-space-10) var(--iotsharp-space-4) var(--iotsharp-space-12);
 	background: transparent;
 }
 
 .layout-aside--compact .layout-aside__panel {
-	padding-inline: 7px;
+	padding-inline: var(--iotsharp-space-8);
 }
 
 .layout-aside--compact .layout-aside__brand {
@@ -247,17 +247,17 @@ export default defineComponent({
 
 .layout-aside__account {
 	display: grid;
-	gap: 3px;
-	margin: 0 4px;
-	padding-top: 10px;
+	gap: var(--iotsharp-space-4);
+	margin: 0 var(--iotsharp-space-4);
+	padding-top: var(--iotsharp-space-10);
 	border-top: 1px solid var(--iotsharp-nav-divider);
 
 	a {
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		min-height: 40px;
-		padding: 0 10px;
+		gap: var(--iotsharp-gap-content);
+		min-height: var(--iotsharp-control-lg);
+		padding: 0 var(--iotsharp-space-10);
 		border-radius: var(--iotsharp-radius-control);
 		color: var(--iotsharp-nav-ink);
 		text-decoration: none;
@@ -280,7 +280,7 @@ export default defineComponent({
 
 	.el-icon {
 		flex: 0 0 auto;
-		font-size: 16px;
+		font-size: var(--iotsharp-font-title);
 	}
 }
 

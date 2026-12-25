@@ -182,7 +182,7 @@ onMounted(() => {
 	--workspace-accent: var(--iotsharp-operation-accent, var(--iotsharp-accent));
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .edge-list-page__action-wrap {
@@ -190,7 +190,7 @@ onMounted(() => {
 }
 
 .edge-list-page__card {
-	padding: clamp(10px, 1.4vw, 14px);
+	padding: var(--iotsharp-fluid-list-pad);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-surface);
@@ -202,40 +202,40 @@ onMounted(() => {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 16px;
+	gap: var(--iotsharp-space-16);
 }
 
 .edge-list-page__card-head h2 {
 	margin: 0;
 	color: var(--iotsharp-text);
-	font-size: 17px;
+	font-size: var(--iotsharp-font-subtitle);
 }
 
 .edge-list-page__summary {
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-variant-numeric: tabular-nums;
 }
 
 .edge-list-page__crud {
-	margin-top: 8px;
+	margin-top: var(--iotsharp-space-8);
 	position: relative;
 }
 
 .edge-list-page__actionbar {
 	justify-content: flex-end;
-	margin-bottom: 12px;
+	margin-bottom: var(--iotsharp-space-12);
 	flex-wrap: wrap;
 }
 
 .edge-list-page__actionbar-tag {
 	display: inline-flex;
 	align-items: center;
-	padding: 8px 12px;
+	padding: var(--iotsharp-space-8) var(--iotsharp-space-12);
 	border-radius: var(--iotsharp-radius-small);
 	background: var(--iotsharp-surface-muted);
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 600;
 }
 
@@ -263,17 +263,17 @@ onMounted(() => {
 }
 
 :deep(.fs-crud .el-pagination) {
-	margin-top: 18px;
+	margin-top: var(--iotsharp-space-20);
 }
 
 .edge-create-dialog {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .edge-create-dialog__form {
-	margin-top: 6px;
+	margin-top: var(--iotsharp-space-6);
 }
 
 </style>

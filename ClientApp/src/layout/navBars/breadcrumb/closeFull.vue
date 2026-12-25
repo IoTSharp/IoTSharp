@@ -35,8 +35,8 @@ export default defineComponent({
 	right: -30px;
 	top: -30px;
 	.layout-navbars-close-full-icon {
-		width: 60px;
-		height: 60px;
+		width: var(--iotsharp-size-60);
+		height: var(--iotsharp-size-60);
 		border-radius: 100%;
 		cursor: pointer;
 		background: rgba(0, 0, 0, 0.1);

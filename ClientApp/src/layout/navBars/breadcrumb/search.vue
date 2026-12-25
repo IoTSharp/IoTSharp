@@ -128,7 +128,7 @@ export default defineComponent({
 		background: rgba(0, 0, 0, 0.5);
 	}
 	:deep(.el-autocomplete) {
-		width: 560px;
+		width: var(--iotsharp-size-dialog);
 		position: absolute;
 		top: 100px;
 		left: 50%;

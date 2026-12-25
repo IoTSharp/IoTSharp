@@ -232,17 +232,17 @@ onMounted(() => {
 		align-items: center;
 		white-space: nowrap;
 		&-photo {
-			width: 25px;
-			height: 25px;
+			width: var(--iotsharp-size-25);
+			height: var(--iotsharp-size-25);
 			border-radius: 100%;
 		}
 	}
 	&-icon {
-		padding: 0 10px;
+		padding: 0 var(--iotsharp-space-10);
 		cursor: pointer;
 		color: var(--next-bg-topBarColor);
-		height: 50px;
-		line-height: 50px;
+		height: var(--iotsharp-size-50);
+		line-height: var(--iotsharp-size-50);
 		display: flex;
 		align-items: center;
 		&:hover {
@@ -257,8 +257,8 @@ onMounted(() => {
 		color: var(--next-bg-topBarColor);
 	}
 	:deep(.el-badge) {
-		height: 40px;
-		line-height: 40px;
+		height: var(--iotsharp-control-lg);
+		line-height: var(--iotsharp-control-lg);
 		display: flex;
 		align-items: center;
 	}

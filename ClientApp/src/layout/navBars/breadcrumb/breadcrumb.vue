@@ -120,8 +120,8 @@ export default defineComponent({
 .layout-page-breadcrumb {
 	display: flex;
 	align-items: center;
-	min-height: 24px;
-	padding: 2px 0;
+	min-height: var(--iotsharp-size-icon-xl);
+	padding: var(--iotsharp-space-2) 0;
 }
 
 .layout-page-breadcrumb__list {
@@ -131,7 +131,7 @@ export default defineComponent({
 .layout-page-breadcrumb__link {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: var(--iotsharp-gap-icon);
 	color: #86909c;
 	font-weight: 500;
 	text-decoration: none;
@@ -145,13 +145,13 @@ export default defineComponent({
 .layout-page-breadcrumb__current {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: var(--iotsharp-gap-icon);
 	color: #1d2129;
 	font-weight: 600;
 }
 
 .layout-page-breadcrumb__icon {
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 }
 
 :deep(.el-breadcrumb__separator) {

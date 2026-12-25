@@ -65,24 +65,24 @@ onMounted(() => {
 	right: 15px;
 	bottom: 15px;
 	z-index: 3;
-	width: 200px;
+	width: var(--iotsharp-size-table-min);
 	background-color: var(--next-bg-main-color);
 	box-shadow: var(--el-box-shadow-lighter);
-	border-radius: 5px;
+	border-radius: var(--iotsharp-radius-control);
 	overflow: hidden;
 	cursor: pointer;
 	.sponsors-img {
 		width: 100%;
-		height: 80px;
+		height: var(--iotsharp-size-banner-min);
 	}
 	.sponsors-text {
-		padding: 10px;
+		padding: var(--iotsharp-space-10);
 		color: var(--el-text-color-regular);
 		font-size: var(--el-dialog-content-font-size);
 	}
 	.sponsors-close {
-		width: 60px;
-		height: 60px;
+		width: var(--iotsharp-size-60);
+		height: var(--iotsharp-size-60);
 		border-radius: 100%;
 		background: rgba(0, 0, 0, 0.05);
 		transition: all 0.3s ease;

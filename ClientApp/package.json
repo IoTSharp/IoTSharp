@@ -6,7 +6,10 @@
 	"license": "Apache-2.0 license",
 	"scripts": {
 		"dev": "vite",
+		"prebuild": "node tests/design-tokens.cjs",
 		"build": "vite build",
+		"test:design": "node tests/design-tokens.cjs",
+		"test:visual": "node tests/design-visual.cjs",
 		"lint-fix": "eslint --fix --ext .js --ext .jsx --ext .vue src/"
 	},
 	"dependencies": {

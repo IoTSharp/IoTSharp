@@ -625,12 +625,12 @@ onMounted(() => {
 .alarm-page__embedded {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: var(--iotsharp-space-16);
 }
 
 .alarm-page__filter-card,
 .alarm-page__table-card {
-	padding: 10px 16px;
+	padding: var(--iotsharp-space-10) var(--iotsharp-space-16);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-surface);
@@ -639,8 +639,8 @@ onMounted(() => {
 
 .alarm-page__filter-card.is-embedded,
 .alarm-page__table-card.is-embedded {
-	padding: 20px 22px;
-	border-radius: 24px;
+	padding: var(--iotsharp-space-20) var(--iotsharp-space-24);
+	border-radius: var(--iotsharp-radius-panel);
 	box-shadow: none;
 }
 
@@ -649,11 +649,11 @@ onMounted(() => {
 }
 
 .alarm-page__embedded .alarm-page__form {
-	margin-top: 18px;
+	margin-top: var(--iotsharp-space-20);
 }
 
 .alarm-page .alarm-page__form :deep(.el-form-item) {
-	margin-bottom: 8px;
+	margin-bottom: var(--iotsharp-space-8);
 }
 
 .alarm-page .alarm-page__form :deep(.el-date-editor),
@@ -670,15 +670,15 @@ onMounted(() => {
 }
 
 .alarm-page__table {
-	margin-top: 18px;
+	margin-top: var(--iotsharp-space-20);
 }
 
 .alarm-page__pagination {
-	margin-top: 18px;
+	margin-top: var(--iotsharp-space-20);
 }
 
 :deep(.alarm-page__table .el-table) {
-	border-radius: 20px;
+	border-radius: var(--iotsharp-radius-panel);
 	overflow: hidden;
 }
 
@@ -687,7 +687,7 @@ onMounted(() => {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
+	gap: var(--iotsharp-gap-compact);
 }
 
 .alarm-page__filter-actions .el-button + .el-button,
@@ -697,9 +697,9 @@ onMounted(() => {
 
 .alarm-page__notice,
 .alarm-page__applied {
-	margin: 8px 0;
+	margin: var(--iotsharp-space-8) 0;
 	color: var(--iotsharp-text-soft);
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	overflow-wrap: anywhere;
 }
 
@@ -714,7 +714,7 @@ onMounted(() => {
 }
 
 .alarm-page__results summary {
-	padding: 9px 2px;
+	padding: var(--iotsharp-space-10) var(--iotsharp-space-2);
 	cursor: pointer;
 }
 
@@ -727,20 +727,20 @@ onMounted(() => {
 .alarm-page__meta,
 .alarm-page__mobile-detail {
 	display: block;
-	margin: 3px 0 7px;
+	margin: var(--iotsharp-space-4) 0 var(--iotsharp-space-8);
 	color: var(--iotsharp-text-soft);
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	overflow-wrap: anywhere;
 }
 
 .alarm-page__mobile-detail {
-	padding: 0 10px 8px;
+	padding: 0 var(--iotsharp-space-10) var(--iotsharp-space-8);
 }
 
 @media (max-width: 767px) {
 	.alarm-page__filter-card,
 	.alarm-page__table-card {
-		padding: 10px;
+		padding: var(--iotsharp-space-10);
 	}
 }
 

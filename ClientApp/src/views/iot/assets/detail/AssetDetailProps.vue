@@ -45,6 +45,6 @@ onMounted(() => {
 
 <style scoped lang="scss">
 .z-crud {
-	height: calc(100vh - 160px);
+	height: calc(100vh - var(--iotsharp-size-detail-offset));
 }
 </style>

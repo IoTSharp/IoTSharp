@@ -24,7 +24,7 @@
 				<p v-if="filterError || devices.failed" class="health-error" role="alert">{{ filterError || '设备快照读取失败，请刷新重试。' }}</p>
 				<div class="console-list-grid" :aria-busy="devices.loading">
 					<el-table :data="devices.items" size="small" :empty-text="emptyText(devices, '当前范围无设备')">
-						<el-table-column label="设备" min-width="240">
+						<el-table-column label="设备" min-width="160">
 							<template #default="{ row }">
 								<router-link class="health-link" :to="{ query: { ...route.query, device: row.id } }">{{ row.name || row.id }}</router-link>
 								<small v-if="row.name" class="health-id">{{ row.id }}</small>
@@ -115,7 +115,7 @@
 				<p v-if="edges.failed" class="health-error" role="alert">EdgeNode 快照读取失败，请刷新重试。</p>
 				<div class="console-list-grid" :aria-busy="edges.loading">
 					<el-table :data="edges.items" size="small" :empty-text="emptyText(edges, '当前客户无已登记的 EdgeNode')">
-						<el-table-column label="边缘节点" min-width="240">
+						<el-table-column label="边缘节点" min-width="160">
 							<template #default="{ row }">
 								{{ row.name || row.id }}
 								<router-link class="health-link health-id" :to="{ query: { device: row.gatewayId } }">查看所属网关</router-link>
@@ -351,7 +351,7 @@ onMounted(() => { void loadEdges(1); });
 <style lang="scss" scoped>
 .health-panel {
 	min-width: 0;
-	padding: 12px;
+	padding: var(--iotsharp-space-12);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-surface);
@@ -361,26 +361,41 @@ onMounted(() => { void loadEdges(1); });
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px 16px;
-	margin-bottom: 10px;
+	gap: var(--iotsharp-gap-compact) var(--iotsharp-space-16);
+	margin-bottom: var(--iotsharp-space-10);
 }
 
 .health-panel__header { justify-content: space-between; }
-.health-panel__header h2 { margin: 0; color: var(--iotsharp-ink); font-size: 16px; }
-.health-panel__time, .health-id { color: var(--iotsharp-text-soft); font-size: 12px; }
+.health-panel__header h2 { margin: 0; color: var(--iotsharp-ink); font-size: var(--iotsharp-font-title); }
+.health-panel__time, .health-id { color: var(--iotsharp-text-soft); font-size: var(--iotsharp-font-label); }
 .health-filters { align-items: end; }
-.health-filters label { display: grid; flex: 1 1 160px; gap: 4px; max-width: 300px; color: var(--iotsharp-text-soft); font-size: 12px; }
+.health-filters label { display: grid; flex: 1 1 var(--iotsharp-size-detail-offset); gap: var(--iotsharp-space-4); max-width: var(--iotsharp-size-field-max); color: var(--iotsharp-text-soft); font-size: var(--iotsharp-font-label); }
 .health-id { display: block; overflow-wrap: anywhere; }
 .health-link { align-self: center; color: var(--iotsharp-data-accent, var(--iotsharp-accent)); text-decoration: underline; }
-.health-error { color: var(--iotsharp-danger); font-size: 13px; }
-.health-timeline { margin: 0; padding-left: 20px; color: var(--iotsharp-ink); }
-.health-timeline__item { padding-block: 4px; font-size: 13px; }
-.health-timeline__item span + * { margin-inline-start: 12px; color: var(--iotsharp-text-soft); }
-.health-timeline__meta { display: inline-grid; gap: 2px; margin-inline-end: 12px; }
-.health-timeline__meta small, .health-impact small { color: var(--iotsharp-text-soft); font-size: 11px; }
-.health-observation-quality { color: var(--iotsharp-text-soft); font-size: 12px; }
-.health-evidence { display: inline-block; color: var(--iotsharp-text-soft); font-size: 12px; line-height: 1.5; }
-.health-timeline__source { margin: 6px 0 0; }
-.health-impact { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--iotsharp-border); border-radius: var(--iotsharp-radius-control); }
+.health-error { color: var(--iotsharp-danger); font-size: var(--iotsharp-font-compact); }
+.health-timeline { margin: 0; padding-left: var(--iotsharp-space-20); color: var(--iotsharp-ink); }
+.health-timeline__item { padding-block: var(--iotsharp-space-4); font-size: var(--iotsharp-font-compact); }
+.health-timeline__item span + * { margin-inline-start: var(--iotsharp-space-12); color: var(--iotsharp-text-soft); }
+.health-timeline__meta { display: inline-grid; gap: var(--iotsharp-space-2); margin-inline-end: var(--iotsharp-space-12); }
+.health-timeline__meta small, .health-impact small { color: var(--iotsharp-text-soft); font-size: var(--iotsharp-font-label); }
+.health-observation-quality { color: var(--iotsharp-text-soft); font-size: var(--iotsharp-font-label); }
+.health-evidence { display: inline-block; color: var(--iotsharp-text-soft); font-size: var(--iotsharp-font-label); line-height: 1.5; }
+.health-timeline__source { margin: var(--iotsharp-space-6) 0 0; }
+.health-impact { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--iotsharp-gap-icon) var(--iotsharp-gap-content); margin-top: var(--iotsharp-space-10); padding: var(--iotsharp-space-8) var(--iotsharp-space-10); border: 1px solid var(--iotsharp-border); border-radius: var(--iotsharp-radius-control); }
 .health-impact span { color: var(--iotsharp-ink); }
+
+@media (max-width: 767px) {
+	.health-filters {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--iotsharp-gap-content);
+	}
+
+	.health-filters label { min-width: 0; max-width: none; }
+	.health-filters .el-button { grid-column: 1 / -1; }
+	.health-workspace :deep(.el-button),
+	.health-workspace :deep(.el-input__wrapper) { min-height: var(--iotsharp-touch); }
+	.health-link { display: inline-flex; align-items: center; min-height: var(--iotsharp-touch); }
+	.health-panel__header { align-items: flex-start; }
+}
 </style>

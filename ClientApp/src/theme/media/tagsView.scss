@@ -5,7 +5,7 @@
 @media screen and (max-width: $sm) {
 	.tags-view-form {
 		.tags-view-form-col {
-			margin-bottom: 20px;
+			margin-bottom: var(--iotsharp-space-20);
 		}
 	}
 }

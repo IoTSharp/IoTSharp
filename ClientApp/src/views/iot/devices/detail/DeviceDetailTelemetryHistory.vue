@@ -12,7 +12,7 @@
 <!--            <el-icon><ArrowLeft /></el-icon>返回实时遥测</el-button>-->
         </el-form-item>
         <el-form-item prop="datetimeRange" label="时间区间">
-          <div style="width:100px">
+          <div style="width:var(--iotsharp-size-thumbnail)">
             <el-date-picker
                 v-model="queryForm.datetimeRange"
                 type="datetimerange"
@@ -62,7 +62,7 @@
       </el-table>
     </div>
     <div v-show="dataDisplayStatus === 'chart'">
-      <div style="height: 330px" ref="messageChartRef" v-loading="loading"></div>
+      <div style="height: var(--iotsharp-size-graph)" ref="messageChartRef" v-loading="loading"></div>
     </div>
   </div>
 </template>
@@ -233,17 +233,17 @@ onUnmounted(() => {
 
 <style lang="scss" scoped>
 .telemetry-history {
-  min-height: var(--device-detail-pane-height, calc(100vh - 160px));
+  min-height: var(--device-detail-pane-height, calc(100vh - var(--iotsharp-size-detail-offset)));
 }
 
 .z-table {
   width: 100%;
-  height: calc(var(--device-detail-pane-height, calc(100vh - 160px)) - 180px);
+  height: calc(var(--device-detail-pane-height, calc(100vh - var(--iotsharp-size-detail-offset))) - var(--iotsharp-size-column));
   overflow: auto;
 }
 
 .z-search-button-area {
-  padding-right: 20px;
+  padding-right: var(--iotsharp-space-20);
 
   :deep(.el-form-item__content) {
     display: flex;

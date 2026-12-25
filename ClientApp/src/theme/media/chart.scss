@@ -8,8 +8,8 @@
 		flex-direction: unset !important;
 		flex-wrap: wrap;
 		.flex-warp-item {
-			min-height: 196.24px;
-			padding: 0 7.5px 15px 15px !important;
+			min-height: var(--iotsharp-size-chart-compact);
+			padding: 0 var(--iotsharp-space-8) var(--iotsharp-space-16) var(--iotsharp-space-16) !important;
 			.flex-warp-item-box {
 				border: none !important;
 				border-bottom: 1px solid #ebeef5 !important;
@@ -20,8 +20,8 @@
 		width: 100% !important;
 		.big-data-down-center-one,
 		.big-data-down-center-two {
-			min-height: 196.24px;
-			padding-left: 15px !important;
+			min-height: var(--iotsharp-size-chart-compact);
+			padding-left: var(--iotsharp-space-16) !important;
 			.big-data-down-center-one-content {
 				border: none !important;
 				border-bottom: 1px solid #ebeef5 !important;
@@ -38,7 +38,7 @@
 				border-bottom: 1px solid #ebeef5 !important;
 			}
 			&:nth-of-type(2) {
-				padding-left: 15px !important;
+				padding-left: var(--iotsharp-space-16) !important;
 			}
 			&:last-of-type {
 				.flex-warp-item-box {
@@ -63,7 +63,7 @@
 			.flex-warp-item {
 				width: 50% !important;
 				&:nth-of-type(2) {
-					padding-left: 7.5px !important;
+					padding-left: var(--iotsharp-space-8) !important;
 				}
 			}
 		}
@@ -86,8 +86,8 @@
 			flex-direction: unset !important;
 			flex-wrap: wrap;
 			.flex-warp-item {
-				min-height: 196.24px;
-				padding: 0 7.5px 15px 15px !important;
+				min-height: var(--iotsharp-size-chart-compact);
+				padding: 0 var(--iotsharp-space-8) var(--iotsharp-space-16) var(--iotsharp-space-16) !important;
 			}
 		}
 	}

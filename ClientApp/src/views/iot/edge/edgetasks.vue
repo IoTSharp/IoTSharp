@@ -138,7 +138,7 @@ onMounted(() => {
 
 <style lang="scss" scoped>
 .edge-task-page__card {
-	padding: 10px 16px;
+	padding: var(--iotsharp-space-10) var(--iotsharp-space-16);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-surface);
@@ -146,19 +146,19 @@ onMounted(() => {
 }
 
 .edge-task-page__filter {
-	width: 180px;
+	width: var(--iotsharp-size-column);
 }
 
 .edge-task-page__summary {
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
-	margin-bottom: 18px;
+	gap: var(--iotsharp-gap-icon);
+	margin-bottom: var(--iotsharp-space-20);
 }
 
 .edge-task-page__timeline-card {
-	padding: 12px 14px;
-	border-radius: 16px;
+	padding: var(--iotsharp-space-12) var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(248, 250, 252, 0.9);
 	border: 1px solid rgba(226, 232, 240, 0.9);
 }
@@ -166,6 +166,6 @@ onMounted(() => {
 .edge-task-page__timeline-head {
 	display: flex;
 	justify-content: space-between;
-	margin-bottom: 8px;
+	margin-bottom: var(--iotsharp-space-8);
 }
 </style>

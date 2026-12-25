@@ -5,7 +5,7 @@
         <el-input
             size="default"
             placeholder="请输入设备名称"
-            style="max-width: 180px"
+            style="max-width: var(--iotsharp-size-column)"
             v-model="query.name"
         >
         </el-input>

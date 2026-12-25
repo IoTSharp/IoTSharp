@@ -31,10 +31,10 @@ const computedValue = computed(() => {
   align-items: center;
 }
 .z-status {
-  margin-right: 4px;
+  margin-right: var(--iotsharp-space-4);
   background-color: Silver;
-  width: 4px;
-  height: 4px;
+  width: var(--iotsharp-size-tick);
+  height: var(--iotsharp-size-tick);
   border-radius: 50%;
   display: inline-block;
 }

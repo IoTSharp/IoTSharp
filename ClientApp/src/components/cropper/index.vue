@@ -100,7 +100,7 @@ export default defineComponent({
 	.cropper-warp-left {
 		position: relative;
 		display: inline-block;
-		height: 350px;
+		height: var(--iotsharp-size-preview);
 		flex: 1;
 		border: 1px solid var(--el-border-color);
 		background: var(--el-color-white);
@@ -114,34 +114,34 @@ export default defineComponent({
 		}
 	}
 	.cropper-warp-right {
-		width: 150px;
-		height: 350px;
+		width: var(--iotsharp-size-preview-sm);
+		height: var(--iotsharp-size-preview);
 		.cropper-warp-right-title {
 			text-align: center;
-			height: 20px;
-			line-height: 20px;
+			height: var(--iotsharp-size-icon-lg);
+			line-height: var(--iotsharp-size-icon-lg);
 		}
 		.cropper-warp-right-item {
-			margin: 15px 0;
+			margin: var(--iotsharp-space-16) 0;
 			.cropper-warp-right-value {
 				display: flex;
 				.cropper-warp-right-value-img {
-					width: 100px;
-					height: 100px;
+					width: var(--iotsharp-size-thumbnail);
+					height: var(--iotsharp-size-thumbnail);
 					border-radius: var(--el-border-radius-circle);
 					margin: auto;
 				}
 				.cropper-size {
-					width: 50px;
-					height: 50px;
+					width: var(--iotsharp-size-50);
+					height: var(--iotsharp-size-50);
 				}
 			}
 			.cropper-warp-right-label {
 				text-align: center;
-				font-size: 12px;
+				font-size: var(--iotsharp-font-label);
 				color: var(--el-text-color-primary);
-				height: 30px;
-				line-height: 30px;
+				height: var(--iotsharp-size-30);
+				line-height: var(--iotsharp-size-30);
 			}
 		}
 	}

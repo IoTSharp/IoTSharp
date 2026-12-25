@@ -170,7 +170,7 @@ onMounted(refreshDevices);
 
 .device-list-page__card {
 	min-width: 0;
-	padding: clamp(10px, 1.4vw, 14px);
+	padding: var(--iotsharp-fluid-list-pad);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-surface);
@@ -182,19 +182,19 @@ onMounted(refreshDevices);
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 8px 12px;
-	margin-block-start: 10px;
+	gap: var(--iotsharp-gap-compact) var(--iotsharp-gap-content);
+	margin-block-start: var(--iotsharp-space-10);
 
 	h2 {
 		margin: 0;
 		color: var(--iotsharp-text);
-		font-size: 17px;
+		font-size: var(--iotsharp-font-subtitle);
 	}
 
 	p {
 		margin: 0;
 		color: var(--iotsharp-text-soft);
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 	}
 }
 
@@ -202,8 +202,8 @@ onMounted(refreshDevices);
 	display: flex;
 	flex-wrap: wrap;
 	align-items: end;
-	gap: 8px 14px;
-	padding: 8px 10px;
+	gap: var(--iotsharp-gap-compact) var(--iotsharp-space-16);
+	padding: var(--iotsharp-space-8) var(--iotsharp-space-10);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-control);
 	background: var(--iotsharp-surface-muted);
@@ -211,12 +211,12 @@ onMounted(refreshDevices);
 
 .device-query__field {
 	display: grid;
-	flex: 1 1 240px;
-	gap: 4px;
+	flex: 1 1 var(--iotsharp-size-detail-column);
+	gap: var(--iotsharp-space-4);
 	min-width: 0;
-	max-width: 360px;
+	max-width: var(--iotsharp-size-panel);
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 600;
 }
 
@@ -226,14 +226,14 @@ onMounted(refreshDevices);
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 6px;
+	gap: var(--iotsharp-gap-icon);
 }
 
 .device-query__applied,
 .device-query__error {
-	margin: 8px 0 0;
+	margin: var(--iotsharp-space-8) 0 0;
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 }
 
 .device-query__error {
@@ -243,11 +243,11 @@ onMounted(refreshDevices);
 .device-query__chip {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
+	gap: var(--iotsharp-gap-icon);
 	min-width: 0;
 	max-width: 100%;
-	min-height: 26px;
-	padding: 3px 8px;
+	min-height: var(--iotsharp-size-26);
+	padding: var(--iotsharp-space-4) var(--iotsharp-space-8);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-small);
 	background: var(--iotsharp-data-surface, var(--iotsharp-selection));
@@ -269,11 +269,11 @@ onMounted(refreshDevices);
 }
 
 .device-table__selection {
-	padding: 3px 6px 3px 8px;
+	padding: var(--iotsharp-space-4) var(--iotsharp-space-6) var(--iotsharp-space-4) var(--iotsharp-space-8);
 	border-radius: var(--iotsharp-radius-control);
 	background: var(--iotsharp-data-surface, var(--iotsharp-selection));
 	color: var(--iotsharp-data-accent, var(--iotsharp-accent));
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 600;
 }
 
@@ -287,7 +287,7 @@ onMounted(refreshDevices);
 :deep(.device-table__name) {
 	display: inline-block;
 	max-width: 100%;
-	padding: 2px 0;
+	padding: var(--iotsharp-space-2) 0;
 	overflow: hidden;
 	border: 0;
 	border-radius: var(--iotsharp-radius-small);

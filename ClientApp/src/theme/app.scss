@@ -35,14 +35,18 @@ body,
 	padding: 0;
 	width: 100%;
 	height: 100%;
-	font-family: 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+	font-family: var(--iotsharp-font-family);
 	font-weight: 400;
 	-webkit-font-smoothing: antialiased;
 	-webkit-tap-highlight-color: transparent;
 	background-color: var(--iotsharp-page);
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 	overflow: hidden;
 	position: relative;
+}
+
+html {
+	font-size: var(--iotsharp-font-root);
 }
 
 /* 主布局样式
@@ -80,7 +84,7 @@ body,
 		background: var(--iotsharp-surface);
 		width: 100%;
 		height: 100%;
-		border-radius: 4px;
+		border-radius: var(--iotsharp-radius-small);
 		border: 1px solid var(--el-border-color-light, #ebeef5);
 	}
 	.layout-el-aside-br-color {
@@ -88,27 +92,27 @@ body,
 	}
 	// pc端左侧导航样式
 	.layout-aside-pc-220 {
-		width: 220px !important;
+		width: var(--iotsharp-nav-width) !important;
 		transition: width 0.3s ease;
 	}
 	.layout-aside-pc-64 {
-		width: 64px !important;
+		width: var(--iotsharp-nav-compact) !important;
 		transition: width 0.3s ease;
 	}
 	.layout-aside-pc-1 {
-		width: 1px !important;
+		width: var(--iotsharp-size-rule) !important;
 		transition: width 0.3s ease;
 	}
 	// 手机端左侧导航样式
 	.layout-aside-mobile {
 		position: fixed;
 		top: 0;
-		left: -220px;
-		width: 220px;
+		left: calc(-1 * var(--iotsharp-nav-width));
+		width: var(--iotsharp-nav-width);
 		z-index: 9999999;
 	}
 	.layout-aside-mobile-close {
-		left: -220px;
+		left: calc(-1 * var(--iotsharp-nav-width));
 		transition: all 0.3s cubic-bezier(0.39, 0.58, 0.57, 1);
 	}
 	.layout-aside-mobile-open {
@@ -131,7 +135,7 @@ body,
 		padding: 0;
 	}
 	.layout-mian-height-50 {
-		height: calc(100vh - 64px);
+		height: calc(100vh - var(--iotsharp-topbar-height));
 	}
 	.layout-columns-warp {
 		flex: 1;
@@ -148,7 +152,7 @@ body,
 /* 修复 fast-crud 表格和容器高度问题 */
 .fs-crud-table {
     height: auto !important;
-    min-height: 200px;
+    min-height: var(--iotsharp-size-table-min);
 }
 .fs-container {
     height: auto !important;
@@ -221,9 +225,9 @@ body,
 	display: flex;
 	flex-wrap: wrap;
 	align-content: flex-start;
-	margin: 0 -5px;
+	margin: 0 calc(-1 * var(--iotsharp-space-6));
 	.flex-warp-item {
-		padding: 5px;
+		padding: var(--iotsharp-space-6);
 		.flex-warp-item-box {
 			width: 100%;
 			height: 100%;
@@ -288,45 +292,21 @@ body,
 
 /* 字体大小全局样式
 ------------------------------- */
-@for $i from 10 through 32 {
-	.font#{$i} {
-		font-size: #{$i}px !important;
+/* 旧模板仍用这些类名。仅保留实际使用的别名，值收敛到同一刻度。 */
+@each $key, $role in (12: label, 14: body, 16: title, 30: headline, 32: display) {
+	.font#{$key} { font-size: var(--iotsharp-font-#{$role}) !important; }
+}
+@each $key, $step in (1: 2, 5: 4, 8: 8, 10: 10, 11: 12, 12: 12, 14: 12, 15: 16, 20: 20, 27: 28) {
+	@each $alias, $prop in (mt: margin-top, mr: margin-right, mb: margin-bottom, ml: margin-left, pt: padding-top, pr: padding-right, pb: padding-bottom, pl: padding-left) {
+		.#{$alias}#{$key} { #{$prop}: var(--iotsharp-space-#{$step}) !important; }
 	}
 }
 
-/* 外边距、内边距全局样式
-------------------------------- */
-@for $i from 1 through 35 {
-	.mt#{$i} {
-		margin-top: #{$i}px !important;
-	}
-	.mr#{$i} {
-		margin-right: #{$i}px !important;
-	}
-	.mb#{$i} {
-		margin-bottom: #{$i}px !important;
-	}
-	.ml#{$i} {
-		margin-left: #{$i}px !important;
-	}
-	.pt#{$i} {
-		padding-top: #{$i}px !important;
-	}
-	.pr#{$i} {
-		padding-right: #{$i}px !important;
-	}
-	.pb#{$i} {
-		padding-bottom: #{$i}px !important;
-	}
-	.pl#{$i} {
-		padding-left: #{$i}px !important;
-	}
-}
 /* 公共部件样式
 ------------------------------- */
 .add-form-container{
 
-	padding: 1rem;
+	padding: var(--iotsharp-panel-padding);
 }
 .system-list-container{
 
@@ -369,5 +349,5 @@ body,
 }
 // 图标 + span, 自动加边距
 .el-button [class*=el-icon]+span {
-	margin-left: 6px;
+	margin-left: var(--iotsharp-space-6);
 }

@@ -166,14 +166,14 @@ defineExpose({
 }
 
 :deep(.workflow-config-drawer .el-drawer__body) {
-	padding: 18px;
+	padding: var(--iotsharp-space-20);
 	background: linear-gradient(180deg, #f8fbff 0%, #f3f7fc 100%);
 }
 
 .workflow-config-shell {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 	min-height: 100%;
 }
 
@@ -181,9 +181,9 @@ defineExpose({
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 16px;
-	padding: 22px 24px;
-	border-radius: 26px;
+	gap: var(--iotsharp-space-16);
+	padding: var(--iotsharp-space-24) var(--iotsharp-space-24);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.78);
 	background:
 		radial-gradient(circle at top right, rgba(96, 165, 250, 0.18), transparent 28%),
@@ -192,9 +192,9 @@ defineExpose({
 }
 
 .workflow-config-shell__eyebrow {
-	margin-bottom: 10px;
+	margin-bottom: var(--iotsharp-space-10);
 	color: #2563eb;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.18em;
 	text-transform: uppercase;
@@ -203,14 +203,14 @@ defineExpose({
 .workflow-config-shell__hero h2 {
 	margin: 0;
 	color: #123b6d;
-	font-size: 28px;
+	font-size: var(--iotsharp-font-headline);
 	letter-spacing: -0.05em;
 }
 
 .workflow-config-shell__hero p {
-	margin: 10px 0 0;
+	margin: var(--iotsharp-space-10) 0 0;
 	color: #64748b;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	line-height: 1.8;
 }
 
@@ -218,19 +218,19 @@ defineExpose({
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: flex-end;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .workflow-config-shell__badge {
 	display: inline-flex;
 	align-items: center;
-	min-height: 34px;
-	padding: 0 12px;
-	border-radius: 999px;
+	min-height: var(--iotsharp-size-34);
+	padding: 0 var(--iotsharp-space-12);
+	border-radius: var(--iotsharp-radius-pill);
 	border: 1px solid rgba(191, 219, 254, 0.9);
 	background: rgba(255, 255, 255, 0.74);
 	color: #2563eb;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	white-space: nowrap;
 }
@@ -246,13 +246,13 @@ defineExpose({
 	}
 
 	:deep(.workflow-config-drawer .el-drawer__body) {
-		padding: 12px;
+		padding: var(--iotsharp-space-12);
 	}
 
 	.workflow-config-shell__hero {
 		flex-direction: column;
-		padding: 18px;
-		border-radius: 20px;
+		padding: var(--iotsharp-space-20);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.workflow-config-shell__badges {

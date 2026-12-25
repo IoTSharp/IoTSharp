@@ -70,9 +70,9 @@ withDefaults(
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 16px;
-	min-height: 58px;
-	padding: 12px 16px;
+	gap: var(--iotsharp-space-16);
+	min-height: var(--iotsharp-size-58);
+	padding: var(--iotsharp-space-12) var(--iotsharp-space-16);
 	border-bottom: 1px solid var(--iotsharp-border);
 }
 
@@ -82,9 +82,9 @@ withDefaults(
 
 .console-crud-workspace__eyebrow {
 	display: block;
-	margin-bottom: 3px;
+	margin-bottom: var(--iotsharp-space-4);
 	color: var(--workspace-accent, var(--iotsharp-data-accent, var(--iotsharp-accent)));
-	font-size: 10px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.1em;
 	line-height: 1.3;
@@ -94,15 +94,15 @@ withDefaults(
 .console-crud-workspace__head h2 {
 	margin: 0;
 	color: var(--iotsharp-ink);
-	font-size: 15px;
+	font-size: var(--iotsharp-font-title);
 	font-weight: 680;
 	letter-spacing: 0;
 }
 
 .console-crud-workspace__head p {
-	margin: 4px 0 0;
+	margin: var(--iotsharp-space-4) 0 0;
 	color: var(--iotsharp-text-muted);
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.5;
 }
 
@@ -112,17 +112,17 @@ withDefaults(
 
 .console-crud-workspace__summary {
 	color: var(--iotsharp-text-muted);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-variant-numeric: tabular-nums;
 }
 
 .console-crud-workspace__body {
-	padding: 14px 16px 16px;
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-16) var(--iotsharp-space-16);
 }
 
 .console-crud-workspace.console-list-panel .console-crud-workspace__head {
 	min-height: 0;
-	padding-block: 8px;
+	padding-block: var(--iotsharp-space-8);
 }
 
 .console-crud-workspace__body--list {
@@ -131,26 +131,26 @@ withDefaults(
 	flex-direction: column;
 	min-inline-size: 0;
 	min-block-size: 0;
-	padding-block: 8px 10px;
+	padding-block: var(--iotsharp-space-8) var(--iotsharp-space-10);
 }
 
 :deep(.console-crud-tags) {
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: flex-end;
-	gap: 6px;
+	gap: var(--iotsharp-gap-icon);
 }
 
 :deep(.console-crud-tag) {
 	display: inline-flex;
-	min-height: 26px;
+	min-height: var(--iotsharp-size-26);
 	align-items: center;
-	padding: 0 9px;
+	padding: 0 var(--iotsharp-space-10);
 	border: 1px solid var(--iotsharp-border);
-	border-radius: 999px;
+	border-radius: var(--iotsharp-radius-pill);
 	background: var(--iotsharp-surface-muted);
 	color: var(--iotsharp-text-soft);
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 600;
 }
 
@@ -171,7 +171,7 @@ withDefaults(
 	}
 
 	.console-crud-workspace__body {
-		padding: 10px;
+		padding: var(--iotsharp-space-10);
 	}
 }
 </style>

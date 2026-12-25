@@ -65,10 +65,10 @@ onMounted(() => NextLoading.done());
 <style scoped lang="scss">
 .auth-page {
 	display: flex;
-	min-height: 100vh;
-	align-items: center;
+	height: 100%;
+	align-items: safe center;
 	justify-content: center;
-	padding: 24px;
+	padding: var(--iotsharp-space-24);
 	position: relative;
 	background: var(--iotsharp-page-gradient);
 	overflow-x: hidden;
@@ -79,12 +79,12 @@ onMounted(() => NextLoading.done());
 	position: relative;
 	z-index: 1;
 	display: grid;
-	grid-template-columns: minmax(420px, 1.05fr) minmax(400px, 0.95fr);
-	width: min(1080px, 100%);
-	min-height: min(680px, calc(100vh - 48px));
+	grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+	width: min(var(--iotsharp-size-auth-shell), 100%);
+	min-height: min(var(--iotsharp-size-auth-height), calc(100dvh - var(--iotsharp-space-48)));
 	overflow: hidden;
 	border: 1px solid rgba(var(--iotsharp-accent-rgb), 0.2);
-	border-radius: 16px;
+	border-radius: var(--iotsharp-radius-shell);
 	background: var(--iotsharp-surface-soft);
 	box-shadow: var(--iotsharp-shadow-float);
 	backdrop-filter: blur(20px) saturate(1.15);
@@ -94,31 +94,31 @@ onMounted(() => NextLoading.done());
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
-	gap: 24px;
-	padding: 34px 38px;
-	background: var(--iotsharp-panel-gradient);
+	gap: var(--iotsharp-space-24);
+	padding: var(--iotsharp-space-36) var(--iotsharp-space-40);
+	background: var(--iotsharp-surface);
 }
 
 .auth-panel__header {
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 14px;
+	gap: var(--iotsharp-space-16);
 }
 
 .auth-panel__header h2 {
 	margin: 0;
 	color: var(--iotsharp-ink);
-	font-size: 24px;
+	font-size: var(--iotsharp-font-heading);
 	font-weight: 700;
 	letter-spacing: 0;
 }
 
 .auth-panel__header p {
 	max-width: 48ch;
-	margin: 7px 0 0;
+	margin: var(--iotsharp-space-8) 0 0;
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.65;
 }
 
@@ -126,33 +126,35 @@ onMounted(() => NextLoading.done());
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
-	padding-top: 14px;
+	gap: var(--iotsharp-gap-content);
+	padding-top: var(--iotsharp-space-16);
 	border-top: 1px solid var(--iotsharp-border);
 	color: var(--iotsharp-text-muted);
-	font-size: 10px;
+	font-size: var(--iotsharp-font-label);
 }
 
-@media (max-width: 920px) {
+@media (max-width: 1000px) {
 	.auth-shell {
-		grid-template-columns: 1fr;
-		max-width: 680px;
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto 1fr;
+		max-width: var(--iotsharp-size-auth-height);
 	}
 }
 
-@media (max-width: 620px) {
+@media (max-width: 767px) {
 	.auth-page {
 		padding: 0;
 	}
 
 	.auth-shell {
-		min-height: 100vh;
+		min-height: 100dvh;
 		border: 0;
 		border-radius: 0;
 	}
 
 	.auth-panel {
-		padding: 24px 20px;
+		padding: var(--iotsharp-section-gap) var(--iotsharp-panel-padding);
+		justify-content: flex-start;
 	}
 
 	.auth-panel__footer {

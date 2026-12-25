@@ -118,13 +118,13 @@ export default defineComponent({
 .z-vertical-menu,
 .iotsharp-nav-flyout {
   width: 100%;
-  --el-menu-base-level-padding: 12px;
-  --el-menu-level-padding: 12px;
+  --el-menu-base-level-padding: var(--iotsharp-space-12);
+  --el-menu-level-padding: var(--iotsharp-space-12);
   border: none;
 
   .z-menu-icon {
-    margin-right: 10px;
-    font-size: 16px;
+    margin-right: var(--iotsharp-space-10);
+    font-size: var(--iotsharp-font-title);
     flex-shrink: 0;
     color: var(--iotsharp-nav-icon);
   }
@@ -137,12 +137,12 @@ export default defineComponent({
 
   .el-menu-item,
   .el-sub-menu__title {
-    height: 40px !important;
-    line-height: 40px !important;
-    margin: 2px 0;
-    border-radius: 6px;
+    height: var(--iotsharp-control-lg) !important;
+    line-height: var(--iotsharp-control-lg) !important;
+    margin: var(--iotsharp-space-2) 0;
+    border-radius: var(--iotsharp-radius-control);
     color: var(--iotsharp-nav-ink);
-    font-size: 14px;
+    font-size: var(--iotsharp-font-body);
     font-weight: 500;
   }
 
@@ -154,7 +154,7 @@ export default defineComponent({
   }
 
   .el-sub-menu__title .z-menu-label {
-    margin-inline-end: 18px;
+    margin-inline-end: var(--iotsharp-space-20);
   }
 
   .el-menu-item:focus-visible,
@@ -194,27 +194,27 @@ export default defineComponent({
   }
 
   .el-menu.el-menu--inline {
-    margin: 3px 0 6px 18px;
-    padding: 3px 4px;
+    margin: var(--iotsharp-space-4) 0 var(--iotsharp-space-6) var(--iotsharp-space-20);
+    padding: var(--iotsharp-space-4) var(--iotsharp-space-4);
     border-inline-start: 1px solid var(--iotsharp-nav-divider);
-    border-start-end-radius: 6px;
-    border-end-end-radius: 6px;
+    border-start-end-radius: var(--iotsharp-radius-control);
+    border-end-end-radius: var(--iotsharp-radius-control);
     background: var(--iotsharp-nav-submenu) !important;
   }
 
   .el-menu--inline .el-menu-item,
   .el-menu--inline .el-sub-menu__title {
     min-width: auto;
-    height: 34px !important;
-    padding-inline: 8px !important;
+    height: var(--iotsharp-size-34) !important;
+    padding-inline: var(--iotsharp-space-8) !important;
     color: var(--iotsharp-nav-subtext);
-    font-size: 13px;
-    line-height: 34px !important;
+    font-size: var(--iotsharp-font-compact);
+    line-height: var(--iotsharp-size-34) !important;
 
     .z-menu-icon {
-      width: 14px;
-      margin-inline-end: 8px;
-      font-size: 14px;
+      width: var(--iotsharp-size-icon-sm);
+      margin-inline-end: var(--iotsharp-space-8);
+      font-size: var(--iotsharp-font-body);
     }
   }
 
@@ -236,13 +236,13 @@ export default defineComponent({
 
 .iotsharp-nav-flyout.el-popper {
   width: auto;
-  min-width: 180px;
+  min-width: var(--iotsharp-size-column);
   padding: 0 !important;
   border: 1px solid var(--iotsharp-nav-divider);
   background: var(--iotsharp-nav-gradient);
 
   &::before { display: none; }
 
-  .el-menu--popup { padding: 5px; }
+  .el-menu--popup { padding: var(--iotsharp-space-6); }
 }
 </style>

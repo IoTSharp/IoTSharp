@@ -66,11 +66,11 @@ export default defineComponent({
 		box-sizing: border-box;
 		color: var(--el-text-color-primary);
 		justify-content: space-between;
-		height: 35px;
+		height: var(--iotsharp-size-35);
 		align-items: center;
 		.head-box-btn {
 			color: var(--el-color-primary);
-			font-size: 13px;
+			font-size: var(--iotsharp-font-compact);
 			cursor: pointer;
 			opacity: 0.8;
 			&:hover {
@@ -79,16 +79,16 @@ export default defineComponent({
 		}
 	}
 	.content-box {
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		.content-box-item {
-			padding-top: 12px;
+			padding-top: var(--iotsharp-space-12);
 			&:last-of-type {
-				padding-bottom: 12px;
+				padding-bottom: var(--iotsharp-space-12);
 			}
 			.content-box-msg {
 				color: var(--el-text-color-secondary);
-				margin-top: 5px;
-				margin-bottom: 5px;
+				margin-top: var(--iotsharp-space-6);
+				margin-bottom: var(--iotsharp-space-6);
 			}
 			.content-box-time {
 				color: var(--el-text-color-secondary);
@@ -96,9 +96,9 @@ export default defineComponent({
 		}
 	}
 	.foot-box {
-		height: 35px;
+		height: var(--iotsharp-size-35);
 		color: var(--el-color-primary);
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		cursor: pointer;
 		opacity: 0.8;
 		display: flex;
@@ -110,7 +110,7 @@ export default defineComponent({
 		}
 	}
 	:deep(.el-empty__description p) {
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 	}
 }
 </style>

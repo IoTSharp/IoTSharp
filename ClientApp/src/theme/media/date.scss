@@ -10,13 +10,13 @@
 			min-width: 100%;
 			.el-date-range-picker__content {
 				.el-date-range-picker__header div {
-					margin-left: 22px;
-					margin-right: 0px;
+					margin-left: var(--iotsharp-space-24);
+					margin-right: 0;
 				}
 				& + .el-date-range-picker__content {
 					.el-date-range-picker__header div {
-						margin-left: 0px;
-						margin-right: 22px;
+						margin-left: 0;
+						margin-right: var(--iotsharp-space-24);
 					}
 				}
 			}

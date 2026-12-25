@@ -287,7 +287,7 @@ defineExpose({
 			align-items: center;
 			justify-content: flex-end;
 			i {
-				margin-right: 10px;
+				margin-right: var(--iotsharp-space-10);
 				cursor: pointer;
 				color: var(--el-text-color-regular);
 				&:last-of-type {

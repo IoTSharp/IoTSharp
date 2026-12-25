@@ -45,7 +45,7 @@
                   v-loading="loading">
           <el-table-column type="expand">
             <template #default="props">
-              <el-card class="box-card" style="margin: 3px;">
+              <el-card class="box-card" style="margin: var(--iotsharp-space-4);">
                 <template #header>
                   <div class="card-header">
                     <span>描述</span>
@@ -53,7 +53,7 @@
                 </template>
                 <p m="t-0 b-2">{{ props.row.eventDesc }}</p>
               </el-card>
-              <el-card class="box-card" style="margin: 3px;">
+              <el-card class="box-card" style="margin: var(--iotsharp-space-4);">
                 <template #header>
                   <div class="card-header">
                     <span>输入值</span>
@@ -296,9 +296,9 @@ onMounted(() => {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--iotsharp-gap-compact);
   min-height: 0;
-  padding: 10px 16px;
+  padding: var(--iotsharp-space-10) var(--iotsharp-space-16);
 }
 
 .flow-events-search {
@@ -306,7 +306,7 @@ onMounted(() => {
 }
 
 .flow-events-search :deep(.el-row) {
-  gap: 8px 14px;
+  gap: var(--iotsharp-gap-compact) var(--iotsharp-space-16);
 }
 
 .flow-events-search :deep(.el-form-item) {
@@ -315,7 +315,7 @@ onMounted(() => {
 
 .flow-events-search :deep(.el-input),
 .flow-events-search :deep(.el-select) {
-  width: 180px;
+  width: var(--iotsharp-size-column);
   max-width: 100%;
 }
 </style>

@@ -117,7 +117,7 @@ defineExpose({
 		}
 	}
 	:deep(.el-autocomplete) {
-		width: 560px;
+		width: var(--iotsharp-size-dialog);
 		position: absolute;
 		top: 150px;
 		left: 50%;

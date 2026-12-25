@@ -5,17 +5,17 @@
 		border-bottom: 1px solid var(--el-border-color-lighter);
 		box-sizing: border-box;
 		color: var(--el-text-color-primary);
-		height: 40px;
+		height: var(--iotsharp-control-lg);
 		align-items: center;
 	}
 	.tool-sortable {
-		max-height: 303px;
+		max-height: var(--iotsharp-size-table-tool);
 		.tool-sortable-item {
 			display: flex;
 			box-sizing: border-box;
 			color: var(--el-text-color-primary);
 			align-items: center;
-			padding: 0 12px;
+			padding: 0 var(--iotsharp-space-12);
 			&:hover {
 				background: var(--el-fill-color-lighter);
 			}

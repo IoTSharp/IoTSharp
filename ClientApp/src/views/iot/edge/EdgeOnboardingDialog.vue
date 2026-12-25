@@ -29,8 +29,8 @@
 
 			<el-skeleton :loading="loading" animated>
 				<template #template>
-					<el-skeleton-item variant="rect" style="width: 100%; height: 180px; margin-bottom: 16px" />
-					<el-skeleton-item variant="rect" style="width: 100%; height: 220px" />
+					<el-skeleton-item variant="rect" style="width: 100%; height: var(--iotsharp-size-column); margin-bottom: var(--iotsharp-space-16)" />
+					<el-skeleton-item variant="rect" style="width: 100%; height: var(--iotsharp-size-designer-rail)" />
 				</template>
 
 				<template #default>
@@ -249,7 +249,7 @@ defineExpose({
 .edge-onboarding {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .edge-onboarding__hero,
@@ -263,15 +263,15 @@ defineExpose({
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 18px;
-	padding: 22px;
-	border-radius: 24px;
+	gap: var(--iotsharp-space-20);
+	padding: var(--iotsharp-space-24);
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 .edge-onboarding__eyebrow {
-	margin-bottom: 10px;
+	margin-bottom: var(--iotsharp-space-10);
 	color: #0f766e;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.16em;
 	text-transform: uppercase;
@@ -285,21 +285,21 @@ defineExpose({
 
 .edge-onboarding__hero p,
 .edge-onboarding__card p {
-	margin: 10px 0 0;
+	margin: var(--iotsharp-space-10) 0 0;
 	color: #64748b;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	line-height: 1.7;
 }
 
 .edge-onboarding__hero-side {
 	display: grid;
-	gap: 12px;
-	min-width: 180px;
+	gap: var(--iotsharp-gap-content);
+	min-width: var(--iotsharp-size-column);
 }
 
 .edge-onboarding__hero-item {
-	padding: 14px 16px;
-	border-radius: 18px;
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(255, 255, 255, 0.82);
 	border: 1px solid rgba(191, 219, 254, 0.92);
 }
@@ -307,20 +307,20 @@ defineExpose({
 .edge-onboarding__hero-item span {
 	display: block;
 	color: #64748b;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 }
 
 .edge-onboarding__hero-item strong {
 	display: block;
-	margin-top: 8px;
+	margin-top: var(--iotsharp-space-8);
 	color: #123b6d;
-	font-size: 18px;
+	font-size: var(--iotsharp-font-subtitle);
 }
 
 .edge-onboarding__grid,
 .edge-onboarding__samples {
 	display: grid;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .edge-onboarding__grid {
@@ -328,33 +328,33 @@ defineExpose({
 }
 
 .edge-onboarding__card {
-	padding: 18px;
-	border-radius: 22px;
+	padding: var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 .edge-onboarding__card-header {
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 16px;
-	margin-bottom: 14px;
+	gap: var(--iotsharp-space-16);
+	margin-bottom: var(--iotsharp-space-16);
 }
 
 .edge-onboarding__steps {
 	margin: 0;
-	padding-left: 20px;
+	padding-left: var(--iotsharp-space-20);
 	color: #475569;
 	line-height: 1.9;
 }
 
 pre {
 	margin: 0;
-	padding: 14px;
-	border-radius: 18px;
+	padding: var(--iotsharp-panel-padding);
+	border-radius: var(--iotsharp-radius-panel);
 	background: #0f172a;
 	color: #dbeafe;
 	overflow: auto;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.7;
 }
 

@@ -29,7 +29,7 @@
 									v-for="val in state.leftNavList"
 									:key="val.id + val.title"
 									class="workflow-left-id"
-									:style="{ height: val.isOpen ? 'auto' : '52px', overflow: 'hidden' }"
+									:style="{ height: val.isOpen ? 'auto' : 'var(--iotsharp-size-52)', overflow: 'hidden' }"
 								>
 									<div class="workflow-left-title" @click="onTitleClick(val)">
 										<div>
@@ -663,31 +663,31 @@ onUnmounted(() => {
 .rule-designer {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .designer-workspace {
-	padding: 20px 22px;
-	border-radius: 28px;
+	padding: var(--iotsharp-space-20) var(--iotsharp-space-24);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background: linear-gradient(180deg, rgba(248, 251, 255, 0.96), rgba(255, 255, 255, 0.98));
 	box-shadow: 0 18px 42px rgba(15, 23, 42, 0.05);
 }
 
 .designer-toolbar {
-	padding: 4px 0 16px;
+	padding: var(--iotsharp-space-4) 0 var(--iotsharp-space-16);
 }
 
 .designer-body {
 	display: grid;
-	grid-template-columns: 300px minmax(0, 1fr);
-	gap: 18px;
+	grid-template-columns: var(--iotsharp-size-field-max) minmax(0, 1fr);
+	gap: var(--iotsharp-space-20);
 }
 
 .designer-panel {
 	min-width: 0;
-	padding: 18px;
-	border-radius: 24px;
+	padding: var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background:
 		radial-gradient(circle at top right, rgba(59, 130, 246, 0.08), transparent 32%),
@@ -699,71 +699,71 @@ onUnmounted(() => {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
-	margin-bottom: 14px;
+	gap: var(--iotsharp-gap-content);
+	margin-bottom: var(--iotsharp-space-16);
 
 	span {
 		display: block;
 		color: #123b6d;
-		font-size: 18px;
+		font-size: var(--iotsharp-font-subtitle);
 		font-weight: 700;
 		letter-spacing: -0.03em;
 	}
 
 	small {
 		display: block;
-		margin-top: 4px;
+		margin-top: var(--iotsharp-space-4);
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		line-height: 1.6;
 	}
 }
 
 .workflow-left {
-	height: 720px;
-	border-radius: 20px;
+	height: var(--iotsharp-size-editor);
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(255, 255, 255, 0.72);
 }
 
 .workflow-left-id + .workflow-left-id {
-	margin-top: 12px;
+	margin-top: var(--iotsharp-space-12);
 }
 
 .workflow-left-title {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
-	padding: 14px 16px;
-	border-radius: 18px;
+	gap: var(--iotsharp-gap-content);
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(241, 245, 249, 0.82);
 	color: #123b6d;
 	cursor: pointer;
 
 	strong {
 		display: block;
-		font-size: 14px;
+		font-size: var(--iotsharp-font-body);
 	}
 
 	small {
 		display: block;
-		margin-top: 4px;
+		margin-top: var(--iotsharp-space-4);
 		color: #7c8da1;
-		font-size: 11px;
+		font-size: var(--iotsharp-font-label);
 	}
 }
 
 .workflow-left-item {
-	margin-top: 10px;
+	margin-top: var(--iotsharp-space-10);
 	cursor: move;
 }
 
 .workflow-left-item-icon {
 	display: flex;
 	align-items: center;
-	gap: 12px;
-	padding: 12px 14px;
-	border-radius: 18px;
+	gap: var(--iotsharp-gap-content);
+	padding: var(--iotsharp-space-12) var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.72);
 	background: rgba(255, 255, 255, 0.88);
 	transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
@@ -778,12 +778,12 @@ onUnmounted(() => {
 .workflow-left-item-copy {
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: var(--iotsharp-space-4);
 	min-width: 0;
 
 	strong {
 		color: #0f172a;
-		font-size: 14px;
+		font-size: var(--iotsharp-font-body);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -791,15 +791,15 @@ onUnmounted(() => {
 
 	span {
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		text-transform: uppercase;
 	}
 }
 
 .workflow-stage {
 	position: relative;
-	min-height: 720px;
-	border-radius: 22px;
+	min-height: var(--iotsharp-size-editor);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background: rgba(255, 255, 255, 0.76);
 	overflow: hidden;
@@ -807,7 +807,7 @@ onUnmounted(() => {
 
 .workflow-right {
 	position: relative;
-	height: 720px;
+	height: var(--iotsharp-size-editor);
 	overflow: hidden;
 	background:
 		linear-gradient(90deg, rgba(191, 219, 254, 0.28) 1px, transparent 1px),
@@ -822,9 +822,9 @@ onUnmounted(() => {
 }
 
 .workflow-right-box {
-	min-width: 148px;
-	padding: 10px;
-	border-radius: 18px;
+	min-width: var(--iotsharp-size-editor-tools);
+	padding: var(--iotsharp-space-10);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.88);
 	background: rgba(255, 255, 255, 0.95);
 	box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
@@ -841,17 +841,17 @@ onUnmounted(() => {
 .workflow-right-box__inner {
 	display: flex;
 	align-items: center;
-	gap: 12px;
-	min-height: 52px;
+	gap: var(--iotsharp-gap-content);
+	min-height: var(--iotsharp-size-52);
 }
 
 .workflow-right-box__icon {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 44px;
-	height: 44px;
-	border-radius: 14px;
+	width: var(--iotsharp-touch);
+	height: var(--iotsharp-touch);
+	border-radius: var(--iotsharp-radius-panel);
 	color: #123b6d;
 	flex-shrink: 0;
 }
@@ -859,12 +859,12 @@ onUnmounted(() => {
 .workflow-right-box__copy {
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: var(--iotsharp-space-4);
 	min-width: 0;
 
 	strong {
 		color: #0f172a;
-		font-size: 14px;
+		font-size: var(--iotsharp-font-body);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -872,7 +872,7 @@ onUnmounted(() => {
 
 	span {
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		text-transform: uppercase;
 	}
 }
@@ -889,12 +889,12 @@ onUnmounted(() => {
 }
 
 :deep(.jtk-overlay):not(.aLabel) {
-	padding: 6px 10px;
+	padding: var(--iotsharp-space-6) var(--iotsharp-space-10);
 	border: 1px solid rgba(191, 219, 254, 0.72) !important;
 	color: #475569 !important;
 	background: rgba(255, 255, 255, 0.95) !important;
-	border-radius: 999px;
-	font-size: 11px;
+	border-radius: var(--iotsharp-radius-pill);
+	font-size: var(--iotsharp-font-label);
 	box-shadow: 0 10px 20px rgba(15, 23, 42, 0.08);
 }
 
@@ -914,13 +914,13 @@ onUnmounted(() => {
 }
 
 .workflow-mask__content {
-	max-width: 320px;
-	padding: 18px 20px;
-	border-radius: 20px;
+	max-width: var(--iotsharp-size-panel-sm);
+	padding: var(--iotsharp-space-20) var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.88);
 	background: rgba(255, 255, 255, 0.94);
 	color: #475569;
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 	line-height: 1.8;
 	text-align: center;
 }
@@ -952,23 +952,23 @@ onUnmounted(() => {
 
 	.workflow-left,
 	.workflow-right {
-		height: 560px;
+		height: var(--iotsharp-size-dialog);
 	}
 
 	.workflow-stage {
-		min-height: 560px;
+		min-height: var(--iotsharp-size-dialog);
 	}
 }
 
 @media (max-width: 767px) {
 	.designer-workspace {
-		padding: 18px;
-		border-radius: 22px;
+		padding: var(--iotsharp-space-20);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.designer-panel {
-		padding: 16px;
-		border-radius: 20px;
+		padding: var(--iotsharp-panel-padding);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 }
 </style>

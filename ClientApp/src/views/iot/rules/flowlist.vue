@@ -324,7 +324,7 @@ onMounted(() => {
 }
 
 .rule-page__card {
-	padding: 10px 16px;
+	padding: var(--iotsharp-space-10) var(--iotsharp-space-16);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-surface);
@@ -335,16 +335,16 @@ onMounted(() => {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 8px;
+	gap: var(--iotsharp-gap-compact);
 }
 
 .rule-page__filters .el-input {
-	max-width: 280px;
+	max-width: var(--iotsharp-size-drawer);
 }
 
 @media (max-width: 767px) {
 	.rule-page__card {
-		padding: 10px;
+		padding: var(--iotsharp-space-10);
 	}
 
 	.rule-page__filters {

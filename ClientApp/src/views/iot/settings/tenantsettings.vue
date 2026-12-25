@@ -79,8 +79,8 @@ onMounted(load);
 .settings-form {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	column-gap: 16px;
-	max-width: 720px;
+	column-gap: var(--iotsharp-space-16);
+	max-width: var(--iotsharp-size-editor);
 }
 .settings-form__actions {
 	grid-column: 1 / -1;

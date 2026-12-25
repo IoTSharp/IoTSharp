@@ -61,10 +61,10 @@ const cardStyle = computed(() => ({
 	position: relative;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
-	min-height: 186px;
-	padding: 18px 20px;
-	border-radius: 24px;
+	gap: var(--iotsharp-space-16);
+	min-height: var(--iotsharp-size-chart-card);
+	padding: var(--iotsharp-space-20) var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(229, 230, 235, 0.96);
 	background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
 	box-shadow: 0 14px 30px rgba(15, 23, 42, 0.05);
@@ -81,7 +81,7 @@ const cardStyle = computed(() => ({
 		top: 0;
 		left: 0;
 		width: 100%;
-		height: 1px;
+		height: var(--iotsharp-size-rule);
 		content: '';
 		background: linear-gradient(90deg, var(--summary-accent), transparent 75%);
 		pointer-events: none;
@@ -91,8 +91,8 @@ const cardStyle = computed(() => ({
 		position: absolute;
 		top: -44px;
 		right: -28px;
-		width: 180px;
-		height: 180px;
+		width: var(--iotsharp-size-column);
+		height: var(--iotsharp-size-column);
 		content: '';
 		border-radius: 50%;
 		background: radial-gradient(circle, var(--summary-accent-soft), transparent 68%);
@@ -110,7 +110,7 @@ const cardStyle = computed(() => ({
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 12px;
+	gap: var(--iotsharp-gap-content);
 	position: relative;
 	z-index: 1;
 }
@@ -118,12 +118,12 @@ const cardStyle = computed(() => ({
 .summary-card__eyebrow {
 	display: inline-flex;
 	align-items: center;
-	min-height: 30px;
-	padding: 0 12px;
-	border-radius: 999px;
+	min-height: var(--iotsharp-size-30);
+	padding: 0 var(--iotsharp-space-12);
+	border-radius: var(--iotsharp-radius-pill);
 	background: var(--summary-accent-soft);
 	color: var(--summary-accent);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 }
 
@@ -131,18 +131,18 @@ const cardStyle = computed(() => ({
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 46px;
-	height: 46px;
-	border-radius: 16px;
+	width: var(--iotsharp-size-46);
+	height: var(--iotsharp-size-46);
+	border-radius: var(--iotsharp-radius-panel);
 	background: var(--summary-icon-bg);
 	color: #fff;
-	font-size: 20px;
+	font-size: var(--iotsharp-font-metric);
 	box-shadow: 0 14px 28px var(--summary-icon-shadow);
 }
 
 .summary-card__signal-dot {
-	width: 8px;
-	height: 8px;
+	width: var(--iotsharp-size-dot-lg);
+	height: var(--iotsharp-size-dot-lg);
 	border-radius: 50%;
 	background: var(--summary-accent);
 	box-shadow: 0 0 0 4px var(--summary-accent-soft);
@@ -153,20 +153,20 @@ const cardStyle = computed(() => ({
 	flex: 1;
 	flex-direction: column;
 	justify-content: flex-end;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 	position: relative;
 	z-index: 1;
 }
 
 .summary-card__label {
 	color: #4e5969;
-	font-size: 16px;
+	font-size: var(--iotsharp-font-title);
 	font-weight: 600;
 }
 
 .summary-card__value {
 	color: #1d2129;
-	font-size: clamp(30px, 3.2vw, 40px);
+	font-size: var(--iotsharp-fluid-card-value);
 	font-weight: 700;
 	line-height: 1;
 	letter-spacing: -0.04em;
@@ -178,35 +178,35 @@ const cardStyle = computed(() => ({
 	display: flex;
 	align-items: flex-end;
 	justify-content: space-between;
-	gap: 12px;
-	padding-top: 14px;
+	gap: var(--iotsharp-gap-content);
+	padding-top: var(--iotsharp-space-16);
 	border-top: 1px solid rgba(229, 230, 235, 0.92);
 }
 
 .summary-card__hint {
 	flex: 1;
 	color: #6b7785;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.7;
 }
 
 .summary-card__signal {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	padding: 7px 10px;
-	border-radius: 999px;
+	gap: var(--iotsharp-gap-compact);
+	padding: var(--iotsharp-space-8) var(--iotsharp-space-10);
+	border-radius: var(--iotsharp-radius-pill);
 	border: 1px solid rgba(229, 230, 235, 0.96);
 	background: rgba(255, 255, 255, 0.9);
 	color: #86909c;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	white-space: nowrap;
 }
 
 @media (max-width: 767px) {
 	.summary-card {
-		min-height: 176px;
-		padding: 18px;
+		min-height: var(--iotsharp-size-chart-inset);
+		padding: var(--iotsharp-space-20);
 	}
 
 	.summary-card__footer {

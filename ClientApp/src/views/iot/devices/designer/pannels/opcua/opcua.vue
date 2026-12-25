@@ -178,19 +178,19 @@ const save = () => {
 
 <style scoped>
 .protocol-workspace {
-	padding: 16px;
+	padding: var(--iotsharp-panel-padding);
 }
 
 .protocol-workspace__hero {
 	display: flex;
 	justify-content: space-between;
 	align-items: flex-start;
-	gap: 16px;
-	margin-bottom: 20px;
+	gap: var(--iotsharp-space-16);
+	margin-bottom: var(--iotsharp-space-20);
 }
 
 .protocol-workspace__hero h3 {
-	margin: 0 0 8px;
+	margin: 0 0 var(--iotsharp-space-8);
 }
 
 .protocol-workspace__hero p {
@@ -199,6 +199,6 @@ const save = () => {
 }
 
 .protocol-workspace__actions {
-	margin-top: 16px;
+	margin-top: var(--iotsharp-space-16);
 }
 </style>

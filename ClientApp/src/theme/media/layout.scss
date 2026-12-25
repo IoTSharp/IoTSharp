@@ -46,8 +46,8 @@
 			left: 0;
 			z-index: 1;
 			text-align: center;
-			height: 140px;
-			line-height: 140px;
+			height: var(--iotsharp-size-summary-wide);
+			line-height: var(--iotsharp-size-summary-wide);
 			background: rgba(255, 255, 255, 0.9);
 			color: #666666;
 		}

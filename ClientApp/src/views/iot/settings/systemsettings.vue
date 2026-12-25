@@ -79,6 +79,6 @@ onMounted(load);
 
 <style scoped>
 .email-form {
-	max-width: 480px;
+	max-width: var(--iotsharp-size-form);
 }
 </style>

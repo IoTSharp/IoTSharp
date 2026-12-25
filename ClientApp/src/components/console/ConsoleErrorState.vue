@@ -28,40 +28,40 @@ defineEmits<{ action: [] }>();
 	align-items: center;
 	justify-content: center;
 	flex-direction: column;
-	padding: 44px 20px;
+	padding: var(--iotsharp-space-44) var(--iotsharp-space-20);
 	background: var(--iotsharp-quiet-gradient);
 	text-align: center;
 }
 
 .console-error-state__mark {
-	margin-bottom: 24px;
+	margin-bottom: var(--iotsharp-space-24);
 }
 
 .console-error-state__code {
 	color: var(--iotsharp-accent);
-	font-size: 54px;
+	font-size: var(--iotsharp-font-banner);
 	font-weight: 760;
 	font-variant-numeric: tabular-nums;
 	line-height: 1;
 }
 
 .console-error-state h1 {
-	margin: 15px 0 0;
+	margin: var(--iotsharp-space-16) 0 0;
 	color: var(--iotsharp-ink);
-	font-size: 22px;
+	font-size: var(--iotsharp-font-heading);
 	letter-spacing: 0;
 }
 
 .console-error-state p {
 	max-width: 52ch;
-	margin: 8px 0 22px;
+	margin: var(--iotsharp-space-8) 0 var(--iotsharp-space-24);
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.7;
 }
 
 .console-error-state :deep(.el-button) {
-	height: 36px;
+	height: var(--iotsharp-size-tool-desktop);
 	border-radius: var(--iotsharp-radius-control);
 }
 </style>

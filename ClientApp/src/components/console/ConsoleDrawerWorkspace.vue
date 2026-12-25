@@ -59,13 +59,13 @@ withDefaults(
 	display: flex;
 	min-height: 100%;
 	flex-direction: column;
-	gap: 14px;
+	gap: var(--iotsharp-space-16);
 }
 
 .console-drawer-workspace__header {
 	display: grid;
-	gap: 14px;
-	padding: 16px 18px;
+	gap: var(--iotsharp-space-16);
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-20);
 	border: 1px solid rgba(var(--iotsharp-accent-rgb), 0.14);
 	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-quiet-gradient);
@@ -75,7 +75,7 @@ withDefaults(
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 16px;
+	gap: var(--iotsharp-space-16);
 }
 
 .console-drawer-workspace__copy {
@@ -85,15 +85,15 @@ withDefaults(
 .console-drawer-workspace__copy h2 {
 	margin: 0;
 	color: var(--iotsharp-ink);
-	font-size: 20px;
+	font-size: var(--iotsharp-font-metric);
 	font-weight: 680;
 	letter-spacing: 0;
 }
 
 .console-drawer-workspace__copy p {
-	margin: 5px 0 0;
+	margin: var(--iotsharp-space-6) 0 0;
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.6;
 }
 
@@ -104,7 +104,7 @@ withDefaults(
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 7px;
+	gap: var(--iotsharp-gap-compact);
 }
 
 .console-drawer-workspace__side {
@@ -114,35 +114,35 @@ withDefaults(
 
 .console-drawer-workspace__badge {
 	display: inline-flex;
-	min-height: 26px;
+	min-height: var(--iotsharp-size-26);
 	align-items: center;
-	padding: 0 9px;
+	padding: 0 var(--iotsharp-space-10);
 	border: 1px solid rgba(var(--iotsharp-accent-rgb), 0.2);
-	border-radius: 999px;
+	border-radius: var(--iotsharp-radius-pill);
 	background: rgba(255, 255, 255, 0.68);
 	color: var(--iotsharp-accent);
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 650;
 }
 
 .console-drawer-workspace__actions :deep(.el-button) {
-	height: 34px;
+	height: var(--iotsharp-size-34);
 	border-radius: var(--iotsharp-radius-control);
 }
 
 .console-drawer-workspace__metrics {
 	display: flex;
 	margin: 0;
-	padding-top: 12px;
+	padding-top: var(--iotsharp-space-12);
 	border-top: 1px solid rgba(var(--iotsharp-accent-rgb), 0.12);
 }
 
 .console-drawer-metric {
 	display: grid;
 	grid-template-columns: auto auto;
-	gap: 1px 8px;
-	min-width: 132px;
-	padding: 0 15px;
+	gap: var(--iotsharp-space-2) var(--iotsharp-gap-compact);
+	min-width: var(--iotsharp-size-drawer-summary);
+	padding: 0 var(--iotsharp-space-16);
 	border-left: 1px solid rgba(var(--iotsharp-accent-rgb), 0.14);
 }
 
@@ -154,13 +154,13 @@ withDefaults(
 .console-drawer-metric dt {
 	align-self: center;
 	color: var(--iotsharp-text-muted);
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 }
 
 .console-drawer-metric dd {
 	margin: 0;
 	color: var(--iotsharp-ink);
-	font-size: 17px;
+	font-size: var(--iotsharp-font-subtitle);
 	font-weight: 700;
 	font-variant-numeric: tabular-nums;
 	word-break: break-word;
@@ -169,7 +169,7 @@ withDefaults(
 .console-drawer-metric small {
 	grid-column: 1 / -1;
 	color: var(--iotsharp-text-muted);
-	font-size: 10px;
+	font-size: var(--iotsharp-font-label);
 }
 
 .console-drawer-workspace__body {
@@ -177,7 +177,7 @@ withDefaults(
 	min-height: 0;
 	flex: 1;
 	flex-direction: column;
-	gap: 14px;
+	gap: var(--iotsharp-space-16);
 }
 
 @media (max-width: 760px) {
@@ -199,7 +199,7 @@ withDefaults(
 
 	.console-drawer-metric {
 		min-width: 0;
-		padding: 7px 8px;
+		padding: var(--iotsharp-space-8) var(--iotsharp-space-8);
 		border-left: 0;
 	}
 }

@@ -1,0 +1,75 @@
+{
+  "cases": [
+    { "id": "login-390", "view": "login", "width": 390 },
+    { "id": "login-1440", "view": "login", "width": 1440 },
+    { "id": "dashboard-390", "view": "dashboard", "width": 390 },
+    { "id": "dashboard-1440", "view": "dashboard", "width": 1440 },
+    { "id": "health-390", "view": "health", "width": 390 },
+    { "id": "health-1440", "view": "health", "width": 1440 },
+    { "id": "settings-390", "view": "settings", "width": 390 },
+    { "id": "settings-1440", "view": "settings", "width": 1440 },
+    { "id": "landing-390", "view": "landing", "width": 390 },
+    { "id": "landing-1440", "view": "landing", "width": 1440 },
+    { "id": "signup-390", "view": "signup", "width": 390 },
+    { "id": "signup-1440", "view": "signup", "width": 1440 },
+    { "id": "dashboard-320", "view": "dashboard", "width": 320 },
+    { "id": "dashboard-767", "view": "dashboard", "width": 767 },
+    { "id": "dashboard-768", "view": "dashboard", "width": 768 },
+    { "id": "dashboard-1000", "view": "dashboard", "width": 1000 },
+    { "id": "dashboard-1001", "view": "dashboard", "width": 1001 },
+    { "id": "dashboard-1160", "view": "dashboard", "width": 1160 },
+    { "id": "dashboard-1161", "view": "dashboard", "width": 1161 },
+    {
+      "id": "warm-stone",
+      "view": "dashboard",
+      "width": 1366,
+      "theme": "warm-stone"
+    },
+    {
+      "id": "night-indigo",
+      "view": "dashboard",
+      "width": 1366,
+      "theme": "night-indigo"
+    },
+    {
+      "id": "login-night",
+      "view": "login",
+      "width": 1440,
+      "theme": "night-indigo"
+    },
+    { "id": "login-320", "view": "login", "width": 320 },
+    { "id": "health-768", "view": "health", "width": 768 },
+    { "id": "health-320", "view": "health", "width": 320 },
+    {
+      "id": "theme-picker",
+      "view": "login",
+      "width": 390,
+      "open": ".theme-picker__trigger",
+      "visible": ".theme-picker__option"
+    },
+    { "id": "installer-390", "view": "installer", "width": 390 },
+    { "id": "installer-1440", "view": "installer", "width": 1440 },
+    {
+      "id": "drawer-390",
+      "view": "dashboard",
+      "width": 390,
+      "open": ".layout-shell-topbar__toggle",
+      "visible": ".iotsharp-navigation-drawer .layout-aside"
+    },
+    {
+      "id": "dashboard-tablet-night",
+      "view": "dashboard",
+      "width": 768,
+      "theme": "night-indigo"
+    },
+    {
+      "id": "dashboard-lower",
+      "view": "dashboard",
+      "width": 1440,
+      "scroll": ".dashboard-lower"
+    },
+    { "id": "signup-320", "view": "signup", "width": 320 },
+    { "id": "login-768", "view": "login", "width": 768 },
+    { "id": "landing-320", "view": "landing", "width": 320 }
+  ]
+}

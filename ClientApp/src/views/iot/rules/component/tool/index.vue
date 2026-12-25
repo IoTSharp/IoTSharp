@@ -74,9 +74,9 @@ const onToolClick = (fnName: string) => {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 18px;
-	padding: 16px 18px;
-	border-radius: 24px;
+	gap: var(--iotsharp-space-20);
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.92);
 	background:
 		radial-gradient(circle at top right, rgba(59, 130, 246, 0.12), transparent 34%),
@@ -87,7 +87,7 @@ const onToolClick = (fnName: string) => {
 .workflow-tool__summary {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 	min-width: 0;
 }
 
@@ -97,15 +97,15 @@ const onToolClick = (fnName: string) => {
 	span {
 		display: block;
 		color: #123b6d;
-		font-size: 16px;
+		font-size: var(--iotsharp-font-title);
 		font-weight: 700;
 	}
 
 	small {
 		display: block;
-		margin-top: 6px;
+		margin-top: var(--iotsharp-space-6);
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		line-height: 1.6;
 		word-break: break-word;
 	}
@@ -114,18 +114,18 @@ const onToolClick = (fnName: string) => {
 .workflow-tool__badges {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 8px;
+	gap: var(--iotsharp-gap-compact);
 
 	span {
 		display: inline-flex;
 		align-items: center;
-		min-height: 30px;
-		padding: 0 12px;
-		border-radius: 999px;
+		min-height: var(--iotsharp-size-30);
+		padding: 0 var(--iotsharp-space-12);
+		border-radius: var(--iotsharp-radius-pill);
 		border: 1px solid rgba(191, 219, 254, 0.88);
 		background: rgba(239, 246, 255, 0.82);
 		color: #2563eb;
-		font-size: 11px;
+		font-size: var(--iotsharp-font-label);
 		font-weight: 700;
 	}
 }
@@ -134,24 +134,24 @@ const onToolClick = (fnName: string) => {
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: flex-end;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .workflow-tool__action {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	height: 42px;
-	padding: 0 16px;
+	gap: var(--iotsharp-gap-compact);
+	height: var(--iotsharp-size-42);
+	padding: 0 var(--iotsharp-space-16);
 	border: 1px solid rgba(191, 219, 254, 0.88);
-	border-radius: 14px;
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(255, 255, 255, 0.82);
 	color: #2563eb;
 	cursor: pointer;
 	transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
 
 	span {
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		font-weight: 600;
 	}
 }
@@ -208,8 +208,8 @@ const onToolClick = (fnName: string) => {
 
 @media (max-width: 767px) {
 	.workflow-tool {
-		padding: 16px;
-		border-radius: 20px;
+		padding: var(--iotsharp-panel-padding);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.workflow-tool__actions {

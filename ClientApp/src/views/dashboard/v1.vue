@@ -561,10 +561,10 @@ $homeNavLengh: 8;
 	.home-card-three {
 		.home-card-item {
 			width: 100%;
-			height: 130px;
-			border-radius: 4px;
+			height: var(--iotsharp-size-compact-tile);
+			border-radius: var(--iotsharp-radius-small);
 			transition: all ease 0.3s;
-			padding: 20px;
+			padding: var(--iotsharp-space-20);
 			overflow: hidden;
 			background: var(--el-color-white);
 			color: var(--el-text-color-primary);
@@ -574,8 +574,8 @@ $homeNavLengh: 8;
 				transition: all ease 0.3s;
 			}
 			&-icon {
-				width: 70px;
-				height: 70px;
+				width: var(--iotsharp-size-tile);
+				height: var(--iotsharp-size-tile);
 				border-radius: 100%;
 				flex-shrink: 1;
 				i {
@@ -583,9 +583,9 @@ $homeNavLengh: 8;
 				}
 			}
 			&-title {
-				font-size: 15px;
+				font-size: var(--iotsharp-font-title);
 				font-weight: bold;
-				height: 30px;
+				height: var(--iotsharp-size-30);
 			}
 		}
 	}
@@ -603,21 +603,21 @@ $homeNavLengh: 8;
 	.home-card-two,
 	.home-card-three {
 		.home-card-item {
-			height: 400px;
+			height: var(--iotsharp-size-chart);
 			width: 100%;
 			overflow: hidden;
 			.home-monitor {
 				height: 100%;
 				.flex-warp-item {
 					width: 25%;
-					height: 111px;
+					height: var(--iotsharp-size-header-offset);
 					display: flex;
 					.flex-warp-item-box {
 						margin: auto;
 						text-align: center;
 						color: var(--el-text-color-primary);
 						display: flex;
-						border-radius: 5px;
+						border-radius: var(--iotsharp-radius-control);
 						background: var(--next-bg-color);
 						cursor: pointer;
 						transition: all 0.3s ease;

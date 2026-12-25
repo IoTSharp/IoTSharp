@@ -619,7 +619,7 @@ export default defineComponent({
 	background: rgba(255, 255, 255, 0.98);
 	border: 1px solid rgba(227, 234, 244, 0.96);
 	border-top: none;
-	border-radius: 0 0 24px 24px;
+	border-radius: 0 0 var(--iotsharp-radius-panel) var(--iotsharp-radius-panel);
 	position: relative;
 	z-index: 4;
 	box-shadow: 0 18px 38px rgba(15, 23, 42, 0.04);
@@ -630,22 +630,22 @@ export default defineComponent({
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		height: 44px;
+		height: var(--iotsharp-touch);
 		display: flex;
 		align-items: center;
 		color: #6b7280;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		white-space: nowrap;
-		padding: 0 18px 0 20px;
+		padding: 0 var(--iotsharp-space-20) 0 var(--iotsharp-space-20);
 		&-li {
-			height: 30px;
-			line-height: 30px;
+			height: var(--iotsharp-size-30);
+			line-height: var(--iotsharp-size-30);
 			display: flex;
 			align-items: center;
 			border: 1px solid transparent;
-			padding: 0 14px;
-			margin-right: 8px;
-			border-radius: 12px 12px 0 0;
+			padding: 0 var(--iotsharp-space-16);
+			margin-right: var(--iotsharp-space-8);
+			border-radius: var(--iotsharp-radius-panel) var(--iotsharp-radius-panel) 0 0;
 			position: relative;
 			z-index: 0;
 			cursor: pointer;
@@ -659,15 +659,15 @@ export default defineComponent({
 			&-iconfont {
 				position: relative;
 				left: -5px;
-				font-size: 12px;
+				font-size: var(--iotsharp-font-label);
 			}
 			&-icon {
 				border-radius: 100%;
 				position: relative;
-				height: 14px;
-				width: 14px;
+				height: var(--iotsharp-size-icon-sm);
+				width: var(--iotsharp-size-icon-sm);
 				text-align: center;
-				line-height: 14px;
+				line-height: var(--iotsharp-size-icon-sm);
 				right: -5px;
 				&:hover {
 					color: var(--el-color-white);
@@ -695,7 +695,7 @@ export default defineComponent({
 			margin-right: 0 !important;
 			border: none !important;
 			position: relative;
-			border-radius: 3px !important;
+			border-radius: var(--iotsharp-radius-small) !important;
 			.layout-icon-active {
 				display: none;
 			}
@@ -719,11 +719,11 @@ export default defineComponent({
 				12 27 15;
 		}
 		.layout-navbars-tagsview-ul-li {
-			padding: 0 5px;
+			padding: 0 var(--iotsharp-space-6);
 			border-width: 15px 27px 15px;
 			border-style: solid;
 			border-color: transparent;
-			margin: 0 -15px;
+			margin: 0 calc(-1 * var(--iotsharp-space-16));
 			.layout-icon-active,
 			.layout-navbars-tagsview-ul-li-iconfont,
 			.layout-navbars-tagsview-ul-li-refresh {
@@ -749,19 +749,19 @@ export default defineComponent({
 
 .layout-navbars-tagsview--page {
 	border-top: 1px solid rgba(227, 234, 244, 0.96);
-	border-radius: 20px;
+	border-radius: var(--iotsharp-radius-panel);
 	box-shadow: 0 14px 32px rgba(15, 23, 42, 0.04);
 
 	.layout-navbars-tagsview-ul {
-		height: 48px;
-		padding: 0 16px;
+		height: var(--iotsharp-size-row-lg);
+		padding: 0 var(--iotsharp-space-16);
 	}
 
 	.layout-navbars-tagsview-ul-li {
-		height: 32px;
-		line-height: 32px;
-		margin-right: 10px;
-		border-radius: 12px;
+		height: var(--iotsharp-control-md);
+		line-height: var(--iotsharp-control-md);
+		margin-right: var(--iotsharp-space-10);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.layout-navbars-tagsview-ul .is-active {
@@ -784,19 +784,19 @@ export default defineComponent({
 
 .layout-navbars-tagsview .layout-navbars-tagsview-ul,
 .layout-navbars-tagsview--page .layout-navbars-tagsview-ul {
-	height: 38px;
-	padding: 0 8px;
+	height: var(--iotsharp-size-38);
+	padding: 0 var(--iotsharp-space-8);
 	color: var(--iotsharp-text-muted);
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 }
 
 .layout-navbars-tagsview .layout-navbars-tagsview-ul-li,
 .layout-navbars-tagsview--page .layout-navbars-tagsview-ul-li {
-	height: 28px;
-	margin-right: 4px;
-	padding: 0 9px;
-	border-radius: 4px;
-	line-height: 28px;
+	height: var(--iotsharp-size-28);
+	margin-right: var(--iotsharp-space-4);
+	padding: 0 var(--iotsharp-space-10);
+	border-radius: var(--iotsharp-radius-small);
+	line-height: var(--iotsharp-size-28);
 }
 
 .layout-navbars-tagsview .layout-navbars-tagsview-ul-li:hover,

@@ -50,7 +50,7 @@
 							:min="1"
 							:max="9999"
 							size="default"
-							style="width: 96px"
+							style="width: var(--iotsharp-size-option)"
 							@change="setLocalThemeConfig"
 						/>
 					</div>
@@ -121,7 +121,7 @@
 				<div class="layout-breadcrumb-seting-bar-flex mt15">
 					<div class="layout-breadcrumb-seting-bar-flex-label">{{ $t('message.layout.fiveTagsStyle') }}</div>
 					<div class="layout-breadcrumb-seting-bar-flex-value">
-						<el-select v-model="getThemeConfig.tagsStyle" placeholder="Select" size="default" style="width: 96px" @change="setLocalThemeConfig">
+						<el-select v-model="getThemeConfig.tagsStyle" placeholder="Select" size="default" style="width: var(--iotsharp-size-option)" @change="setLocalThemeConfig">
 							<el-option label="Style 1" value="tags-style-one"></el-option>
 							<el-option label="Style 4" value="tags-style-four"></el-option>
 							<el-option label="Style 5" value="tags-style-five"></el-option>
@@ -131,7 +131,7 @@
 				<div class="layout-breadcrumb-seting-bar-flex mt15 mb27">
 					<div class="layout-breadcrumb-seting-bar-flex-label">{{ $t('message.layout.fiveAnimation') }}</div>
 					<div class="layout-breadcrumb-seting-bar-flex-value">
-						<el-select v-model="getThemeConfig.animation" placeholder="Select" size="default" style="width: 96px" @change="setLocalThemeConfig">
+						<el-select v-model="getThemeConfig.animation" placeholder="Select" size="default" style="width: var(--iotsharp-size-option)" @change="setLocalThemeConfig">
 							<el-option label="slide-right" value="slide-right"></el-option>
 							<el-option label="slide-left" value="slide-left"></el-option>
 							<el-option label="opacitys" value="opacitys"></el-option>
@@ -298,8 +298,8 @@ defineExpose({
 
 <style scoped lang="scss">
 .layout-breadcrumb-seting-bar {
-	height: calc(100vh - 50px);
-	padding: 0 16px;
+	height: calc(100vh - var(--iotsharp-size-50));
+	padding: 0 var(--iotsharp-space-16);
 
 	:deep(.el-scrollbar__view) {
 		overflow-x: hidden !important;
@@ -307,14 +307,14 @@ defineExpose({
 }
 
 .layout-breadcrumb-seting__notice {
-	margin: 14px 0 18px;
+	margin: var(--iotsharp-space-16) 0 var(--iotsharp-space-20);
 }
 
 .layout-breadcrumb-seting-bar-flex {
 	display: flex;
 	align-items: center;
-	margin-bottom: 5px;
-	gap: 12px;
+	margin-bottom: var(--iotsharp-space-6);
+	gap: var(--iotsharp-gap-content);
 
 	&.is-disabled {
 		opacity: 0.5;
@@ -331,12 +331,12 @@ defineExpose({
 }
 
 .copy-config {
-	padding-bottom: 24px;
+	padding-bottom: var(--iotsharp-space-24);
 
 	.copy-config-btn,
 	.copy-config-btn-reset {
 		width: 100%;
-		margin-top: 12px;
+		margin-top: var(--iotsharp-space-12);
 	}
 }
 </style>

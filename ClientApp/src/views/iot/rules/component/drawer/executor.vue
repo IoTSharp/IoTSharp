@@ -142,24 +142,24 @@ const submitPanel = async () => {
 .drawer-panel {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .drawer-panel__grid {
 	display: grid;
-	grid-template-columns: minmax(0, 1.6fr) 320px;
-	gap: 18px;
+	grid-template-columns: minmax(0, 1.6fr) var(--iotsharp-size-panel-sm);
+	gap: var(--iotsharp-space-20);
 }
 
 .drawer-side {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .drawer-card {
-	padding: 20px;
-	border-radius: 22px;
+	padding: var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background:
 		radial-gradient(circle at top right, rgba(59, 130, 246, 0.08), transparent 30%),
@@ -171,54 +171,54 @@ const submitPanel = async () => {
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 12px;
-	margin-bottom: 16px;
+	gap: var(--iotsharp-gap-content);
+	margin-bottom: var(--iotsharp-space-16);
 
 	h3 {
-		margin: 0 0 8px;
+		margin: 0 0 var(--iotsharp-space-8);
 		color: #123b6d;
-		font-size: 20px;
+		font-size: var(--iotsharp-font-metric);
 		letter-spacing: -0.04em;
 	}
 
 	p {
 		margin: 0;
 		color: #64748b;
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		line-height: 1.75;
 	}
 }
 
 .drawer-editor {
-	border-radius: 18px;
+	border-radius: var(--iotsharp-radius-panel);
 	overflow: hidden;
 	border: 1px solid rgba(226, 232, 240, 0.92);
 }
 
 .drawer-card :deep(.el-input__wrapper) {
-	border-radius: 16px;
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 .drawer-tips {
 	margin: 0;
-	padding-left: 18px;
+	padding-left: var(--iotsharp-space-20);
 	color: #475569;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	line-height: 1.8;
 }
 
 .drawer-sample {
-	margin-top: 16px;
-	padding: 14px 16px;
-	border-radius: 18px;
+	margin-top: var(--iotsharp-space-16);
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(248, 250, 252, 0.9);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 }
 
 .drawer-sample__label {
-	margin-bottom: 8px;
+	margin-bottom: var(--iotsharp-space-8);
 	color: #2563eb;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
@@ -226,11 +226,11 @@ const submitPanel = async () => {
 
 .drawer-sample pre {
 	margin: 0;
-	padding: 12px;
-	border-radius: 14px;
+	padding: var(--iotsharp-space-12);
+	border-radius: var(--iotsharp-radius-panel);
 	background: #0f172a;
 	color: #cbd5e1;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.7;
 	white-space: pre-wrap;
 	word-break: break-word;
@@ -239,13 +239,13 @@ const submitPanel = async () => {
 .drawer-actions {
 	display: flex;
 	justify-content: flex-end;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .drawer-actions :deep(.el-button) {
-	min-width: 108px;
-	height: 42px;
-	border-radius: 14px;
+	min-width: var(--iotsharp-size-rule-field);
+	height: var(--iotsharp-size-42);
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 @media (max-width: 1080px) {
@@ -256,8 +256,8 @@ const submitPanel = async () => {
 
 @media (max-width: 767px) {
 	.drawer-card {
-		padding: 16px;
-		border-radius: 20px;
+		padding: var(--iotsharp-panel-padding);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.drawer-actions {

@@ -1,5 +1,5 @@
 <template>
-	<el-popover v-model:visible="isOpen" placement="bottom-end" :width="408" trigger="click" popper-class="iotsharp-theme-popover">
+	<el-popover v-model:visible="isOpen" placement="bottom-end" width="var(--iotsharp-picker-width)" trigger="click" popper-class="iotsharp-theme-popover">
 		<template #reference>
 			<button class="theme-picker__trigger" type="button" :aria-expanded="isOpen" :aria-label="labels.title" :title="labels.title">
 				<span class="theme-picker__swatch" :style="swatchStyle(currentTheme)" aria-hidden="true"></span>
@@ -71,16 +71,16 @@ const selectTheme = (id: string) => {
 <style scoped lang="scss">
 .theme-picker__trigger {
 	display: inline-flex;
-	height: 36px;
+	height: var(--iotsharp-tool);
 	align-items: center;
-	gap: 8px;
-	padding: 0 10px;
+	gap: var(--iotsharp-gap-compact);
+	padding: 0 var(--iotsharp-space-10);
 	border: 1px solid rgba(var(--iotsharp-accent-rgb), 0.2);
-	border-radius: 6px;
+	border-radius: var(--iotsharp-radius-control);
 	background: var(--iotsharp-surface-soft);
 	color: var(--iotsharp-ink);
 	font: inherit;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	font-weight: 600;
 	cursor: pointer;
 	transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
@@ -95,8 +95,8 @@ const selectTheme = (id: string) => {
 
 .theme-picker__swatch {
 	display: inline-block;
-	width: 18px;
-	height: 18px;
+	width: var(--iotsharp-size-icon-md);
+	height: var(--iotsharp-size-icon-md);
 	flex: 0 0 auto;
 	border: 1px solid rgba(15, 23, 42, 0.12);
 	border-radius: 50%;
@@ -112,25 +112,25 @@ const selectTheme = (id: string) => {
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: 12px;
-	padding: 2px 4px 10px;
+	gap: var(--iotsharp-gap-content);
+	padding: var(--iotsharp-space-2) var(--iotsharp-space-4) var(--iotsharp-space-10);
 	border-bottom: 1px solid var(--iotsharp-border);
 }
 
 .theme-picker__heading strong {
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 }
 
 .theme-picker__heading span {
 	color: var(--iotsharp-text-muted);
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 }
 
 .theme-picker__grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 4px;
-	padding-top: 6px;
+	gap: var(--iotsharp-space-4);
+	padding-top: var(--iotsharp-space-6);
 }
 
 .theme-picker__grid--regions {
@@ -140,30 +140,30 @@ const selectTheme = (id: string) => {
 .theme-picker__texture {
 	display: flex;
 	align-items: center;
-	gap: 9px;
-	min-height: 38px;
-	margin-top: 6px;
-	padding-inline: 8px;
+	gap: var(--iotsharp-space-10);
+	min-height: var(--iotsharp-size-38);
+	margin-top: var(--iotsharp-space-6);
+	padding-inline: var(--iotsharp-space-8);
 	border-top: 1px solid var(--iotsharp-border);
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	cursor: pointer;
 
 	input {
-		width: 15px;
-		height: 15px;
+		width: var(--iotsharp-size-15);
+		height: var(--iotsharp-size-15);
 		accent-color: var(--iotsharp-accent);
 	}
 }
 
 .theme-picker__option {
 	display: grid;
-	grid-template-columns: 28px minmax(0, 1fr) 16px;
+	grid-template-columns: var(--iotsharp-size-28) minmax(0, 1fr) var(--iotsharp-size-icon);
 	align-items: center;
-	gap: 8px;
-	min-height: 54px;
-	padding: 6px 8px;
+	gap: var(--iotsharp-gap-compact);
+	min-height: var(--iotsharp-size-54);
+	padding: var(--iotsharp-space-6) var(--iotsharp-space-8);
 	border: 0;
-	border-radius: 6px;
+	border-radius: var(--iotsharp-radius-control);
 	background: transparent;
 	color: inherit;
 	font: inherit;
@@ -178,25 +178,25 @@ const selectTheme = (id: string) => {
 }
 
 .theme-picker__swatch--large {
-	width: 26px;
-	height: 26px;
+	width: var(--iotsharp-size-26);
+	height: var(--iotsharp-size-26);
 }
 
 .theme-picker__copy {
 	display: grid;
 	min-width: 0;
-	gap: 2px;
+	gap: var(--iotsharp-space-2);
 }
 
 .theme-picker__copy strong {
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 650;
 }
 
 .theme-picker__copy small {
 	overflow: hidden;
 	color: var(--iotsharp-text-muted);
-	font-size: 10px;
+	font-size: var(--iotsharp-font-label);
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -205,13 +205,13 @@ const selectTheme = (id: string) => {
 	color: var(--iotsharp-accent);
 }
 
-@media (max-width: 600px) {
+@media (max-width: 767px) {
 	.theme-picker__trigger > span:last-child {
 		display: none;
 	}
 
 	.theme-picker__trigger {
-		width: 36px;
+		width: var(--iotsharp-tool);
 		justify-content: center;
 		padding: 0;
 	}

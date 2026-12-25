@@ -216,7 +216,7 @@ export default defineComponent({
 
 <style scoped lang="scss">
 .layout-columns-aside {
-	width: 70px;
+	width: var(--iotsharp-size-tile);
 	height: 100%;
 	background: var(--next-bg-columnsMenuBar);
 	ul {
@@ -224,7 +224,7 @@ export default defineComponent({
 		li {
 			color: var(--next-bg-columnsMenuBarColor);
 			width: 100%;
-			height: 50px;
+			height: var(--iotsharp-size-50);
 			text-align: center;
 			display: flex;
 			cursor: pointer;
@@ -233,22 +233,22 @@ export default defineComponent({
 			.columns-vertical {
 				margin: auto;
 				.columns-vertical-title {
-					padding-top: 1px;
+					padding-top: var(--iotsharp-space-2);
 				}
 			}
 			.columns-horizontal {
 				display: flex;
-				height: 50px;
+				height: var(--iotsharp-size-50);
 				width: 100%;
 				align-items: center;
-				padding: 0 5px;
+				padding: 0 var(--iotsharp-space-6);
 				i {
-					margin-right: 3px;
+					margin-right: var(--iotsharp-space-4);
 				}
 				a {
 					display: flex;
 					.columns-horizontal-title {
-						padding-top: 1px;
+						padding-top: var(--iotsharp-space-2);
 					}
 				}
 			}
@@ -273,17 +273,17 @@ export default defineComponent({
 			position: absolute;
 			left: 50%;
 			top: 2px;
-			height: 44px;
-			width: 65px;
+			height: var(--iotsharp-touch);
+			width: var(--iotsharp-size-layout-tab);
 			transform: translateX(-50%);
 			z-index: 0;
 			transition: 0.3s ease-in-out;
-			border-radius: 5px;
+			border-radius: var(--iotsharp-radius-control);
 		}
 		.columns-card {
 			@extend .columns-round;
 			top: 0;
-			height: 50px;
+			height: var(--iotsharp-size-50);
 			width: 100%;
 			border-radius: 0;
 		}

@@ -69,6 +69,6 @@ const propformclose = () => {
 
 <style scoped lang="scss">
 .z-crud {
-  min-height: var(--device-detail-pane-height, calc(100vh - 160px));
+  min-height: var(--device-detail-pane-height, calc(100vh - var(--iotsharp-size-detail-offset)));
 }
 </style>

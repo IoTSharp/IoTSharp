@@ -68,7 +68,7 @@ onMounted(async () => {
 <style lang="scss">
 
 .z-object-detail {
-  padding: 6px;
+  padding: var(--iotsharp-space-6);
   display: flex;
   flex-wrap: wrap;
 
@@ -76,20 +76,20 @@ onMounted(async () => {
     width: 100%;
     display: flex;
     align-items: center;
-    padding: 6px 10px;
+    padding: var(--iotsharp-space-6) var(--iotsharp-space-10);
   }
 
   .z-key {
-    padding-right: 10px;
+    padding-right: var(--iotsharp-space-10);
     flex-shrink: 0;
-    width: 100px;
+    width: var(--iotsharp-size-thumbnail);
     text-align: right;
     color: var(--el-color-info-dark-2)
   }
 
   .z-value {
     display: inline-flex;
-    padding: 0 4px;
+    padding: 0 var(--iotsharp-space-4);
     flex-shrink: 0;
     word-wrap: break-word;
     flex-wrap: wrap;

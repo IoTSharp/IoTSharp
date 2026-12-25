@@ -83,13 +83,12 @@
     position: fixed;
   
     .el-dropdown-menu__item {
-      font-size: 12px !important;
+      font-size: var(--iotsharp-font-label) !important;
       white-space: nowrap;
   
       i {
-        font-size: 12px !important;
+        font-size: var(--iotsharp-font-label) !important;
       }
     }
   }
   </style>
-    

@@ -92,14 +92,16 @@ async function submit() {
 <style scoped>
 .tenant-application {
 	display: grid;
-	place-items: center;
-	min-height: 100dvh;
-	padding: 24px 16px;
+	justify-items: center;
+	height: 100%;
+	overflow-y: auto;
+	align-items: safe center;
+	padding: var(--iotsharp-space-24) var(--iotsharp-space-16);
 	background: var(--iotsharp-quiet-gradient);
 }
 .tenant-application__card {
-	width: min(100%, 480px);
-	padding: clamp(22px, 5vw, 36px);
+	width: min(100%, var(--iotsharp-size-form));
+	padding: var(--iotsharp-fluid-signup-pad);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-surface);
@@ -110,25 +112,37 @@ header, .tenant-application__code {
 	align-items: center;
 	justify-content: space-between;
 	width: 100%;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 header a {
 	color: var(--iotsharp-accent);
 	text-decoration: none;
 }
 h1 {
-	margin: 24px 0 8px;
+	margin: var(--iotsharp-space-24) 0 var(--iotsharp-space-8);
 	color: var(--iotsharp-ink);
-	font-size: 26px;
+	font-size: var(--iotsharp-font-headline);
 }
 p {
-	margin: 0 0 22px;
+	margin: 0 0 var(--iotsharp-space-24);
 	color: var(--iotsharp-text-muted);
 	line-height: 1.6;
 }
 .tenant-application__submit {
 	width: 100%;
-	min-height: 40px;
-	margin-top: 4px;
+	min-height: var(--iotsharp-control-lg);
+	margin-top: var(--iotsharp-space-4);
+}
+
+.tenant-application__card :deep(.el-form-item) {
+	display: flex !important;
+	flex-direction: column;
+	margin-bottom: var(--iotsharp-space-20);
+}
+.tenant-application__card :deep(.el-input__wrapper),
+.tenant-application__card :deep(.el-button) { min-height: var(--iotsharp-form-height); }
+.tenant-application__code :deep(.el-input) { min-width: 0; }
+@media (max-width: 376px) {
+	.tenant-application__code { flex-wrap: wrap; }
 }
 </style>

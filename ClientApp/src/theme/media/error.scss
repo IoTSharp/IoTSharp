@@ -18,7 +18,7 @@
 			margin: auto !important;
 		}
 		.right img {
-			max-width: 450px !important;
+			max-width: var(--iotsharp-size-error-image) !important;
 			@extend .left-item;
 		}
 	}
@@ -29,7 +29,7 @@
 @media screen and (min-width: $sm) and (max-width: $md) {
 	.error {
 		.error-flex {
-			padding-left: 30px !important;
+			padding-left: var(--iotsharp-space-32) !important;
 		}
 	}
 }
@@ -39,7 +39,7 @@
 @media screen and (max-width: $lg) {
 	.error {
 		.error-flex {
-			padding: 0 30px;
+			padding: 0 var(--iotsharp-space-32);
 		}
 	}
 }

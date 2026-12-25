@@ -1,7 +1,7 @@
 <template>
 
   <div :class="{ mncfullscreen: isfullscreen,mnc:!isfullscreen }">
-    <div ref="container" :style="{ height: props.height, width: props.width ,minHeight:'300px'}">
+    <div ref="container" :style="{ height: props.height, width: props.width ,minHeight:'var(--iotsharp-size-field-max)'}">
       <el-icon style="position:absolute; z-index:999; top: 40px; right: 30px; cursor: pointer; " color="#c6e2ff" @click="toggle" >
         <FullScreen />
       </el-icon>
@@ -122,7 +122,7 @@ const editorInit = async () => {
 <style scoped lang="scss">
 .mncfullscreen {
   position: fixed;
-  width: 100%; height: 100%;    padding: 5px;
+  width: 100%; height: 100%;    padding: var(--iotsharp-space-6);
   top: 0;
   left: 0; z-index: 999;
 }

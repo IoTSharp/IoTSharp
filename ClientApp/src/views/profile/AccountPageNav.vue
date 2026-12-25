@@ -29,19 +29,19 @@ const settingsRole = computed(integrationSettingsRole);
 .account-nav {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 8px;
-	margin-bottom: 8px;
+	gap: var(--iotsharp-gap-compact);
+	margin-bottom: var(--iotsharp-space-8);
 	border-bottom: 1px solid var(--iotsharp-border, #dfe7e4);
 }
 
 .account-nav__link {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	padding: 7px 10px;
+	gap: var(--iotsharp-gap-compact);
+	padding: var(--iotsharp-space-8) var(--iotsharp-space-10);
 	border-bottom: 2px solid transparent;
 	color: var(--iotsharp-text-soft, #52635f);
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 	font-weight: 550;
 	text-decoration: none;
 

@@ -31,7 +31,7 @@ defineProps(['icon','title'])
   .title {
     align-items: center;
     display: flex;
-    font-size: 16px;
+    font-size: var(--iotsharp-font-title);
     font-weight: bold;
     .icon {
       scale:1.4;
@@ -42,9 +42,9 @@ defineProps(['icon','title'])
   }
 
   width: 100%;
-  border-radius: 4px;
+  border-radius: var(--iotsharp-radius-small);
   transition: all ease 0.3s;
-  padding: 20px;
+  padding: var(--iotsharp-space-20);
   overflow: hidden;
   background: var(--el-color-white);
   color: var(--el-text-color-primary);
@@ -54,18 +54,18 @@ defineProps(['icon','title'])
     transition: all ease 0.3s;
   }
   &-icon {
-    width: 70px;
-    height: 70px;
-    border-radius: 8px;
+    width: var(--iotsharp-size-tile);
+    height: var(--iotsharp-size-tile);
+    border-radius: var(--iotsharp-radius-panel);
     flex-shrink: 1;
     i {
       color: var(--el-text-color-placeholder);
     }
   }
   &-title {
-    font-size: 15px;
+    font-size: var(--iotsharp-font-title);
     font-weight: bold;
-    height: 30px;
+    height: var(--iotsharp-size-30);
   }
 }
 </style>

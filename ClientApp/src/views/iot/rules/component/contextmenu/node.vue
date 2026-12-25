@@ -187,10 +187,10 @@ defineExpose({
 	z-index: 2190;
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
-	width: min(312px, calc(100vw - 24px));
-	padding: 16px;
-	border-radius: 24px;
+	gap: var(--iotsharp-gap-content);
+	width: min(var(--iotsharp-size-context-menu), calc(100vw - var(--iotsharp-size-icon-xl)));
+	padding: var(--iotsharp-panel-padding);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(191, 219, 254, 0.92);
 	background:
 		radial-gradient(circle at top right, rgba(59, 130, 246, 0.16), transparent 34%),
@@ -204,7 +204,7 @@ defineExpose({
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 12px;
+	gap: var(--iotsharp-gap-content);
 }
 
 .custom-contextmenu__copy {
@@ -217,25 +217,25 @@ defineExpose({
 
 	strong {
 		color: #123b6d;
-		font-size: 16px;
+		font-size: var(--iotsharp-font-title);
 		font-weight: 700;
 		line-height: 1.4;
 		word-break: break-word;
 	}
 
 	small {
-		margin-top: 6px;
+		margin-top: var(--iotsharp-space-6);
 		color: #64748b;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		line-height: 1.6;
 	}
 }
 
 .custom-contextmenu__eyebrow {
 	display: inline-flex;
-	margin-bottom: 8px;
+	margin-bottom: var(--iotsharp-space-8);
 	color: #2563eb;
-	font-size: 11px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.14em;
 	text-transform: uppercase;
@@ -245,14 +245,14 @@ defineExpose({
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	min-width: 52px;
-	height: 30px;
-	padding: 0 12px;
-	border-radius: 999px;
+	min-width: var(--iotsharp-size-52);
+	height: var(--iotsharp-size-30);
+	padding: 0 var(--iotsharp-space-12);
+	border-radius: var(--iotsharp-radius-pill);
 	border: 1px solid rgba(191, 219, 254, 0.9);
 	background: rgba(255, 255, 255, 0.76);
 	color: #2563eb;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	white-space: nowrap;
 }
@@ -260,12 +260,12 @@ defineExpose({
 .custom-contextmenu__meta {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .custom-contextmenu__meta-item {
-	padding: 12px 14px;
-	border-radius: 18px;
+	padding: var(--iotsharp-space-12) var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background: rgba(255, 255, 255, 0.84);
 
@@ -276,13 +276,13 @@ defineExpose({
 
 	span {
 		color: #64748b;
-		font-size: 11px;
+		font-size: var(--iotsharp-font-label);
 	}
 
 	strong {
-		margin-top: 6px;
+		margin-top: var(--iotsharp-space-6);
 		color: #0f172a;
-		font-size: 12px;
+		font-size: var(--iotsharp-font-label);
 		line-height: 1.6;
 		word-break: break-all;
 	}
@@ -291,11 +291,11 @@ defineExpose({
 .custom-contextmenu__action {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: var(--iotsharp-gap-content);
 	width: 100%;
-	padding: 14px;
+	padding: var(--iotsharp-panel-padding);
 	border: 1px solid rgba(191, 219, 254, 0.82);
-	border-radius: 18px;
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(255, 255, 255, 0.84);
 	color: inherit;
 	cursor: pointer;
@@ -319,9 +319,9 @@ defineExpose({
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 40px;
-	height: 40px;
-	border-radius: 14px;
+	width: var(--iotsharp-control-lg);
+	height: var(--iotsharp-control-lg);
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(219, 234, 254, 0.82);
 	color: #2563eb;
 	flex-shrink: 0;
@@ -341,22 +341,22 @@ defineExpose({
 
 .custom-contextmenu__action-copy strong {
 	color: #123b6d;
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 	font-weight: 700;
 }
 
 .custom-contextmenu__action-copy small {
-	margin-top: 4px;
+	margin-top: var(--iotsharp-space-4);
 	color: #64748b;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.5;
 	text-align: left;
 }
 
 @media (max-width: 767px) {
 	.custom-contextmenu {
-		padding: 14px;
-		border-radius: 20px;
+		padding: var(--iotsharp-panel-padding);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.custom-contextmenu__meta {

@@ -455,19 +455,19 @@ defineExpose({
 }
 
 :deep(.Product-form-drawer .el-drawer__body) {
-	padding: 18px;
+	padding: var(--iotsharp-space-20);
 	background: linear-gradient(180deg, #f8fbff 0%, #f3f7fc 100%);
 }
 
 .Product-form__grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 18px;
+	gap: var(--iotsharp-space-20);
 }
 
 .form-card {
-	padding: 22px;
-	border-radius: 24px;
+	padding: var(--iotsharp-space-24);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background:
 		radial-gradient(circle at top right, rgba(59, 130, 246, 0.08), transparent 32%),
@@ -483,20 +483,20 @@ defineExpose({
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 16px;
-	margin-bottom: 16px;
+	gap: var(--iotsharp-space-16);
+	margin-bottom: var(--iotsharp-space-16);
 
 	h3 {
-		margin: 0 0 8px;
+		margin: 0 0 var(--iotsharp-space-8);
 		color: #123b6d;
-		font-size: 20px;
+		font-size: var(--iotsharp-font-metric);
 		letter-spacing: -0.04em;
 	}
 
 	p {
 		margin: 0;
 		color: #64748b;
-		font-size: 13px;
+		font-size: var(--iotsharp-font-compact);
 		line-height: 1.75;
 	}
 }
@@ -504,50 +504,50 @@ defineExpose({
 .form-card__badge {
 	display: inline-flex;
 	align-items: center;
-	height: 34px;
-	padding: 0 12px;
-	border-radius: 999px;
+	height: var(--iotsharp-size-34);
+	padding: 0 var(--iotsharp-space-12);
+	border-radius: var(--iotsharp-radius-pill);
 	border: 1px solid rgba(191, 219, 254, 0.9);
 	background: rgba(219, 234, 254, 0.78);
 	color: #2563eb;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	white-space: nowrap;
 }
 
 .gateway-config,
 .gateway-placeholder {
-	padding: 18px;
-	border-radius: 20px;
+	padding: var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.92);
 	background: rgba(255, 255, 255, 0.78);
 }
 
 .gateway-config--compact {
-	max-width: 560px;
+	max-width: var(--iotsharp-size-dialog);
 }
 
 .gateway-placeholder strong {
 	display: block;
 	color: #123b6d;
-	font-size: 18px;
+	font-size: var(--iotsharp-font-subtitle);
 }
 
 .gateway-placeholder p {
-	margin: 10px 0 0;
+	margin: var(--iotsharp-space-10) 0 0;
 	color: #64748b;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	line-height: 1.8;
 }
 
 .Product-form :deep(.el-form-item) {
-	margin-bottom: 18px;
+	margin-bottom: var(--iotsharp-space-20);
 }
 
 .Product-form :deep(.el-input__wrapper),
 .Product-form :deep(.el-textarea__inner),
 .Product-form :deep(.el-select__wrapper) {
-	border-radius: 16px;
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 .Product-form :deep(.el-input-number) {
@@ -570,12 +570,12 @@ defineExpose({
 	}
 
 	:deep(.Product-form-drawer .el-drawer__body) {
-		padding: 12px;
+		padding: var(--iotsharp-space-12);
 	}
 
 	.form-card {
-		padding: 16px;
-		border-radius: 20px;
+		padding: var(--iotsharp-panel-padding);
+		border-radius: var(--iotsharp-radius-panel);
 	}
 
 	.form-card__header {

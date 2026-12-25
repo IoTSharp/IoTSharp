@@ -236,7 +236,7 @@ onMounted(() => {
 	width: 100%;
 	height: 100%;
 	min-height: 100%;
-	padding: 24px;
+	padding: var(--iotsharp-space-24);
 	background:
 		radial-gradient(circle at top left, rgba(96, 165, 250, 0.16), transparent 28%),
 		radial-gradient(circle at bottom right, rgba(14, 165, 233, 0.18), transparent 28%),
@@ -265,10 +265,10 @@ onMounted(() => {
 	position: relative;
 	z-index: 1;
 	display: grid;
-	grid-template-columns: 1.08fr minmax(420px, 500px);
-	width: min(1260px, 100%);
-	min-height: calc(100% - 48px);
-	border-radius: 34px;
+	grid-template-columns: minmax(0, 1.08fr) minmax(var(--iotsharp-size-diagram-lg), var(--iotsharp-size-setup-panel));
+	width: min(var(--iotsharp-size-setup), 100%);
+	min-height: calc(100% - var(--iotsharp-size-row-lg));
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(255, 255, 255, 0.72);
 	background: rgba(255, 255, 255, 0.42);
 	box-shadow: 0 30px 80px rgba(15, 23, 42, 0.12);
@@ -280,43 +280,43 @@ onMounted(() => {
 	display: flex;
 	flex-direction: column;
     justify-content: flex-start;
-	gap: 24px;
-	padding: 36px 40px;
-	background: rgba(255, 255, 255, 0.95);
+	gap: var(--iotsharp-space-24);
+	padding: var(--iotsharp-space-36) var(--iotsharp-space-40);
+	background: var(--iotsharp-surface);
 }
 
 .installer-panel__eyebrow {
-	margin-bottom: 12px;
+	margin-bottom: var(--iotsharp-space-12);
 	color: #2563eb;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.18em;
 	text-transform: uppercase;
 }
 
 .installer-panel__header h2 {
-	margin: 0 0 12px;
+	margin: 0 0 var(--iotsharp-space-12);
 	color: #123b6d;
-	font-size: 32px;
+	font-size: var(--iotsharp-font-display);
 	letter-spacing: -0.04em;
 }
 
 .installer-panel__header p {
 	margin: 0;
 	color: #64748b;
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 	line-height: 1.85;
 }
 
 .installer-panel__steps {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 12px;
+	gap: var(--iotsharp-gap-content);
 }
 
 .installer-step {
-	padding: 14px 16px;
-	border-radius: 18px;
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.9);
 	background: linear-gradient(180deg, rgba(248, 251, 255, 0.96), rgba(255, 255, 255, 0.98));
 }
@@ -325,55 +325,55 @@ onMounted(() => {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 30px;
-	height: 30px;
-	border-radius: 999px;
+	width: var(--iotsharp-size-30);
+	height: var(--iotsharp-size-30);
+	border-radius: var(--iotsharp-radius-pill);
 	background: rgba(37, 99, 235, 0.08);
 	color: #2563eb;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 }
 
 .installer-step strong {
 	display: block;
-	margin-top: 12px;
+	margin-top: var(--iotsharp-space-12);
 	color: #123b6d;
-	font-size: 15px;
+	font-size: var(--iotsharp-font-title);
 	font-weight: 700;
 }
 
 .installer-step small {
 	display: block;
-	margin-top: 6px;
+	margin-top: var(--iotsharp-space-6);
 	color: #7c8da1;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	line-height: 1.6;
 }
 
 .installer-form-card,
 .installer-status {
-	padding: 22px;
-	border-radius: 26px;
+	padding: var(--iotsharp-space-24);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.9);
 	background: linear-gradient(180deg, rgba(248, 251, 255, 0.94), rgba(255, 255, 255, 0.98));
 }
 
 .installer-form-card__tip {
-	margin-bottom: 20px;
-	padding: 16px 18px;
-	border-radius: 20px;
+	margin-bottom: var(--iotsharp-space-20);
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-20);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(37, 99, 235, 0.12);
 	background: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(14, 165, 233, 0.08));
 }
 
 .installer-form-card__actions {
-	margin-top: 20px;
+	margin-top: var(--iotsharp-space-20);
 }
 
 .installer-form-card__action {
 	width: 100%;
-	height: 48px;
-	border-radius: 14px;
+	height: var(--iotsharp-size-row-lg);
+	border-radius: var(--iotsharp-radius-panel);
 	letter-spacing: 0.08em;
 	font-weight: 600;
 	box-shadow: 0 18px 32px rgba(37, 99, 235, 0.18);
@@ -382,15 +382,15 @@ onMounted(() => {
 .installer-form-card__tip-title,
 .installer-status__title {
 	color: #123b6d;
-	font-size: 15px;
+	font-size: var(--iotsharp-font-title);
 	font-weight: 700;
 }
 
 .installer-form-card__tip-text,
 .installer-status p {
-	margin-top: 6px;
+	margin-top: var(--iotsharp-space-6);
 	color: #64748b;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	line-height: 1.75;
 }
 
@@ -400,19 +400,19 @@ onMounted(() => {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 16px;
+	gap: var(--iotsharp-space-16);
 }
 
 .installer-status__badge {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	height: 34px;
-	padding: 0 14px;
-	border-radius: 999px;
+	height: var(--iotsharp-size-34);
+	padding: 0 var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-pill);
 	background: rgba(22, 163, 74, 0.08);
 	color: #15803d;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	white-space: nowrap;
 }
@@ -420,13 +420,13 @@ onMounted(() => {
 .installer-status__grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 12px;
-	margin-top: 18px;
+	gap: var(--iotsharp-gap-content);
+	margin-top: var(--iotsharp-space-20);
 }
 
 .installer-status__item {
-	padding: 16px;
-	border-radius: 18px;
+	padding: var(--iotsharp-panel-padding);
+	border-radius: var(--iotsharp-radius-panel);
 	border: 1px solid rgba(226, 232, 240, 0.9);
 	background: rgba(255, 255, 255, 0.9);
 }
@@ -434,81 +434,83 @@ onMounted(() => {
 .installer-status__item span {
 	display: block;
 	color: #64748b;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 }
 
 .installer-status__item strong {
 	display: block;
-	margin-top: 10px;
+	margin-top: var(--iotsharp-space-10);
 	color: #123b6d;
-	font-size: 18px;
+	font-size: var(--iotsharp-font-subtitle);
 	font-weight: 700;
 }
 
 .installer-status__actions {
-	margin-top: 18px;
+	margin-top: var(--iotsharp-space-20);
 	align-items: stretch;
 }
 
 .installer-status__action {
 	flex: 1;
-	height: 48px;
-	border-radius: 14px;
+	height: var(--iotsharp-size-row-lg);
+	border-radius: var(--iotsharp-radius-panel);
 	letter-spacing: 0.08em;
 	font-weight: 600;
 	box-shadow: 0 18px 32px rgba(37, 99, 235, 0.18);
 }
 
 .installer-status__link {
+	min-height: var(--iotsharp-form-height);
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	min-width: 112px;
-	padding: 0 16px;
-	border-radius: 14px;
-	border: 1px solid rgba(191, 219, 254, 0.9);
-	color: #2563eb;
+	min-width: var(--iotsharp-size-step);
+	padding: 0 var(--iotsharp-space-16);
+	border-radius: var(--iotsharp-radius-panel);
+	border: 1px solid var(--iotsharp-border-strong);
+	color: var(--iotsharp-accent);
 	text-decoration: none;
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 	font-weight: 600;
 }
 
 .installer-panel__footer {
-	padding-top: 18px;
+	padding-top: var(--iotsharp-space-20);
 	border-top: 1px solid rgba(226, 232, 240, 0.9);
 	color: #64748b;
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 }
 
 :deep(.el-form-item) {
-	margin-bottom: 16px;
+	margin-bottom: var(--iotsharp-space-16);
 }
 
 :deep(.el-form--large.el-form--label-top .el-form-item .el-form-item__label) {
-	margin-bottom: 8px !important;
+	margin-bottom: var(--iotsharp-space-8) !important;
 	color: #334155;
-	font-size: 13px;
+	font-size: var(--iotsharp-font-compact);
 	font-weight: 600;
 }
 
 :deep(.el-input__wrapper) {
-	min-height: 46px;
-	border-radius: 14px;
+	min-height: var(--iotsharp-size-46);
+	border-radius: var(--iotsharp-radius-panel);
 }
 
 :deep(.fc-form .el-button) {
 	width: 100%;
-	height: 48px;
-	border-radius: 14px;
+	height: var(--iotsharp-size-row-lg);
+	border-radius: var(--iotsharp-radius-panel);
 	letter-spacing: 0.08em;
 	font-weight: 600;
 	box-shadow: 0 18px 32px rgba(37, 99, 235, 0.18);
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1000px) {
 	.installer-shell {
-		grid-template-columns: 1fr;
-		max-width: 720px;
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto 1fr;
+		max-width: var(--iotsharp-size-editor);
 	}
 }
 
@@ -523,7 +525,7 @@ onMounted(() => {
 	}
 
 	.installer-panel {
-		padding: 24px;
+		padding: var(--iotsharp-space-24);
 	}
 
 	.installer-panel__steps,
@@ -557,21 +559,21 @@ onMounted(() => {
 
 .installer-shell {
 	border: 1px solid rgba(var(--iotsharp-accent-rgb), 0.18);
-	border-radius: 8px;
+	border-radius: var(--iotsharp-radius-panel);
 	background: rgba(255, 255, 255, 0.66);
 	box-shadow: var(--iotsharp-shadow-float);
 	backdrop-filter: blur(20px) saturate(1.15);
 }
 
 .installer-panel {
-	gap: 18px;
-	background: rgba(255, 255, 255, 0.95);
+	gap: var(--iotsharp-space-20);
+	background: var(--iotsharp-surface);
 }
 
 .installer-panel__header h2 {
-	margin-bottom: 7px;
+	margin-bottom: var(--iotsharp-space-8);
 	color: var(--iotsharp-ink);
-	font-size: 24px;
+	font-size: var(--iotsharp-font-heading);
 	letter-spacing: 0;
 }
 
@@ -591,7 +593,7 @@ onMounted(() => {
 }
 
 .installer-form-card__tip {
-	padding: 10px 12px;
+	padding: var(--iotsharp-space-10) var(--iotsharp-space-12);
 	border-color: rgba(var(--iotsharp-accent-rgb), 0.16);
 	border-radius: var(--iotsharp-radius-control);
 	background: var(--iotsharp-selection);
@@ -620,11 +622,17 @@ onMounted(() => {
 .installer-form-card__action,
 .installer-status__action,
 :deep(.fc-form .el-button) {
-	height: 42px;
+	min-height: var(--iotsharp-form-height);
 	box-shadow: 0 9px 20px rgba(var(--iotsharp-accent-rgb), 0.18);
 }
 
 .installer-panel__footer {
 	border-color: var(--iotsharp-border);
+}
+
+@media (max-width: 767px) {
+	.installer-panel { padding: var(--iotsharp-panel-padding); gap: var(--iotsharp-gap-content); }
+	.installer-shell { border: 0; border-radius: 0; }
+	.installer-status__item { padding: var(--iotsharp-gap-compact); }
 }
 </style>

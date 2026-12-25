@@ -5,10 +5,10 @@
 @media screen and (max-width: $sm) {
 	.personal-info {
 		padding-left: 0 !important;
-		margin-top: 15px;
+		margin-top: var(--iotsharp-space-16);
 	}
 	.personal-recommend-col {
-		margin-bottom: 15px;
+		margin-bottom: var(--iotsharp-space-16);
 		&:last-of-type {
 			margin-bottom: 0;
 		}

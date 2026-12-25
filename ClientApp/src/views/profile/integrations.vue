@@ -239,27 +239,27 @@ onBeforeUnmount(reset);
 
 <style scoped lang="scss">
 .settings-page {
-	width: min(100%, 1180px);
+	width: min(100%, var(--iotsharp-size-profile));
 	margin: 0 auto;
 	color: var(--iotsharp-text);
-	h1, h2, h3 { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 0; line-height: 1.4; }
-	h1 { font-size: 22px; }
-	h1 span, p { font-size: 14px; font-weight: 400; color: var(--iotsharp-text-soft); }
-	h2, summary { font-size: 16px; font-weight: 650; }
-	h3 { font-size: 15px; }
-	p { margin: 5px 0 0; line-height: 1.6; }
+	h1, h2, h3 { display: flex; gap: var(--iotsharp-space-10); flex-wrap: wrap; align-items: center; margin: 0; line-height: 1.4; }
+	h1 { font-size: var(--iotsharp-font-heading); }
+	h1 span, p { font-size: var(--iotsharp-font-body); font-weight: 400; color: var(--iotsharp-text-soft); }
+	h2, summary { font-size: var(--iotsharp-font-title); font-weight: 650; }
+	h3 { font-size: var(--iotsharp-font-title); }
+	p { margin: var(--iotsharp-space-6) 0 0; line-height: 1.6; }
 	summary { cursor: pointer; }
-	summary + p { margin-top: 12px; }
-	dd, pre { margin: 6px 0 12px; padding: 10px; border-radius: 6px; background: var(--iotsharp-surface-soft); }
+	summary + p { margin-top: var(--iotsharp-space-12); }
+	dd, pre { margin: var(--iotsharp-space-6) 0 var(--iotsharp-space-12); padding: var(--iotsharp-space-10); border-radius: var(--iotsharp-radius-control); background: var(--iotsharp-surface-soft); }
 	pre { white-space: pre-wrap; }
 	dd code { user-select: all; }
-	label { display: block; margin-bottom: 6px; }
+	label { display: block; margin-bottom: var(--iotsharp-space-6); }
 	overflow-wrap: anywhere;
 }
 
 .panel, .state {
-	padding: clamp(12px, 1.5vw, 18px);
-	margin: 12px 0;
+	padding: var(--iotsharp-fluid-profile-pad);
+	margin: var(--iotsharp-space-12) 0;
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-panel);
 	background: var(--iotsharp-surface);
@@ -271,23 +271,27 @@ onBeforeUnmount(reset);
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: var(--iotsharp-gap-content);
 }
 .application {
-	margin-top: 12px;
-	padding-top: 12px;
+	margin-top: var(--iotsharp-space-12);
+	padding-top: var(--iotsharp-space-12);
 	border-top: 1px solid var(--iotsharp-border);
 }
 .table-wrap { overflow-x: auto; }
 table {
 	width: 100%;
-	margin-top: 12px;
+	margin-top: var(--iotsharp-space-12);
 	border-collapse: collapse;
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 	text-align: start;
-	th, td { text-align: start; vertical-align: top; padding: 10px 12px 10px 0; border-top: 1px solid var(--iotsharp-border); }
+	th, td { text-align: start; vertical-align: top; padding: var(--iotsharp-space-10) var(--iotsharp-space-12) var(--iotsharp-space-10) 0; border-top: 1px solid var(--iotsharp-border); }
 	th { color: var(--iotsharp-text-soft); }
 	td:first-child, td:nth-child(2) { white-space: nowrap; }
-	code { display: block; min-width: 12em; }
+	code { display: block; min-width: var(--iotsharp-code-min); }
+}
+
+@media (max-width: 767px) {
+	.settings-page :deep(.el-button) { min-height: var(--iotsharp-touch); }
 }
 </style>

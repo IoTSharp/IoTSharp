@@ -385,17 +385,17 @@ const deleteProductRow = async (row: TableDataRow) => {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 8px;
+	gap: var(--iotsharp-gap-compact);
 }
 
 .product-page__filters .el-input {
-	max-width: 320px;
+	max-width: var(--iotsharp-size-panel-sm);
 }
 
 .product-page__name-cell {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: var(--iotsharp-space-10);
 }
 
 .product-page__name-cell strong {

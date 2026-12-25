@@ -164,7 +164,7 @@
 							:max="9999"
 							@change="setLocalThemeConfig"
 							size="default"
-							style="width: 90px"
+							style="width: var(--iotsharp-size-90)"
 						>
 						</el-input-number>
 					</div>
@@ -260,7 +260,7 @@
 				<div class="layout-breadcrumb-seting-bar-flex mt14">
 					<div class="layout-breadcrumb-seting-bar-flex-label">{{ $t('message.layout.fourWartermarkText') }}</div>
 					<div class="layout-breadcrumb-seting-bar-flex-value">
-						<el-input v-model="getThemeConfig.wartermarkText" size="default" style="width: 90px" @input="onWartermarkTextInput($event)"></el-input>
+						<el-input v-model="getThemeConfig.wartermarkText" size="default" style="width: var(--iotsharp-size-90)" @input="onWartermarkTextInput($event)"></el-input>
 					</div>
 				</div>
 
@@ -269,7 +269,7 @@
 				<div class="layout-breadcrumb-seting-bar-flex mt15">
 					<div class="layout-breadcrumb-seting-bar-flex-label">{{ $t('message.layout.fiveTagsStyle') }}</div>
 					<div class="layout-breadcrumb-seting-bar-flex-value">
-						<el-select v-model="getThemeConfig.tagsStyle" placeholder="请选择" size="default" style="width: 90px" @change="setLocalThemeConfig">
+						<el-select v-model="getThemeConfig.tagsStyle" placeholder="请选择" size="default" style="width: var(--iotsharp-size-90)" @change="setLocalThemeConfig">
 							<el-option label="风格1" value="tags-style-one"></el-option>
 							<el-option label="风格4" value="tags-style-four"></el-option>
 							<el-option label="风格5" value="tags-style-five"></el-option>
@@ -279,7 +279,7 @@
 				<div class="layout-breadcrumb-seting-bar-flex mt15">
 					<div class="layout-breadcrumb-seting-bar-flex-label">{{ $t('message.layout.fiveAnimation') }}</div>
 					<div class="layout-breadcrumb-seting-bar-flex-value">
-						<el-select v-model="getThemeConfig.animation" placeholder="请选择" size="default" style="width: 90px" @change="setLocalThemeConfig">
+						<el-select v-model="getThemeConfig.animation" placeholder="请选择" size="default" style="width: var(--iotsharp-size-90)" @change="setLocalThemeConfig">
 							<el-option label="slide-right" value="slide-right"></el-option>
 							<el-option label="slide-left" value="slide-left"></el-option>
 							<el-option label="opacitys" value="opacitys"></el-option>
@@ -293,7 +293,7 @@
 							v-model="getThemeConfig.columnsAsideStyle"
 							placeholder="请选择"
 							size="default"
-							style="width: 90px"
+							style="width: var(--iotsharp-size-90)"
 							:disabled="getThemeConfig.layout !== 'columns' ? true : false"
 							@change="setLocalThemeConfig"
 						>
@@ -309,7 +309,7 @@
 							v-model="getThemeConfig.columnsAsideLayout"
 							placeholder="请选择"
 							size="default"
-							style="width: 90px"
+							style="width: var(--iotsharp-size-90)"
 							:disabled="getThemeConfig.layout !== 'columns' ? true : false"
 							@change="setLocalThemeConfig"
 						>
@@ -325,9 +325,9 @@
 					<!-- defaults 布局 -->
 					<div class="layout-drawer-content-item" @click="onSetLayout('defaults')">
 						<section class="el-container el-circular" :class="{ 'drawer-layout-active': getThemeConfig.layout === 'defaults' }">
-							<aside class="el-aside" style="width: 20px"></aside>
+							<aside class="el-aside" style="width: var(--iotsharp-size-icon-lg)"></aside>
 							<section class="el-container is-vertical">
-								<header class="el-header" style="height: 10px"></header>
+								<header class="el-header" style="height: var(--iotsharp-size-badge)"></header>
 								<main class="el-main"></main>
 							</section>
 						</section>
@@ -340,9 +340,9 @@
 					<!-- classic 布局 -->
 					<div class="layout-drawer-content-item" @click="onSetLayout('classic')">
 						<section class="el-container is-vertical el-circular" :class="{ 'drawer-layout-active': getThemeConfig.layout === 'classic' }">
-							<header class="el-header" style="height: 10px"></header>
+							<header class="el-header" style="height: var(--iotsharp-size-badge)"></header>
 							<section class="el-container">
-								<aside class="el-aside" style="width: 20px"></aside>
+								<aside class="el-aside" style="width: var(--iotsharp-size-icon-lg)"></aside>
 								<section class="el-container is-vertical">
 									<main class="el-main"></main>
 								</section>
@@ -357,7 +357,7 @@
 					<!-- transverse 布局 -->
 					<div class="layout-drawer-content-item" @click="onSetLayout('transverse')">
 						<section class="el-container is-vertical el-circular" :class="{ 'drawer-layout-active': getThemeConfig.layout === 'transverse' }">
-							<header class="el-header" style="height: 10px"></header>
+							<header class="el-header" style="height: var(--iotsharp-size-badge)"></header>
 							<section class="el-container">
 								<section class="el-container is-vertical">
 									<main class="el-main"></main>
@@ -373,10 +373,10 @@
 					<!-- columns 布局 -->
 					<div class="layout-drawer-content-item" @click="onSetLayout('columns')">
 						<section class="el-container el-circular" :class="{ 'drawer-layout-active': getThemeConfig.layout === 'columns' }">
-							<aside class="el-aside-dark" style="width: 10px"></aside>
-							<aside class="el-aside" style="width: 20px"></aside>
+							<aside class="el-aside-dark" style="width: var(--iotsharp-size-badge)"></aside>
+							<aside class="el-aside" style="width: var(--iotsharp-size-icon-lg)"></aside>
 							<section class="el-container is-vertical">
-								<header class="el-header" style="height: 10px"></header>
+								<header class="el-header" style="height: var(--iotsharp-size-badge)"></header>
 								<main class="el-main"></main>
 							</section>
 						</section>
@@ -677,15 +677,15 @@ export default defineComponent({
 
 <style scoped lang="scss">
 .layout-breadcrumb-seting-bar {
-	height: calc(100vh - 50px);
-	padding: 0 15px;
+	height: calc(100vh - var(--iotsharp-size-50));
+	padding: 0 var(--iotsharp-space-16);
 	:deep(.el-scrollbar__view) {
 		overflow-x: hidden !important;
 	}
 	.layout-breadcrumb-seting-bar-flex {
 		display: flex;
 		align-items: center;
-		margin-bottom: 5px;
+		margin-bottom: var(--iotsharp-space-6);
 		&-label {
 			flex: 1;
 			color: var(--el-text-color-primary);
@@ -696,14 +696,14 @@ export default defineComponent({
 		display: flex;
 		flex-wrap: wrap;
 		align-content: flex-start;
-		margin: 0 -5px;
+		margin: 0 calc(-1 * var(--iotsharp-space-6));
 		.layout-drawer-content-item {
 			width: 50%;
-			height: 70px;
+			height: var(--iotsharp-size-tile);
 			cursor: pointer;
 			border: 1px solid transparent;
 			position: relative;
-			padding: 5px;
+			padding: var(--iotsharp-space-6);
 			.el-container {
 				height: 100%;
 				.el-aside-dark {
@@ -720,7 +720,7 @@ export default defineComponent({
 				}
 			}
 			.el-circular {
-				border-radius: 2px;
+				border-radius: var(--iotsharp-radius-detail);
 				overflow: hidden;
 				border: 1px solid transparent;
 				transition: all 0.3s ease-in-out;
@@ -739,11 +739,11 @@ export default defineComponent({
 				border: 1px solid;
 				border-color: var(--el-color-primary-light-5);
 				border-radius: 100%;
-				padding: 4px;
+				padding: var(--iotsharp-space-4);
 				.layout-tips-box {
 					transition: inherit;
-					width: 30px;
-					height: 30px;
+					width: var(--iotsharp-size-30);
+					height: var(--iotsharp-size-30);
 					z-index: 9;
 					border: 1px solid;
 					border-color: var(--el-color-primary-light-5);
@@ -752,7 +752,7 @@ export default defineComponent({
 						transition: inherit;
 						position: relative;
 						top: 5px;
-						font-size: 12px;
+						font-size: var(--iotsharp-font-label);
 						line-height: 1;
 						letter-spacing: 2px;
 						white-space: nowrap;
@@ -761,9 +761,9 @@ export default defineComponent({
 						transform: rotate(30deg);
 						left: -1px;
 						background-color: var(--next-color-seting-main);
-						width: 32px;
-						height: 17px;
-						line-height: 17px;
+						width: var(--iotsharp-control-md);
+						height: var(--iotsharp-size-17);
+						line-height: var(--iotsharp-size-17);
 					}
 				}
 			}
@@ -802,14 +802,14 @@ export default defineComponent({
 		}
 	}
 	.copy-config {
-		margin: 10px 0;
+		margin: var(--iotsharp-space-10) 0;
 		.copy-config-btn {
 			width: 100%;
-			margin-top: 15px;
+			margin-top: var(--iotsharp-space-16);
 		}
 		.copy-config-btn-reset {
 			width: 100%;
-			margin: 10px 0 0;
+			margin: var(--iotsharp-space-10) 0 0;
 		}
 	}
 }

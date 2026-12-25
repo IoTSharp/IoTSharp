@@ -95,7 +95,7 @@ onMounted(() => {
 		}
 		.upgrade-title {
 			text-align: center;
-			height: 130px;
+			height: var(--iotsharp-size-compact-tile);
 			display: flex;
 			align-items: center;
 			justify-content: center;
@@ -105,7 +105,7 @@ onMounted(() => {
 				position: absolute;
 				background-color: var(--el-color-primary-light-1);
 				width: 130%;
-				height: 130px;
+				height: var(--iotsharp-size-compact-tile);
 				border-bottom-left-radius: 100%;
 				border-bottom-right-radius: 100%;
 			}
@@ -114,35 +114,35 @@ onMounted(() => {
 				position: relative;
 				.upgrade-title-warp-txt {
 					color: var(--next-color-white);
-					font-size: 22px;
+					font-size: var(--iotsharp-font-heading);
 					letter-spacing: 3px;
 				}
 				.upgrade-title-warp-version {
 					color: var(--next-color-white);
 					background-color: var(--el-color-primary-light-4);
-					font-size: 12px;
+					font-size: var(--iotsharp-font-label);
 					position: absolute;
 					display: flex;
 					top: -2px;
 					right: -50px;
-					padding: 2px 4px;
-					border-radius: 2px;
+					padding: var(--iotsharp-space-2) var(--iotsharp-space-4);
+					border-radius: var(--iotsharp-radius-detail);
 				}
 			}
 		}
 		.upgrade-content {
-			padding: 20px;
-			line-height: 22px;
+			padding: var(--iotsharp-space-20);
+			line-height: var(--iotsharp-size-22);
 			.upgrade-content-desc {
 				color: var(--el-color-info-light-5);
-				font-size: 12px;
+				font-size: var(--iotsharp-font-label);
 			}
 		}
 		.upgrade-btn {
 			border-top: 1px solid var(--el-border-color-lighter, #ebeef5);
 			display: flex;
 			justify-content: space-around;
-			padding: 15px 20px;
+			padding: var(--iotsharp-space-16) var(--iotsharp-space-20);
 			.el-button {
 				width: 100%;
 			}

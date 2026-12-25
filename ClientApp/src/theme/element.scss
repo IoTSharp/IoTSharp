@@ -8,13 +8,13 @@
 .el-button i.fa,
 .el-button--default i.iconfont,
 .el-button--default i.fa {
-	font-size: 14px !important;
+	font-size: var(--iotsharp-font-body) !important;
 	//margin-right: 5px;
 }
 .el-button--small i.iconfont,
 .el-button--small i.fa {
-	font-size: 12px !important;
-	margin-right: 5px;
+	font-size: var(--iotsharp-font-label) !important;
+	margin-right: var(--iotsharp-space-6);
 }
 
 /* Input 输入框、InputNumber 计数器
@@ -24,7 +24,7 @@
 }
 // 菜单搜索
 .el-autocomplete-suggestion__wrap {
-	max-height: 280px !important;
+	max-height: var(--iotsharp-size-drawer) !important;
 }
 
 /* Form 表单
@@ -37,11 +37,11 @@
 	// 修复行内表单最后一个 el-form-item 位置下移问题
 	&.el-form--inline {
 		.el-form-item--large.el-form-item:last-of-type {
-			margin-bottom: 22px !important;
+			margin-bottom: var(--iotsharp-space-24) !important;
 		}
 		.el-form-item--default.el-form-item:last-of-type,
 		.el-form-item--small.el-form-item:last-of-type {
-			margin-bottom: 18px !important;
+			margin-bottom: var(--iotsharp-space-20) !important;
 		}
 	}
 }
@@ -59,7 +59,7 @@
 ------------------------------- */
 .el-message {
 	min-width: unset !important;
-	padding: 15px !important;
+	padding: var(--iotsharp-space-16) !important;
 	box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.02);
 }
 
@@ -72,11 +72,11 @@
 // 默认样式修改
 .el-menu {
 	border-right: none !important;
-	width: 220px;
+	width: var(--iotsharp-nav-width);
 }
 .el-menu-item {
-	height: 56px !important;
-	line-height: 56px !important;
+	height: var(--iotsharp-size-56) !important;
+	line-height: var(--iotsharp-size-56) !important;
 	&:hover {
 		background-color: var(--next-color-menu-hover) !important;
 	}
@@ -87,7 +87,7 @@
 }
 // 修复点击左侧菜单折叠再展开时，宽度不跟随问题
 .el-menu--collapse {
-	width: 64px !important;
+	width: var(--iotsharp-size-rail) !important;
 }
 
 .el-menu--collapse {
@@ -106,7 +106,7 @@
 	.el-sub-menu__title .el-icon,
 	.el-menu-item [class*='el-icon'],
 	.el-sub-menu__title [class*='el-icon'] {
-		width: 20px;
+		width: var(--iotsharp-size-icon-lg);
 		margin: 0 !important;
 	}
 }
@@ -150,16 +150,16 @@
 // 水平菜单、横向菜单折叠背景色
 .el-popper.is-pure.is-light {
 	position: relative;
-	padding-left: 12px;
+	padding-left: var(--iotsharp-space-12);
 
 	&::before {
 		position: absolute;
 		left: 2px;
 		top: 18px;
 		bottom: 18px;
-		width: 2px;
+		width: var(--iotsharp-size-focus);
 		content: '';
-		border-radius: 999px;
+		border-radius: var(--iotsharp-radius-pill);
 		background: linear-gradient(
 			180deg,
 			rgba(56, 189, 248, 0),
@@ -178,10 +178,10 @@
 		position: absolute;
 		left: -2px;
 		top: 50%;
-		width: 12px;
-		height: 12px;
+		width: var(--iotsharp-size-icon-xs);
+		height: var(--iotsharp-size-icon-xs);
 		content: '';
-		border-radius: 3px;
+		border-radius: var(--iotsharp-radius-small);
 		background: linear-gradient(135deg, rgba(56, 189, 248, 0.88), rgba(16, 185, 129, 0.82));
 		box-shadow:
 			0 0 0 4px rgba(56, 189, 248, 0.06),
@@ -193,14 +193,14 @@
 	.el-menu--vertical {
 		position: relative;
 		overflow: hidden;
-		padding: 10px;
-		min-width: 220px;
+		padding: var(--iotsharp-space-10);
+		min-width: var(--iotsharp-size-designer-rail);
 		background:
 			linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(241, 245, 249, 0.92)),
 			radial-gradient(circle at top left, rgba(14, 165, 233, 0.14), transparent 36%),
 			radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.1), transparent 32%);
 		border: 1px solid rgba(148, 163, 184, 0.18);
-		border-radius: 24px;
+		border-radius: var(--iotsharp-radius-panel);
 		backdrop-filter: blur(18px);
 		box-shadow:
 			0 28px 60px rgba(15, 23, 42, 0.16),
@@ -220,11 +220,11 @@
 		.el-menu-item,
 		.el-sub-menu__title {
 			position: relative;
-			margin-bottom: 6px;
-			padding: 0 14px !important;
-			border-radius: 16px;
-			color: var(--iotsharp-brand-ink);
-			font-size: 14px;
+			margin-bottom: var(--iotsharp-space-6);
+			padding: 0 var(--iotsharp-space-16) !important;
+			border-radius: var(--iotsharp-radius-panel);
+			color: var(--iotsharp-ink);
+			font-size: var(--iotsharp-font-body);
 			font-weight: 600;
 			transition:
 				background-color 0.2s ease,
@@ -242,7 +242,7 @@
 		.el-sub-menu__title .el-icon,
 		.el-menu-item [class*='el-icon'],
 		.el-sub-menu__title [class*='el-icon'] {
-			color: var(--iotsharp-brand-slate);
+			color: var(--iotsharp-text-soft);
 			transition: color 0.2s ease;
 		}
 
@@ -284,11 +284,11 @@
 		}
 		.el-popper.is-pure.is-light {
 			.el-menu--vertical {
-				padding: 8px;
-				min-width: 208px;
+				padding: var(--iotsharp-space-8);
+				min-width: var(--iotsharp-size-submenu-width);
 				.el-sub-menu .el-sub-menu__title {
 					background-color: unset !important;
-					color: var(--iotsharp-brand-ink);
+					color: var(--iotsharp-ink);
 				}
 				.el-sub-menu.is-active .el-sub-menu__title {
 					color: var(--el-menu-active-color);
@@ -301,12 +301,12 @@
 		background: var(--next-bg-topBar);
 		.el-menu-item,
 		.el-sub-menu {
-			height: 50px !important;
-			line-height: 50px !important;
+			height: var(--iotsharp-size-50) !important;
+			line-height: var(--iotsharp-size-50) !important;
 			color: var(--next-bg-topBarColor);
 			.el-sub-menu__title {
-				height: 50px !important;
-				line-height: 50px !important;
+				height: var(--iotsharp-size-50) !important;
+				line-height: var(--iotsharp-size-50) !important;
 				color: var(--next-bg-topBarColor);
 			}
 			.el-popper.is-pure.is-light {
@@ -333,7 +333,7 @@
 	width: 100% !important;
 	.el-menu-item,
 	.el-sub-menu__title {
-		height: 50px !important;
+		height: var(--iotsharp-size-50) !important;
 		color: var(--next-bg-topBarColor);
 	}
 	.el-menu-item:not(.is-active):hover,
@@ -345,7 +345,7 @@
 /* Tabs 标签页
 ------------------------------- */
 .el-tabs__nav-wrap::after {
-	height: 1px !important;
+	height: var(--iotsharp-size-rule) !important;
 }
 
 /* Dropdown 下拉菜单
@@ -364,11 +364,11 @@
 /* Steps 步骤条
 ------------------------------- */
 .el-step__icon-inner {
-	font-size: 30px !important;
+	font-size: var(--iotsharp-font-display) !important;
 	font-weight: 400 !important;
 }
 .el-step__title {
-	font-size: 14px;
+	font-size: var(--iotsharp-font-body);
 }
 
 /* Dialog 对话框
@@ -386,13 +386,13 @@
 			margin: 0 auto !important;
 			position: absolute;
 			.el-dialog__body {
-				padding: 20px !important;
+				padding: var(--iotsharp-space-20) !important;
 			}
 		}
 	}
 }
 .el-dialog__body {
-	max-height: calc(90vh - 111px) !important;
+	max-height: calc(90vh - var(--iotsharp-size-header-offset)) !important;
 	overflow-y: auto;
 	overflow-x: hidden;
 }
@@ -400,7 +400,7 @@
 /* Card 卡片
 ------------------------------- */
 .el-card__header {
-	padding: 15px 20px;
+	padding: var(--iotsharp-space-16) var(--iotsharp-space-20);
 }
 
 /* Table 表格 element plus 2.2.0 版本
@@ -423,10 +423,10 @@
 	overflow-x: scroll !important;
 }
 .el-select-dropdown__wrap {
-	max-height: 274px !important; /*修复Select 选择器高度问题*/
+	max-height: var(--iotsharp-size-overlay-inset) !important; /*修复Select 选择器高度问题*/
 }
 .el-cascader-menu__wrap.el-scrollbar__wrap {
-	height: 204px !important; /*修复Cascader 级联选择器高度问题*/
+	height: var(--iotsharp-size-submenu-inset) !important; /*修复Cascader 级联选择器高度问题*/
 }
 
 /* Drawer 抽屉
@@ -434,8 +434,8 @@
 .el-drawer {
 	--el-drawer-padding-primary: unset !important;
 	.el-drawer__header {
-		padding: 0 15px !important;
-		height: 50px;
+		padding: 0 var(--iotsharp-space-16) !important;
+		height: var(--iotsharp-size-50);
 		display: flex;
 		align-items: center;
 		margin-bottom: 0 !important;
@@ -527,18 +527,18 @@
 
 .el-table th.el-table__cell {
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 650;
 }
 
 .el-table td.el-table__cell {
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 }
 
 .iotsharp-main .fs-crud-container .fs-crud-search {
 	--el-fill-color-blank: var(--iotsharp-surface);
 	min-width: 0;
-	padding: 8px 10px 4px;
+	padding: var(--iotsharp-space-8) var(--iotsharp-space-10) var(--iotsharp-space-4);
 	border: 1px solid var(--iotsharp-border);
 	border-radius: var(--iotsharp-radius-control);
 	background: var(--iotsharp-surface-muted);
@@ -550,12 +550,12 @@
 	.fs-crud-pagination,
 	.el-pagination {
 		flex-wrap: wrap;
-		row-gap: 5px;
+		row-gap: var(--iotsharp-space-6);
 		min-width: 0;
 	}
 
 	.fs-crud-header {
-		row-gap: 6px;
+		row-gap: var(--iotsharp-space-6);
 	}
 
 	.fs-crud-header .fs-crud-toolbar {
@@ -572,11 +572,11 @@
 	}
 
 	.el-table th.el-table__cell {
-		padding-block: 8px;
+		padding-block: var(--iotsharp-space-8);
 	}
 
 	.el-table td.el-table__cell {
-		padding-block: 6px;
+		padding-block: var(--iotsharp-space-6);
 	}
 
 	.fs-crud-footer {
@@ -611,7 +611,7 @@
 
 		> .body {
 			min-inline-size: 0;
-			padding-block-end: 1px;
+			padding-block-end: var(--iotsharp-space-2);
 		}
 
 		> .footer {
@@ -621,11 +621,11 @@
 	}
 
 	.fs-crud-header {
-		padding-block: 6px;
+		padding-block: var(--iotsharp-space-6);
 	}
 
 	.fs-crud-footer {
-		padding-block: 7px 2px;
+		padding-block: var(--iotsharp-space-8) var(--iotsharp-space-2);
 	}
 
 	.fs-crud-table {
@@ -643,8 +643,8 @@
 
 		> .box > .inner > .body {
 			position: relative;
-			flex: 1 1 144px !important;
-			min-block-size: 144px;
+			flex: 1 1 var(--iotsharp-size-wordmark) !important;
+			min-block-size: var(--iotsharp-size-wordmark);
 			overflow: hidden !important;
 		}
 
@@ -667,20 +667,20 @@
 .console-status {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
-	padding: 2px 7px;
+	gap: var(--iotsharp-gap-icon);
+	padding: var(--iotsharp-space-2) var(--iotsharp-space-8);
 	border-radius: var(--iotsharp-radius-small);
 	background: var(--iotsharp-surface-muted);
 	color: var(--iotsharp-text-soft);
-	font-size: 12px;
+	font-size: var(--iotsharp-font-label);
 	font-weight: 650;
 	line-height: 1.5;
 	white-space: nowrap;
 
 	&::before {
 		flex: none;
-		width: 6px;
-		height: 6px;
+		width: var(--iotsharp-size-dot-sm);
+		height: var(--iotsharp-size-dot-sm);
 		border-radius: 50%;
 		background: currentColor;
 		content: '';
@@ -757,13 +757,13 @@
 }
 
 .el-tag {
-	border-radius: 4px;
+	border-radius: var(--iotsharp-radius-small);
 	font-weight: 600;
 }
 
 .el-pagination button,
 .el-pagination .el-pager li {
-	border-radius: 4px;
+	border-radius: var(--iotsharp-radius-small);
 }
 
 .el-pagination.is-background .el-pager li.is-active {
