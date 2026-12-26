@@ -10,6 +10,8 @@ title: SonnetDB 兼容矩阵
 
 容量、吞吐和恢复演练的当前基线见 [SonnetDB 容量与可靠性基准](./sonnetdb-capacity-reliability-baseline.md)。
 
+2026-12-26 的 [194 运行记录](../../design/sonnetmq-194-validation-20261226.md)补充了 #103 的现场子项。下列 `PASS` 限于该记录中的运行组合与观察窗口。
+
 2026-11-13 的正式 5.0.0 配置租约、取消/提交未知和存量升级结果见 [配置租约正式包验证](./sonnetdb-configuration-lease-contract.md)。当前白名单继续安全拒绝 SonnetDB 配置操作。
 
 ## 状态图例
@@ -34,6 +36,8 @@ IoTSharp 通过 `DataBaseType` 和 `ApplicationDbContext` 选择主数据存储�
 | Oracle | `DataBase=Oracle`，`ConfigureOracle` | EF Core、迁移、健康检查 | 标识符长度、序列、分页、大小写 | provider 需记录不支持清单，不以 Oracle 完整兼容作为首批门槛。 |
 | ClickHouse | `DataBase=ClickHouse`，`ConfigureClickHouse` | 有 EF 插件和健康检查入口 | 分析型数据库，事务和更新语义差异大 | 仅作为读多写少/分析场景对照；不作为 OLTP provider 首批等价目标。 |
 | SonnetDB | `DataBase=SonnetDB`，`ConfigureSonnetDB` | 已有 EF provider 接线、迁移 assembly、健康检查和 Profile 入口 | 仍需完整业务回归、迁移/回滚、长稳和不支持清单 | 以 `ApplicationDbContext` 真实业务套件作为生产门槛。 |
+
+- [x] `PASS` 194 主库就绪，EF 属性保存路径有命令完成和事务提交记录。按键累计 140 次变化与 140 次差量写入，字段级复查与完整业务回归另验。
 
 关系验收用例：
 
@@ -64,7 +68,8 @@ IoTSharp 通过 `TelemetryStorage` 和 `IStorage` 承载遥测写入、最新值
 - 单设备多 key、多设备同 key、空 key、重复 key、保留列名冲突。
 - 最新值查询、指定 key 最新值查询、时间范围查询。
 - `None/Mean/Median/Last/First/Max/Min/Sum` 聚合语义。
-- 批量写入、断线恢复、重复写入、时间边界和 UTC 转换。
+- [x] `PASS` 194 时序批量写入与逐点确认。60 个窗口累计正常完成和确认点数均为 2,071,226。
+- [ ] 断线恢复、重复写入、时间边界和 UTC 转换。
 - 大量 measurement、海量小 segment、随机重启和后台 flush/compaction/retention 并发。
 - 设备重新接入前的 latest 清理：覆盖属性最新值、遥测最新值和设备重连后的重新上报。前台清理动作应快速完成并保证新设备重连不会读到已标记删除的旧 latest；物理删除、段合并和空间收缩由后台任务按 CPU、IO、内存和活跃查询压力限速推进，并暴露清理进度和节流原因。
 
@@ -112,14 +117,16 @@ IoTSharp 通过 `EventBus`、`EventBusStore`、`EventBusMQ` 和 `IoTSharp.EventB
 | --- | --- | --- | --- | --- |
 | CAP + InMemory | `EventBus=CAP`，`EventBusStore=InMemory`，`EventBusMQ=InMemory` | 默认轻量事件路径 | 进程内/单机语义，重启和多实例边界有限 | SonnetMQ Profile 必须保持可切回默认路径。 |
 | CAP + 外部 MQ | `EventBus=CAP`，外部 `EventBusMQ` | 可接 RabbitMQ/Kafka 等 | 部署复杂、连接和运维成本 | SonnetMQ 只作为轻量可选路径，不替代高可用外部 MQ。 |
-| SonnetMQ | `EventBus=SonnetMQ`，`EventBusMQ=SonnetMQ`，`IoTSharp.EventBus.SonnetMQ` | 已有 publish/pull/ack provider、后台 worker 和 topic 映射入口 | 仍需 offset 恢复、失败重试、lag 指标、回放、长稳和多实例边界验证 | 验证 IoTSharp 事件主题、payload、ack、replay、故障恢复和切回 CAP/InMemory。 |
+| SonnetMQ | `EventBus=SonnetMQ`，`EventBusMQ=SonnetMQ`，`IoTSharp.EventBus.SonnetMQ` | 已有 publish/pull/ack provider、后台 worker 和 topic 映射入口 | 194 已核对消费组进度与积压。失败重试、回放、长稳和多实例边界仍待验证 | 验证 IoTSharp 事件主题、payload、ack、replay、故障恢复和切回 CAP/InMemory。 |
 
 SonnetMQ 验收用例：
 
-- 设备创建/删除、属性、遥测、告警、连接状态和活跃状态事件均能发布和消费。
-- 服务重启后未 ack 消息可恢复，已 ack 消息不重复派发。
+- [x] `PASS` 194 遥测与属性均有新增和正常消费，两个主题曾同时追平。连接与活跃事件也有正常完成记录。
+- [ ] 补验设备创建、删除和告警发布与消费，以及连接和活跃事件的发布端对账。
+- [x] `PASS` 2026-12-23 同一 SonnetDB 镜像原地重开，停写前与重开后五个主题的位点快照一致。该项采用当日回执。
+- [ ] 服务重启后逐条核对未 ACK 消息恢复、已 ACK 消息不重复派发。
 - 消费失败有明确重试、错误日志和可观测指标。
-- topic lag、offset、consumer group 状态可诊断。
+- [x] `PASS` 194 遥测与属性的 topic lag、offset、consumer group 状态可诊断。恢复主题为空，缺失的组位点保持 `UNKNOWN`。
 - 切回 CAP/InMemory 后核心业务事件路径仍可用。
 
 ## 向量搜索矩阵
