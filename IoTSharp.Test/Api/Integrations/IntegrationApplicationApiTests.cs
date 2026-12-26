@@ -94,6 +94,7 @@ public class IntegrationApplicationApiTests : IAsyncLifetime
         services.AddSingleton<IStorage, EFStorage>();
         services.AddSingleton(Options.Create(new AppSettings { DataBase = UseSonnet ? DataBaseType.SonnetDB : DataBaseType.Sqlite }));
         services.AddSingleton(new OnlineDemoSettings(new ConfigurationBuilder().Build()));
+        services.AddMemoryCache();
         services.AddIntegrationApplications();
         services.AddControllers().AddApplicationPart(typeof(PersonalCenterController).Assembly);
         _app = builder.Build();
@@ -153,6 +154,50 @@ public class IntegrationApplicationApiTests : IAsyncLifetime
     }
 
     /// <inheritdoc />
+    [Fact]
+    public async Task ListMonitorUsesDedicatedKeyAndReturnsOnlyCurrentCustomerTotals()
+    {
+        var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var settings = _app.Configuration.GetSection("ProvinceListMonitor");
+        settings["TenantId"] = _tenant.Id.ToString();
+        settings["CustomerId"] = _customer.Id.ToString();
+        settings["Key"] = key;
+        using (var scope = _app.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var attr = await db.AttributeLatest.FirstAsync(x => x.DeviceId == _first.Id && x.KeyName == "Id", Stop);
+            attr.Value_String = "6502222X01";
+            db.AttributeLatest.Add(new AttributeLatest { DeviceId = _otherCustomerDevice.Id, KeyName = "Id",
+                Type = DataType.String, Value_String = "6502222E02", DateTime = DateTime.UtcNow });
+            db.TelemetryLatest.Add(new TelemetryLatest { DeviceId = _first.Id, KeyName = "cpuheadinfo",
+                Type = DataType.String, Value_String = "2025010110", DateTime = DateTime.UtcNow });
+            await db.SaveChangesAsync(Stop);
+        }
+        const string path = ListVersionsController.RouteName;
+        var nonce = Guid.NewGuid().ToString("N");
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        async Task<HttpResponseMessage> Request(string secret)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost" + path);
+            request.Headers.Add("X-List-Time",ts);
+            request.Headers.Add("X-List-Nonce",nonce);
+            request.Headers.Add("X-List-Signature",ListVersionsController.Mac(secret,$"GET\n{path}\n{ts}\n{nonce}"));
+            return await _client.SendAsync(request, Stop);
+        }
+        using var unauthorized = await Request("unrelated");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        using var res = await Request(key);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var body = await res.Content.ReadAsStringAsync(Stop);
+        Assert.Equal(ListVersionsController.Mac(key, $"OK\n{nonce}\n{body}"), res.Headers.GetValues("X-List-Signature").Single());
+        Assert.DoesNotContain("6502222",body);
+        var dto = JsonSerializer.Deserialize<JsonElement>(body);
+        Assert.Equal(1,dto.GetProperty("lanes").GetInt32());
+        Assert.Equal(1,dto.GetProperty("cpu").GetProperty("versions").GetProperty("2025010110").GetInt32());
+        using var replay = await Request(key);
+        Assert.Equal(HttpStatusCode.Unauthorized,replay.StatusCode);
+    }
+
     public async Task DisposeAsync()
     {
         _client?.Dispose();

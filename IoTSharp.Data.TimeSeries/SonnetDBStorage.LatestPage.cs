@@ -12,7 +12,7 @@ public partial class SonnetDBStorage
     internal async Task<IReadOnlyList<(Guid DeviceId, string Key, object Value, DateTime Timestamp)>> ReadLatestPageAsync(
         Guid[] deviceIds, string[] keys, CancellationToken cancellationToken)
     {
-        if (deviceIds.Length > 200 || keys.Length > 2 || keys.Any(key => key is not ("version" or "Id")))
+        if (deviceIds.Length > 200 || keys.Length > 2 || (!keys.SequenceEqual(["cpuheadinfo", "obuheadinfo"]) && keys.Any(key => key is not ("version" or "Id"))))
             throw new ArgumentException("遥测页超出查询范围。");
         if (deviceIds.Length == 0 || keys.Length == 0)
             return [];

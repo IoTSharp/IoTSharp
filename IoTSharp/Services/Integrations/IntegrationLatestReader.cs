@@ -23,14 +23,21 @@ public sealed record IntegrationTelemetryValue(object? Value, DateTime Timestamp
 public sealed class IntegrationLatestReader(ApplicationDbContext context, IStorage storage)
 {
     /// <summary>只接受调用方已按租户、客户和删除标记筛选的设备，按传入页顺序返回，未上报的设备保留空对象。</summary>
-    public async Task<IReadOnlyList<IntegrationDeviceLatest>> ReadAsync(Guid[] deviceIds, string[] attributeKeys,
-        string[] telemetryKeys, CancellationToken token)
+    public Task<IReadOnlyList<IntegrationDeviceLatest>> ReadAsync(Guid[] deviceIds, string[] attributeKeys,
+        string[] telemetryKeys, CancellationToken token) => ReadCore(deviceIds, attributeKeys, telemetryKeys, false, token);
+
+    /// <summary>名单端点固定测点，不向通用第三方客户端扩大白名单。</summary>
+    internal Task<IReadOnlyList<IntegrationDeviceLatest>> ReadListVersions(Guid[] ids, CancellationToken ct) =>
+        ReadCore(ids, ["Id"], ["cpuheadinfo", "obuheadinfo"], true, ct);
+
+    private async Task<IReadOnlyList<IntegrationDeviceLatest>> ReadCore(Guid[] deviceIds, string[] attributeKeys,
+        string[] telemetryKeys, bool listVersions, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (deviceIds.Length > 200 || deviceIds.Contains(Guid.Empty)
             || attributeKeys.Length > 5 || telemetryKeys.Length > 2
             || attributeKeys.Any(key => key is not ("Id" or "plazaId" or "laneNo" or "stationId" or "laneId"))
-            || telemetryKeys.Any(key => key is not ("version" or "Id")))
+            || !listVersions && telemetryKeys.Any(key => key is not ("version" or "Id")))
             throw new ArgumentException("设备批量读取超出授权范围。");
         if (deviceIds.Length == 0)
             return [];
