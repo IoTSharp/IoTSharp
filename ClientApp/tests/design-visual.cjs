@@ -147,7 +147,8 @@ function measure({ view, width, theme, drawer }) {
 					[...factsBox.children].every((item) => item.clientHeight <= 36),
 					'wrapped metric label'
 				);
-			test(q('.overview-metric dd').textContent.trim() === '128', 'dashboard fixture');
+			const deviceMetric = q('.overview-metric dd');
+			test(deviceMetric?.querySelector('number-flow-vue')?.getAttribute('aria-label') === '设备总数 128', 'dashboard fixture');
 			test(Math.abs(box('.dashboard-spotlight').left - page.left) <= 1, 'panel alignment');
 			if (width >= 768 && width <= 1160) {
 				const activity = box('.status-card');

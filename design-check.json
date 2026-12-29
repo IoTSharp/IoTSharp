@@ -70,6 +70,8 @@
     },
     { "id": "signup-320", "view": "signup", "width": 320 },
     { "id": "login-768", "view": "login", "width": 768 },
-    { "id": "landing-320", "view": "landing", "width": 320 }
+    { "id": "landing-320", "view": "landing", "width": 320 },
+    { "id": "guide-390", "view": "landing", "width": 390, "scroll": ".guide-section" },
+    { "id": "guide-1440", "view": "landing", "width": 1440, "scroll": ".guide-section" }
   ]
 }

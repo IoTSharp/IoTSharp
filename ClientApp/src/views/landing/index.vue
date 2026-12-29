@@ -41,32 +41,39 @@
 					</div>
 				</div>
 
-				<div class="hero-console" aria-label="IoTSharp 控制平面预览">
-					<div class="hero-console__topbar"><div class="hero-console__window-dots"><i></i><i></i><i></i></div><span>iotsharp / operations</span><strong><span class="live-dot"></span> LIVE</strong></div>
-					<div class="hero-console__body">
-						<div class="hero-console__rail">
-							<span class="rail-mark">IS</span>
-							<span class="rail-item is-active"><el-icon><Odometer /></el-icon></span><span class="rail-item"><el-icon><Connection /></el-icon></span><span class="rail-item"><el-icon><SetUp /></el-icon></span><span class="rail-item"><el-icon><Cpu /></el-icon></span>
-						</div>
-						<div class="hero-console__content">
-							<div class="console-heading"><div><small>OPERATIONS OVERVIEW</small><strong>现场运行总览</strong></div><span>v{{ versionText }}</span></div>
-							<div class="console-metrics">
-								<div><small>在线设备</small><strong>128</strong><span class="metric-up">+12.4%</span></div>
-								<div><small>采集吞吐</small><strong>2.4<span>k/s</span></strong><span class="metric-up">稳定</span></div>
-								<div><small>边缘节点</small><strong>06</strong><span class="metric-warn">1 待确认</span></div>
-							</div>
-							<div class="console-chart">
-								<div class="console-chart__label"><span>TELEMETRY FLOW</span><small>最近 24 小时</small></div>
-								<svg viewBox="0 0 500 122" role="img" aria-label="遥测流量趋势示意图" preserveAspectRatio="none"><defs><linearGradient id="flowFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#61e1c1" stop-opacity=".34" /><stop offset="1" stop-color="#61e1c1" stop-opacity="0" /></linearGradient></defs><path class="chart-fill" d="M0 95 C32 88 46 94 70 78 S108 80 129 67 S171 71 191 47 S230 53 252 58 S291 32 315 47 S356 44 382 31 S418 40 439 18 S474 31 500 9 V122 H0 Z" /><path class="chart-line" d="M0 95 C32 88 46 94 70 78 S108 80 129 67 S171 71 191 47 S230 53 252 58 S291 32 315 47 S356 44 382 31 S418 40 439 18 S474 31 500 9" /><circle cx="439" cy="18" r="4" class="chart-point" /></svg>
-								<div class="console-chart__axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>现在</span></div>
-							</div>
-							<div class="console-status-row"><span><i class="status-dot status-dot--good"></i> MQTT / connected</span><span><i class="status-dot status-dot--good"></i> RuleChain / healthy</span><span><i class="status-dot status-dot--accent"></i> Release / observing</span></div>
-						</div>
-					</div>
-				</div>
+				<figure class="hero-persona" aria-label="IoTSharp 现场讲解员在技术工作台展示数据链路">
+					<img class="hero-persona__image" :src="`${baseUrl}illustrations/sonnetdb-field-guide-hero.jpg`" alt="现场讲解员在技术工作台前展示数据链路和对象模型" />
+					<figcaption class="hero-persona__caption">
+						<span>IOTSHARP FIELD GUIDE / 01</span>
+						<strong>把数据链路，讲成可执行的运行证据。</strong>
+						<small>品牌人物主题示意图 · 不是实时监控截图</small>
+					</figcaption>
+				</figure>
 			</section>
 
 			<section class="signal-strip" aria-label="平台摘要"><div><strong>01</strong><span>统一控制平面</span></div><div><strong>04</strong><span>协议与运行边界</span></div><div><strong>∞</strong><span>从设备到业务现场</span></div><div class="signal-strip__note">为真实生产场景保留清晰的模型、权限和证据。</div></section>
+
+			<section id="guide" class="landing-section guide-section" aria-labelledby="guide-title" tabindex="-1">
+				<div class="guide-stage" aria-label="IoTSharp 现场讲解者与控制平面关系示意">
+					<div class="guide-stage__signal guide-stage__signal--top"><span></span> FIELD GUIDE / 01</div>
+					<img class="guide-stage__portrait" :src="`${baseUrl}illustrations/sonnetdb-field-guide-stage.jpg`" alt="现场讲解员在服务器工作台前展示设备、边缘和发布链路" />
+					<div class="guide-stage__panel">
+						<span>CONTROL PLANE / EXPLAINED</span>
+						<strong>把现场讲清楚，才能把运行做稳。</strong>
+						<small>Product · Device · Gateway · EdgeNode</small>
+					</div>
+				</div>
+				<div class="section-intro guide-section__copy">
+					<div class="section-kicker"><span>02</span> IOTSHARP FIELD GUIDE</div>
+					<h2 id="guide-title">有人带你看懂现场，<br /><em>每一步都更值得信任。</em></h2>
+					<p>IoTSharp 不是把设备、规则和发布堆在一起。我们用一套清晰的控制平面，把 Product、Device、Asset、Gateway 和 EdgeNode 的边界讲明白，再把每一次采集、执行和发布留下可追溯的证据。</p>
+					<div class="guide-section__facts">
+						<div><strong>01</strong><span>先理解对象，再进入操作</span></div>
+						<div><strong>02</strong><span>先看到状态，再决定下一步</span></div>
+						<div><strong>03</strong><span>先保留证据，再推进变更</span></div>
+					</div>
+				</div>
+			</section>
 
 			<section id="capabilities" class="landing-section capabilities-section" aria-labelledby="capabilities-title" tabindex="-1">
 				<div class="section-intro"><div class="section-kicker"><span>02</span> ONE PLATFORM, CLEAR BOUNDARIES</div><h2 id="capabilities-title">从接入到运营，<br /><em>每一层都有自己的语言。</em></h2><p>Product 定义能力，Device 代表运行实例，Asset 对应业务现场，Gateway 与 EdgeNode 负责把现场带回控制平面。</p></div>
@@ -115,7 +122,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import { CircleCheckFilled, Connection, Cpu, DataLine, DocumentChecked, Monitor, Odometer, SetUp, SwitchButton, TopRight } from '@element-plus/icons-vue';
+import { CircleCheckFilled, Connection, Cpu, DataLine, DocumentChecked, Monitor, SwitchButton, TopRight } from '@element-plus/icons-vue';
 import ThemePicker from '/@/components/theme/ThemePicker.vue';
 import { useAppInfo } from '/@/stores/appInfo';
 
@@ -216,6 +223,62 @@ main, .landing-footer { position: relative; z-index: 1; }
 .hero-proof .el-icon { color: var(--landing-accent); font-size: var(--iotsharp-font-compact); }
 .hero-console { position: relative; border: 1px solid rgba(131, 205, 192, 0.25); border-radius: var(--iotsharp-radius-panel); background: rgba(11, 42, 49, 0.9); box-shadow: 0 35px 90px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08); transform: perspective(1400px) rotateY(-4deg) rotateX(1deg); transition: transform 500ms ease; }
 .hero-console:hover { transform: perspective(1400px) rotateY(0) rotateX(0) translateY(-3px); }
+.hero-persona {
+	position: relative;
+	min-height: var(--iotsharp-size-hero-body);
+	margin: 0;
+	overflow: hidden;
+	border: 1px solid rgba(131, 205, 192, 0.32);
+	border-radius: var(--iotsharp-radius-panel);
+	background: #0b2a31;
+	box-shadow: 0 35px 90px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+	transform: perspective(1400px) rotateY(-4deg) rotateX(1deg);
+	transition: transform 500ms ease;
+}
+.hero-persona:hover { transform: perspective(1400px) rotateY(0) rotateX(0) translateY(-3px); }
+.hero-persona::after {
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(180deg, rgba(6, 23, 30, 0.02) 42%, rgba(5, 24, 30, 0.86) 100%);
+	content: '';
+	pointer-events: none;
+}
+.hero-persona__image {
+	display: block;
+	width: 100%;
+	height: var(--iotsharp-size-hero-body);
+	object-fit: cover;
+	object-position: center;
+	filter: saturate(0.86) contrast(1.04);
+}
+.hero-persona__caption {
+	position: absolute;
+	z-index: 1;
+	right: var(--iotsharp-space-24);
+	bottom: var(--iotsharp-space-20);
+	left: var(--iotsharp-space-24);
+	display: grid;
+	gap: var(--iotsharp-gap-compact);
+	padding-top: var(--iotsharp-space-20);
+}
+.hero-persona__caption span,
+.hero-persona__caption small {
+	color: #9bb9b5;
+	font-family: 'IBM Plex Mono', monospace;
+	font-size: var(--iotsharp-font-diagram);
+	letter-spacing: 0.08em;
+}
+.hero-persona__caption strong {
+	max-width: var(--iotsharp-size-form);
+	color: #e9f7f3;
+	font-family: 'Barlow Semi Condensed', 'Segoe UI', sans-serif;
+	font-size: var(--iotsharp-font-title);
+	font-weight: 550;
+}
+.hero-persona__caption small {
+	color: #61e1c1;
+	letter-spacing: 0.03em;
+}
 .hero-console__topbar { display: grid; grid-template-columns: var(--iotsharp-size-banner-min) 1fr auto; min-height: var(--iotsharp-size-42); align-items: center; padding: 0 var(--iotsharp-space-16); border-bottom: 1px solid rgba(131, 205, 192, 0.15); color: var(--landing-dim); font-family: 'IBM Plex Mono', monospace; font-size: var(--iotsharp-font-diagram); letter-spacing: 0.06em; }
 .hero-console__window-dots { display: flex; gap: var(--iotsharp-gap-icon); }
 .hero-console__window-dots i { width: var(--iotsharp-size-dot-sm); height: var(--iotsharp-size-dot-sm); border-radius: 50%; background: rgba(218, 238, 232, 0.25); }
@@ -294,7 +357,182 @@ main, .landing-footer { position: relative; z-index: 1; }
 .demo-credentials { padding: var(--iotsharp-space-28) var(--iotsharp-space-24) var(--iotsharp-space-24); border: 1px solid rgba(155, 226, 211, 0.25); border-radius: var(--iotsharp-radius-control); background: rgba(4, 26, 32, 0.46); }.demo-credentials__header { display: flex; align-items: center; gap: var(--iotsharp-gap-content); padding-bottom: var(--iotsharp-space-20); border-bottom: 1px solid rgba(155, 226, 211, 0.18); }.demo-credentials__lock { display: grid; width: var(--iotsharp-size-34); height: var(--iotsharp-size-34); place-items: center; border: 1px solid rgba(97, 225, 193, 0.4); border-radius: var(--iotsharp-radius-small); color: var(--landing-accent); }.demo-credentials__header div { display: grid; gap: var(--iotsharp-space-4); }.demo-credentials__header strong { color: var(--landing-ink); font-family: 'Barlow Semi Condensed', sans-serif; font-size: var(--iotsharp-font-metric); font-weight: 550; }.demo-credentials__live { display: inline-flex; align-items: center; gap: var(--iotsharp-gap-icon); margin-left: auto; color: var(--landing-accent); font-family: 'IBM Plex Mono', monospace; font-size: var(--iotsharp-font-diagram); }.demo-credentials__live i { display: inline-block; width: var(--iotsharp-size-dot-xs); height: var(--iotsharp-size-dot-xs); box-shadow: 0 0 0 3px rgba(97, 225, 193, 0.1); }.credential-row { display: grid; grid-template-columns: var(--iotsharp-size-42) 1fr; align-items: center; gap: var(--iotsharp-space-10); padding: var(--iotsharp-space-16) 0 0; }.credential-row span { color: var(--landing-dim); font-size: var(--iotsharp-font-label); }.credential-row code { color: #d8f7ed; font-family: 'IBM Plex Mono', monospace; font-size: var(--iotsharp-font-label); }.demo-credentials > p { margin: var(--iotsharp-space-20) 0 0; color: var(--landing-dim); font-family: 'IBM Plex Mono', monospace; font-size: var(--iotsharp-font-diagram); line-height: 1.65; }
 .ecosystem-section { display: grid; grid-template-columns: 0.8fr 1.2fr; align-items: start; gap: var(--iotsharp-space-80); padding-bottom: var(--iotsharp-space-144); }.ecosystem-section__heading p { max-width: var(--iotsharp-size-welcome); }.ecosystem-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--iotsharp-gap-content); padding-top: var(--iotsharp-space-10); }.ecosystem-card { min-height: var(--iotsharp-size-release-flow); padding: var(--iotsharp-space-20) var(--iotsharp-space-20); border: 1px solid var(--landing-line); border-radius: var(--iotsharp-radius-small); background: rgba(9, 36, 44, 0.6); color: inherit; text-decoration: none; transition: border-color 180ms ease, background 180ms ease, transform 180ms ease; }.ecosystem-card:hover { border-color: rgba(97, 225, 193, 0.58); background: rgba(13, 55, 60, 0.76); transform: translateY(-3px); }.ecosystem-card--2 { background: rgba(14, 38, 47, 0.66); }.ecosystem-card--3 { background: rgba(21, 39, 45, 0.7); }.ecosystem-card--4 { background: rgba(12, 47, 53, 0.72); }.ecosystem-card__top { display: flex; justify-content: space-between; color: var(--landing-dim); font-family: 'IBM Plex Mono', monospace; font-size: var(--iotsharp-font-diagram); letter-spacing: 0.08em; }.ecosystem-card__top .el-icon { color: var(--landing-accent); font-size: var(--iotsharp-font-body); }.ecosystem-card strong { display: block; margin-top: var(--iotsharp-space-32); color: var(--landing-ink); font-family: 'Barlow Semi Condensed', sans-serif; font-size: var(--iotsharp-font-headline); font-weight: 550; }.ecosystem-card p { margin: var(--iotsharp-space-8) 0 0; color: var(--landing-muted); font-size: var(--iotsharp-font-label); line-height: 1.55; }
 .landing-footer { border-top: 1px solid var(--landing-line); background: rgba(4, 19, 25, 0.86); }.landing-footer__main, .landing-footer__bottom { display: flex; width: var(--iotsharp-landing-width); margin: 0 auto; }.landing-footer__main { min-height: var(--iotsharp-size-column); align-items: center; justify-content: space-between; gap: var(--iotsharp-space-40); }.landing-footer__brand { display: grid; gap: var(--iotsharp-gap-content); }.landing-footer__brand .landing-brand__logo { width: var(--iotsharp-size-drawer-summary); }.landing-footer__brand p { margin: 0; color: var(--landing-dim); font-family: 'IBM Plex Mono', monospace; font-size: var(--iotsharp-font-diagram); line-height: 1.6; }.landing-footer__nav { display: flex; flex-wrap: wrap; gap: var(--iotsharp-space-20); }.landing-footer__nav a { display: inline-flex; align-items: center; gap: var(--iotsharp-gap-icon); color: var(--landing-muted); font-size: var(--iotsharp-font-label); text-decoration: none; }.landing-footer__nav a:hover { color: var(--landing-accent); }.landing-footer__nav .el-icon { font-size: var(--iotsharp-font-label); }.landing-footer__meta { display: grid; gap: var(--iotsharp-gap-compact); color: var(--landing-dim); font-family: 'IBM Plex Mono', monospace; font-size: var(--iotsharp-font-diagram); text-align: right; }.landing-footer__bottom { justify-content: space-between; gap: var(--iotsharp-space-20); padding: var(--iotsharp-space-16) 0 var(--iotsharp-space-24); border-top: 1px solid rgba(131, 205, 192, 0.1); color: #54716f; font-family: 'IBM Plex Mono', monospace; font-size: var(--iotsharp-font-diagram); }
-@media (max-width: 980px) { .landing-header__inner { gap: var(--iotsharp-space-20); }.landing-brand { min-width: 0; }.landing-brand__descriptor { display: none; }.landing-nav { gap: var(--iotsharp-space-16); }.landing-hero { grid-template-columns: 1fr; gap: var(--iotsharp-space-56); padding-top: var(--iotsharp-space-72); }.landing-hero__copy { max-width: var(--iotsharp-size-intro); }.hero-console { max-width: var(--iotsharp-size-editor); }.signal-strip { grid-template-columns: repeat(3, 1fr); }.signal-strip__note { display: none !important; }.edge-section, .release-section, .ecosystem-section { grid-template-columns: 1fr; gap: var(--iotsharp-space-40); }.edge-diagram { min-height: var(--iotsharp-size-diagram-lg); max-width: var(--iotsharp-size-prose); }.release-section .section-intro { max-width: var(--iotsharp-size-prose); }.ecosystem-section { gap: var(--iotsharp-space-44); } }
-@media (max-width: 700px) { .landing-header__inner, .landing-hero, .signal-strip, .landing-section, .landing-footer__main, .landing-footer__bottom { width: var(--iotsharp-landing-narrow); }.landing-header__inner { min-height: var(--iotsharp-size-rail); }.landing-nav { display: none; }.landing-header__actions { flex-shrink: 0; margin-left: auto; }.demo-chip { display: none; }.landing-hero { min-height: auto; padding: var(--iotsharp-space-56) 0 var(--iotsharp-space-56); }.landing-hero h1 { font-size: var(--iotsharp-fluid-landing-title-sm); text-wrap: balance; }.landing-hero__lead { font-size: var(--iotsharp-font-title); }.hero-console { transform: none; }.hero-console__body { grid-template-columns: var(--iotsharp-size-42) 1fr; min-height: var(--iotsharp-size-panel); }.hero-console__content { padding: var(--iotsharp-space-20) var(--iotsharp-space-16) var(--iotsharp-space-20); }.console-heading strong { font-size: var(--iotsharp-font-metric); }.console-metrics { gap: var(--iotsharp-gap-icon); }.console-metrics > div { padding: var(--iotsharp-space-10) var(--iotsharp-space-8); }.console-metrics strong { font-size: var(--iotsharp-font-heading); }.console-status-row { display: grid; gap: var(--iotsharp-gap-compact); }.signal-strip { grid-template-columns: repeat(3, 1fr); min-height: var(--iotsharp-size-strip); }.signal-strip > div { padding: 0 var(--iotsharp-space-10); }.signal-strip strong { font-size: var(--iotsharp-font-heading); }.signal-strip span { font-size: var(--iotsharp-font-diagram); }.landing-section { padding: var(--iotsharp-space-96) 0; }.section-intro h2 { font-size: var(--iotsharp-font-hero); }.capability-grid, .ecosystem-grid { grid-template-columns: 1fr; }.capability-card { min-height: 0; }.edge-diagram { min-height: var(--iotsharp-size-preview); transform: scale(0.82); transform-origin: center left; margin-right: calc(-1 * var(--iotsharp-space-72)); }.diagram-node--a { left: 4px; }.diagram-node--b { right: 0; }.release-board__footer { gap: var(--iotsharp-space-10); }.release-board__footer span { font-size: var(--iotsharp-font-diagram); }.demo-section { width: var(--iotsharp-landing-narrow); grid-template-columns: 1fr; gap: var(--iotsharp-space-32); padding: var(--iotsharp-space-36) var(--iotsharp-space-24); }.demo-section h2 { font-size: var(--iotsharp-font-hero); }.ecosystem-section { padding-bottom: var(--iotsharp-space-96); }.landing-footer__main { display: grid; gap: var(--iotsharp-space-32); padding: var(--iotsharp-space-40) 0; }.landing-footer__meta { text-align: left; }.landing-footer__bottom { display: grid; gap: var(--iotsharp-gap-compact); } }
+@media (max-width: 980px) { .landing-header__inner { gap: var(--iotsharp-space-20); }.landing-brand { min-width: 0; }.landing-brand__descriptor { display: none; }.landing-nav { gap: var(--iotsharp-space-16); }.landing-hero { grid-template-columns: 1fr; gap: var(--iotsharp-space-56); padding-top: var(--iotsharp-space-72); }.landing-hero__copy { max-width: var(--iotsharp-size-intro); }.hero-console, .hero-persona { max-width: var(--iotsharp-size-editor); }.signal-strip { grid-template-columns: repeat(3, 1fr); }.signal-strip__note { display: none !important; }.edge-section, .release-section, .ecosystem-section { grid-template-columns: 1fr; gap: var(--iotsharp-space-40); }.edge-diagram { min-height: var(--iotsharp-size-diagram-lg); max-width: var(--iotsharp-size-prose); }.release-section .section-intro { max-width: var(--iotsharp-size-prose); }.ecosystem-section { gap: var(--iotsharp-space-44); } }
+@media (max-width: 700px) { .landing-header__inner, .landing-hero, .signal-strip, .landing-section, .landing-footer__main, .landing-footer__bottom { width: var(--iotsharp-landing-narrow); }.landing-header__inner { min-height: var(--iotsharp-size-rail); }.landing-nav { display: none; }.landing-header__actions { flex-shrink: 0; margin-left: auto; }.demo-chip { display: none; }.landing-hero { min-height: auto; padding: var(--iotsharp-space-56) 0 var(--iotsharp-space-56); }.landing-hero h1 { font-size: var(--iotsharp-fluid-landing-title-sm); text-wrap: balance; }.landing-hero__lead { font-size: var(--iotsharp-font-title); }.hero-console, .hero-persona { transform: none; }.hero-persona { min-height: var(--iotsharp-size-panel); }.hero-persona__image { height: var(--iotsharp-size-panel); object-position: 35% center; }.hero-persona__caption { right: var(--iotsharp-space-16); bottom: var(--iotsharp-space-16); left: var(--iotsharp-space-16); }.hero-persona__caption strong { font-size: var(--iotsharp-font-compact); }.hero-console__body { grid-template-columns: var(--iotsharp-size-42) 1fr; min-height: var(--iotsharp-size-panel); }.hero-console__content { padding: var(--iotsharp-space-20) var(--iotsharp-space-16) var(--iotsharp-space-20); }.console-heading strong { font-size: var(--iotsharp-font-metric); }.console-metrics { gap: var(--iotsharp-gap-icon); }.console-metrics > div { padding: var(--iotsharp-space-10) var(--iotsharp-space-8); }.console-metrics strong { font-size: var(--iotsharp-font-heading); }.console-status-row { display: grid; gap: var(--iotsharp-gap-compact); }.signal-strip { grid-template-columns: repeat(3, 1fr); min-height: var(--iotsharp-size-strip); }.signal-strip > div { padding: 0 var(--iotsharp-space-10); }.signal-strip strong { font-size: var(--iotsharp-font-heading); }.signal-strip span { font-size: var(--iotsharp-font-diagram); }.landing-section { padding: var(--iotsharp-space-96) 0; }.section-intro h2 { font-size: var(--iotsharp-font-hero); }.capability-grid, .ecosystem-grid { grid-template-columns: 1fr; }.capability-card { min-height: 0; }.edge-diagram { min-height: var(--iotsharp-size-preview); transform: scale(0.82); transform-origin: center left; margin-right: calc(-1 * var(--iotsharp-space-72)); }.diagram-node--a { left: 4px; }.diagram-node--b { right: 0; }.release-board__footer { gap: var(--iotsharp-space-10); }.release-board__footer span { font-size: var(--iotsharp-font-diagram); }.demo-section { width: var(--iotsharp-landing-narrow); grid-template-columns: 1fr; gap: var(--iotsharp-space-32); padding: var(--iotsharp-space-36) var(--iotsharp-space-24); }.demo-section h2 { font-size: var(--iotsharp-font-hero); }.ecosystem-section { padding-bottom: var(--iotsharp-space-96); }.landing-footer__main { display: grid; gap: var(--iotsharp-space-32); padding: var(--iotsharp-space-40) 0; }.landing-footer__meta { text-align: left; }.landing-footer__bottom { display: grid; gap: var(--iotsharp-gap-compact); } }
 @media (prefers-reduced-motion: reduce) { .hero-console, .button, .ecosystem-card { transition: none; } }
+</style>
+
+<style scoped lang="scss">
+.guide-section {
+	display: grid;
+	grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+	gap: var(--iotsharp-space-80);
+	align-items: center;
+	padding-top: var(--iotsharp-space-128);
+}
+
+.guide-stage {
+	position: relative;
+	min-height: var(--iotsharp-size-hero);
+}
+
+.guide-stage::after {
+	position: absolute;
+	inset: auto var(--iotsharp-space-20) var(--iotsharp-space-20) var(--iotsharp-space-20);
+	height: var(--iotsharp-space-64);
+	border-radius: 50%;
+	background: radial-gradient(ellipse, rgba(97, 225, 193, 0.22), transparent 68%);
+	content: '';
+	filter: blur(10px);
+	pointer-events: none;
+}
+
+.guide-stage__portrait {
+	position: absolute;
+	z-index: 1;
+	inset: 0;
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	object-position: center;
+}
+
+.guide-stage__signal {
+	position: absolute;
+	z-index: 2;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--iotsharp-gap-compact);
+	color: var(--landing-accent);
+	font-family: 'IBM Plex Mono', monospace;
+	font-size: var(--iotsharp-font-diagram);
+	letter-spacing: 0.1em;
+}
+
+.guide-stage__signal span {
+	width: var(--iotsharp-size-dot-sm);
+	height: var(--iotsharp-size-dot-sm);
+	border-radius: 50%;
+	background: var(--landing-accent);
+	box-shadow: 0 0 0 var(--iotsharp-space-4) rgba(97, 225, 193, 0.1);
+}
+
+.guide-stage__signal--top {
+	top: var(--iotsharp-space-24);
+	left: var(--iotsharp-space-24);
+}
+
+.guide-stage__panel {
+	position: absolute;
+	z-index: 2;
+	right: var(--iotsharp-space-20);
+	bottom: var(--iotsharp-space-28);
+	display: grid;
+	width: min(76%, var(--iotsharp-size-dialog));
+	gap: var(--iotsharp-gap-compact);
+	padding: var(--iotsharp-space-20) var(--iotsharp-space-24);
+	border: 1px solid rgba(141, 228, 210, 0.3);
+	border-radius: var(--iotsharp-radius-control);
+	background: rgba(5, 25, 31, 0.78);
+	box-shadow: 0 var(--iotsharp-space-20) var(--iotsharp-space-56) rgba(0, 0, 0, 0.24);
+	backdrop-filter: blur(18px) saturate(1.12);
+}
+
+.guide-stage__panel span,
+.guide-stage__panel small {
+	color: var(--landing-dim);
+	font-family: 'IBM Plex Mono', monospace;
+	font-size: var(--iotsharp-font-diagram);
+	letter-spacing: 0.08em;
+}
+
+.guide-stage__panel strong {
+	color: var(--landing-ink);
+	font-family: 'Barlow Semi Condensed', sans-serif;
+	font-size: var(--iotsharp-font-title);
+	font-weight: 550;
+}
+
+.guide-stage__panel small {
+	color: var(--landing-accent);
+	letter-spacing: 0.03em;
+}
+
+.guide-section__copy {
+	padding-bottom: var(--iotsharp-space-12);
+}
+
+.guide-section__copy p {
+	max-width: var(--iotsharp-size-prose);
+}
+
+.guide-section__facts {
+	display: grid;
+	gap: var(--iotsharp-gap-content);
+	margin-top: var(--iotsharp-space-32);
+}
+
+.guide-section__facts div {
+	display: grid;
+	grid-template-columns: var(--iotsharp-size-42) 1fr;
+	align-items: center;
+	gap: var(--iotsharp-space-12);
+	padding-top: var(--iotsharp-space-12);
+	border-top: 1px solid var(--landing-line);
+}
+
+.guide-section__facts strong {
+	color: var(--landing-orange);
+	font-family: 'IBM Plex Mono', monospace;
+	font-size: var(--iotsharp-font-label);
+}
+
+.guide-section__facts span {
+	color: var(--landing-muted);
+	font-size: var(--iotsharp-font-label);
+}
+
+@media (max-width: 980px) {
+	.guide-section {
+		grid-template-columns: 1fr;
+		gap: var(--iotsharp-space-40);
+	}
+
+	.guide-stage {
+		min-height: var(--iotsharp-size-diagram-lg);
+	}
+
+	.guide-section__copy {
+		max-width: var(--iotsharp-size-prose);
+	}
+}
+
+@media (max-width: 700px) {
+	.guide-section {
+		padding-top: var(--iotsharp-space-96);
+	}
+
+	.guide-stage {
+		min-height: var(--iotsharp-size-preview);
+	}
+
+	.guide-stage__signal--top {
+		top: var(--iotsharp-space-12);
+		left: var(--iotsharp-space-12);
+	}
+
+	.guide-stage__panel {
+		right: var(--iotsharp-space-8);
+		bottom: var(--iotsharp-space-16);
+		width: calc(100% - var(--iotsharp-space-32));
+		padding: var(--iotsharp-space-16);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.guide-stage__portrait {
+		transition: none;
+	}
+}
 </style>

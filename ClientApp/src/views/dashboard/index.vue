@@ -26,7 +26,17 @@
 						<dt>{{ item.label }}</dt>
 						<el-icon class="overview-metric__icon"><component :is="item.icon" /></el-icon>
 					</div>
-					<dd>{{ item.value }}</dd>
+					<dd>
+						<NumberFlow
+							v-if="item.numericValue !== null"
+							:value="item.numericValue"
+							locales="zh-CN"
+							:format="{ useGrouping: true }"
+							:respect-motion-preference="true"
+							:aria-label="item.label + ' ' + formatCount(item.numericValue)"
+						/>
+						<span v-else>—</span>
+					</dd>
 					<small>{{ item.hint }}</small>
 				</div>
 			</dl>
@@ -227,8 +237,11 @@ import * as echarts from 'echarts';
 import type { EChartsOption, LineSeriesOption } from 'echarts';
 import { isAxiosError } from 'axios';
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { animate } from 'motion/mini';
+import BezierEasing from 'bezier-easing';
 import { useRouter } from 'vue-router';
 import { ArrowRight, Bell, Box, Connection, Cpu, RefreshRight, SetUp } from '@element-plus/icons-vue';
+import NumberFlow from '@number-flow/vue';
 import { ElMessage } from 'element-plus';
 import { storeToRefs } from 'pinia';
 import { useAppInfo } from '/@/stores/appInfo';
@@ -281,6 +294,7 @@ interface HealthEntry {
 }
 
 const router = useRouter();
+let metricAnimations: Array<{ stop: () => void }> = [];
 const storesAppInfo = useAppInfo();
 const { appInfo } = storeToRefs(storesAppInfo);
 const trendPlotRef = ref<HTMLDivElement>();
@@ -407,12 +421,12 @@ const messageSuccessRate = computed(() =>
 );
 
 const overviewMetrics = computed(() => [
-	{ label: '设备总数', value: formatCount(kanban.value.deviceCount), hint: '运行实例', icon: Box, tone: 'data' },
-	{ label: '活跃设备', value: formatCount(kanban.value.onlineDeviceCount), hint: activityRate.value === null ? '暂无活跃占比' : percentText(activityRate.value) + ' 活跃', icon: Connection, tone: 'success' },
-	{ label: '产品', value: formatCount(kanban.value.productCount ?? kanban.value.ProductCount), hint: '能力模板', icon: Cpu, tone: 'profile' },
-	{ label: '实时规则', value: formatCount(kanban.value.rulesCount), hint: '规则链', icon: SetUp, tone: 'data' },
-	{ label: '告警设备', value: formatCount(kanban.value.alarmsCount), hint: '当前告警', icon: Bell, tone: 'warning' },
-	{ label: '平台事件', value: formatCount(kanban.value.eventCount), hint: '事件记录', icon: RefreshRight, tone: 'operation' },
+	{ label: '设备总数', numericValue: kanban.value.deviceCount, hint: '运行实例', icon: Box, tone: 'data' },
+	{ label: '活跃设备', numericValue: kanban.value.onlineDeviceCount, hint: activityRate.value === null ? '暂无活跃占比' : percentText(activityRate.value) + ' 活跃', icon: Connection, tone: 'success' },
+	{ label: '产品', numericValue: kanban.value.productCount ?? kanban.value.ProductCount, hint: '能力模板', icon: Cpu, tone: 'profile' },
+	{ label: '实时规则', numericValue: kanban.value.rulesCount, hint: '规则链', icon: SetUp, tone: 'data' },
+	{ label: '告警设备', numericValue: kanban.value.alarmsCount, hint: '当前告警', icon: Bell, tone: 'warning' },
+	{ label: '平台事件', numericValue: kanban.value.eventCount, hint: '事件记录', icon: RefreshRight, tone: 'operation' },
 ]);
 
 const capabilityGroups = [
@@ -648,6 +662,22 @@ function refreshDashboard() {
 	void fetchDashboardData();
 	if (!isDemo.value) void loadTrend();
 }
+
+function animateOverviewMetrics() {
+	if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+	const rootStyles = getComputedStyle(document.documentElement);
+	const duration = Number.parseFloat(rootStyles.getPropertyValue('--iotsharp-motion-enter')) / 1000 || 0.42;
+	const stagger = Number.parseFloat(rootStyles.getPropertyValue('--iotsharp-motion-stagger')) / 1000 || 0.04;
+	const easingMatch = rootStyles.getPropertyValue('--iotsharp-ease-emphasis').match(/cubic-bezier\(([^)]+)\)/);
+	const easingPoints = easingMatch?.[1].split(',').map(Number);
+	const dashboardEntranceEase = easingPoints?.length === 4 && easingPoints.every(Number.isFinite)
+		? BezierEasing(easingPoints[0], easingPoints[1], easingPoints[2], easingPoints[3])
+		: BezierEasing(0.16, 1, 0.3, 1);
+	metricAnimations.forEach((animation) => animation.stop());
+	metricAnimations = Array.from(document.querySelectorAll<HTMLElement>('.overview-metric')).map((element, index) =>
+		animate(element, { opacity: [0, 1], y: [10, 0] }, { duration, delay: index * stagger, ease: dashboardEntranceEase })
+	);
+}
 const onThemeChange = () => void nextTick(renderChart);
 
 watch([trend, messageChartRef], renderChart, { flush: 'post' });
@@ -656,6 +686,7 @@ onMounted(() => {
 	if (trendPlotRef.value) chartResizeObserver.observe(trendPlotRef.value);
 	window.addEventListener('iotsharp-theme-change', onThemeChange);
 	refreshDashboard();
+	nextTick(animateOverviewMetrics);
 });
 
 onActivated(() => void nextTick(resizeChart));
@@ -663,6 +694,8 @@ onBeforeUnmount(() => {
 	latestTrendRequest++;
 	chartResizeObserver?.disconnect();
 	window.removeEventListener('iotsharp-theme-change', onThemeChange);
+	metricAnimations.forEach((animation) => animation.stop());
+	metricAnimations = [];
 	chartInstance?.dispose();
 });
 </script>
@@ -796,6 +829,10 @@ onBeforeUnmount(() => {
 	font-size: var(--iotsharp-font-metric);
 	font-weight: 700;
 	font-variant-numeric: tabular-nums;
+}
+
+.overview-metric dd :deep(number-flow-vue) {
+	display: inline-block;
 }
 
 .overview-metric small {
