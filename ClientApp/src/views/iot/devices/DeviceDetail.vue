@@ -325,7 +325,8 @@ defineExpose({
 
 :deep(.device-detail-drawer .el-drawer__body) {
 	padding: var(--iotsharp-space-20);
-	background: linear-gradient(180deg, #f8fbff 0%, #f4f8fc 100%);
+	background: var(--iotsharp-page-gradient);
+	color: var(--iotsharp-text);
 }
 
 .device-detail {
@@ -338,11 +339,9 @@ defineExpose({
 .device-detail__hero,
 .detail-card,
 .device-detail__tabs-wrap {
-	border: 1px solid rgba(148, 163, 184, 0.16);
-	background:
-		radial-gradient(circle at top right, rgba(14, 165, 233, 0.08), transparent 24%),
-		linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.94));
-	box-shadow: 0 20px 45px rgba(15, 23, 42, 0.08);
+	border: 1px solid var(--iotsharp-border);
+	background: var(--iotsharp-surface);
+	box-shadow: var(--iotsharp-shadow-panel);
 }
 
 .device-detail__hero {
@@ -355,7 +354,7 @@ defineExpose({
 
 .device-detail__eyebrow {
 	margin-bottom: var(--iotsharp-space-10);
-	color: #0f766e;
+	color: var(--iotsharp-accent);
 	font-size: var(--iotsharp-font-label);
 	font-weight: 700;
 	letter-spacing: 0.18em;
@@ -370,13 +369,13 @@ defineExpose({
 
 	h2 {
 		margin: 0 0 var(--iotsharp-space-10);
-		color: #0f172a;
+		color: var(--iotsharp-text);
 		font-size: var(--iotsharp-font-display);
 		letter-spacing: -0.04em;
 	}
 
 	p {
-		color: #64748b;
+		color: var(--iotsharp-text-muted);
 		font-size: var(--iotsharp-font-body);
 		line-height: 1.8;
 	}
@@ -401,8 +400,8 @@ defineExpose({
 .quick-info-item {
 	padding: var(--iotsharp-space-16) var(--iotsharp-space-16);
 	border-radius: var(--iotsharp-radius-panel);
-	border: 1px solid rgba(148, 163, 184, 0.12);
-	background: rgba(255, 255, 255, 0.8);
+	border: 1px solid var(--iotsharp-border);
+	background: var(--iotsharp-surface-muted);
 }
 
 .status-pill {
@@ -413,13 +412,18 @@ defineExpose({
 }
 
 .status-pill--online {
-	color: #059669;
-	background: rgba(16, 185, 129, 0.1);
+	color: var(--iotsharp-success);
+	background: var(--iotsharp-success-surface);
 }
 
 .status-pill--offline {
-	color: #dc2626;
-	background: rgba(239, 68, 68, 0.1);
+	color: var(--iotsharp-danger);
+	background: var(--iotsharp-danger-surface);
+}
+
+.status-pill--unknown {
+	color: var(--iotsharp-info);
+	background: var(--iotsharp-info-surface);
 }
 
 .hero-meta-item {
@@ -429,12 +433,12 @@ defineExpose({
 	min-width: var(--iotsharp-size-summary-wide);
 
 	span {
-		color: #64748b;
+		color: var(--iotsharp-text-muted);
 		font-size: var(--iotsharp-font-label);
 	}
 
 	strong {
-		color: #0f172a;
+		color: var(--iotsharp-text);
 		font-size: var(--iotsharp-font-title);
 		font-weight: 700;
 	}
@@ -447,20 +451,20 @@ defineExpose({
 }
 
 .summary-card__label {
-	color: #64748b;
+	color: var(--iotsharp-text-muted);
 	font-size: var(--iotsharp-font-label);
 }
 
 .summary-card__value {
 	margin: var(--iotsharp-space-10) 0 var(--iotsharp-space-8);
-	color: #0f172a;
+	color: var(--iotsharp-text);
 	font-size: var(--iotsharp-font-heading);
 	font-weight: 700;
 	word-break: break-all;
 }
 
 .summary-card p {
-	color: #64748b;
+	color: var(--iotsharp-text-muted);
 	font-size: var(--iotsharp-font-label);
 	line-height: 1.7;
 }
@@ -475,6 +479,23 @@ defineExpose({
 	align-items: center;
 	gap: var(--iotsharp-gap-compact);
 	font-weight: 600;
+}
+
+:deep(.device-detail-tabs .el-tabs__item) {
+	color: var(--iotsharp-text-soft);
+}
+
+:deep(.device-detail-tabs .el-tabs__item.is-active),
+:deep(.device-detail-tabs .el-tabs__item:hover) {
+	color: var(--iotsharp-accent);
+}
+
+:deep(.device-detail-tabs .el-tabs__active-bar) {
+	background-color: var(--iotsharp-accent);
+}
+
+:deep(.device-detail-tabs .el-tabs__nav-wrap::after) {
+	background-color: var(--iotsharp-border);
 }
 
 .detail-pane {
@@ -501,12 +522,12 @@ defineExpose({
 
 	h3 {
 		margin: 0 0 var(--iotsharp-space-8);
-		color: #0f172a;
+		color: var(--iotsharp-text);
 		font-size: var(--iotsharp-font-metric);
 	}
 
 	p {
-		color: #64748b;
+		color: var(--iotsharp-text-muted);
 		font-size: var(--iotsharp-font-compact);
 		line-height: 1.7;
 	}
@@ -523,7 +544,7 @@ defineExpose({
 
 .detail-cert-row__label {
 	width: var(--iotsharp-size-detail-offset);
-	color: #64748b;
+	color: var(--iotsharp-text-muted);
 }
 
 .detail-cert-row__value {
@@ -542,12 +563,12 @@ defineExpose({
 	gap: var(--iotsharp-gap-compact);
 
 	span {
-		color: #64748b;
+		color: var(--iotsharp-text-muted);
 		font-size: var(--iotsharp-font-label);
 	}
 
 	strong {
-		color: #0f172a;
+		color: var(--iotsharp-text);
 		font-size: var(--iotsharp-font-title);
 		word-break: break-all;
 	}
