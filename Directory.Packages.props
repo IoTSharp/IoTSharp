@@ -31,7 +31,7 @@
     <PackageVersion Include="DotNetDiag.HealthChecks.ClickHouse" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.InfluxDB" Version="11.0.6" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Kafka" Version="11.0.6" />
-    <PackageVersion Include="DotNetDiag.HealthChecks.MongoDb" Version="10.0.7" />
+    <PackageVersion Include="DotNetDiag.HealthChecks.MongoDb" Version="11.0.6" />
     <PackageVersion Include="DotNetDiag.HealthChecks.MySql" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.NpgSql" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Oracle" Version="10.0.8" />
@@ -133,7 +133,7 @@
     <PackageVersion Include="Rin.Mvc" Version="2.6.0" />
     <PackageVersion Include="RulesEngine" Version="6.0.1" />
     <PackageVersion Include="Savorboard.CAP.InMemoryMessageQueue" Version="10.0.0" />
-    <PackageVersion Include="SharpCompress" Version="0.48.0" />
+    <PackageVersion Include="SharpCompress" Version="0.48.1" />
     <PackageVersion Include="ShardingCore" Version="7.10.2.1" />
     <PackageVersion Include="SkiaSharp" Version="4.148.0" />
     <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.148.0" />
