@@ -22,7 +22,7 @@
 		"@fast-crud/ui-element": "1.29.2",
 		"@fast-crud/ui-interface": "1.29.2",
 		"@form-create/element-ui": "^3.1.32",
-		"@iconify/vue": "^4.1.2",
+		"@iconify/vue": "^5.0.6",
 		"@number-flow/vue": "0.5.2",
 		"@vueuse/components": "^15.1.0",
 		"@vueuse/core": "^15.1.0",
