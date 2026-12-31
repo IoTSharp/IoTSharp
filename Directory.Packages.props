@@ -31,7 +31,7 @@
     <PackageVersion Include="DotNetDiag.HealthChecks.ClickHouse" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.InfluxDB" Version="11.0.6" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Kafka" Version="10.0.8" />
-    <PackageVersion Include="DotNetDiag.HealthChecks.MongoDb" Version="10.0.7" />
+    <PackageVersion Include="DotNetDiag.HealthChecks.MongoDb" Version="11.0.6" />
     <PackageVersion Include="DotNetDiag.HealthChecks.MySql" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.NpgSql" Version="10.0.8" />
     <PackageVersion Include="DotNetDiag.HealthChecks.Oracle" Version="10.0.8" />
