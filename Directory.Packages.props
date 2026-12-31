@@ -129,8 +129,6 @@
     <PackageVersion Include="PrettyLogging.Console" Version="1.0.3" />
     <PackageVersion Include="Quartz.AspNetCore" Version="3.18.2" />
     <PackageVersion Include="RestSharp" Version="114.0.0" />
-    <PackageVersion Include="Rin" Version="2.6.0" />
-    <PackageVersion Include="Rin.Mvc" Version="2.6.0" />
     <PackageVersion Include="RulesEngine" Version="6.0.1" />
     <PackageVersion Include="Savorboard.CAP.InMemoryMessageQueue" Version="10.0.0" />
     <PackageVersion Include="SharpCompress" Version="0.48.1" />

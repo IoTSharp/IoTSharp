@@ -69,6 +69,12 @@ namespace IoTSharp.Contracts
         /// </summary>
         public bool EnableSwagger { get; set; }
 
+        /// <summary>仅在需要系统管理员检查消息时开放 CAP 管理界面。</summary>
+        public bool EnableCapDashboard { get; set; }
+
+        /// <summary>按节点 ID 绑定的宿主脚本审批值，格式为小写引擎名、冒号及源码 UTF-8 SHA-256。</summary>
+        public Dictionary<Guid, string> ApprovedRuleScripts { get; set; } = new();
+
         [DefaultValue(EventBusFramework.CAP)]
         public EventBusFramework EventBus { get; set; } = EventBusFramework.CAP;
         /// <summary>

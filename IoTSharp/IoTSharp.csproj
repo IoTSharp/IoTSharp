@@ -101,8 +101,7 @@
 		<PackageReference Include="NSwag.AspNetCore" />
 		<PackageReference Include="PrettyLogging.Console" />
 		<PackageReference Include="Packaging.Targets" PrivateAssets="all" />
-		<PackageReference Include="Rin" />
-		<PackageReference Include="Rin.Mvc" />
+
 		<PackageReference Include="RulesEngine" />
 		<PackageReference Include="SonnetDB.Quartz" />
 		<PackageReference Include="SkiaSharp" />

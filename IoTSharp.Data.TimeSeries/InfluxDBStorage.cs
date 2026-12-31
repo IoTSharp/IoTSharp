@@ -12,6 +12,7 @@ using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -45,8 +46,7 @@ namespace IoTSharp.Storage
             _org = nameValueCollection.Get("org");
             _bucket = nameValueCollection.Get("bucket");
             _token = nameValueCollection.Get("token");
-            _latest = nameValueCollection.Get("latest");
-            _latest ??= "-72h";
+            _latest = NormalizeLatest(nameValueCollection.Get("latest"));
             //string logLevel = nameValueCollection.Get("logLevel");
             //string timeout = nameValueCollection.Get("timeout");
             //string readWriteTimeout = nameValueCollection.Get("readWriteTimeout");
@@ -58,7 +58,7 @@ namespace IoTSharp.Storage
             InfluxDBClient _taos = _taospool.Get();
             var query = _taos.GetQueryApi();
             var v = query.QueryAsync(@$"	
-from(bucket: ""{_bucket}"")
+from(bucket: {FluxString(_bucket)})
 |> range(start: {_latest})
   |> filter(fn: (r) => r[""_measurement""] == ""TelemetryData"")
   |> filter(fn: (r) => r[""DeviceId""] == ""{deviceId}"")
@@ -72,14 +72,14 @@ from(bucket: ""{_bucket}"")
         {
             InfluxDBClient _taos = _taospool.Get();
             var query = _taos.GetQueryApi();
-            var kvs = from k in keys.Split(';', ',')
-                      select $"r[\"_field\"] == \"{k}\"";
+            if (string.IsNullOrWhiteSpace(keys)) return GetTelemetryLatest(deviceId);
+            var fieldFilter = BuildFieldFilter(keys);
             var v = query.QueryAsync(@$"	
-from(bucket: ""{_bucket}"")
+from(bucket: {FluxString(_bucket)})
 |> range(start: {_latest})
 |> filter(fn: (r) => r[""_measurement""] == ""TelemetryData"")
 |> filter(fn: (r) => r[""DeviceId""] == ""{deviceId}"")
-|> filter(fn: (r) => {string.Join(" or ", kvs)})
+|> filter(fn: (r) => {fieldFilter})
 |> group(columns: [""_field""])
 |> last()");
             _taospool.Return(_taos);
@@ -155,15 +155,13 @@ from(bucket: ""{_bucket}"")
             InfluxDBClient _taos = _taospool.Get();
             var query = _taos.GetQueryApi();
             var sb = new StringBuilder();
-            sb.AppendLine(@$"from(bucket: ""{_bucket}"")");
-            sb.AppendLine($"|> range(start: {begin.ToLocalTime():o},stop:{end.ToLocalTime():o})");
+            sb.AppendLine(@$"from(bucket: {FluxString(_bucket)})");
+            sb.AppendLine($"|> range(start: {FluxTime(begin)}, stop: {FluxTime(end)})");
             sb.AppendLine(@$"|> filter(fn: (r) => r[""_measurement""] == ""TelemetryData"")");
             sb.AppendLine(@$"|> filter(fn: (r) => r[""DeviceId""] == ""{deviceId}"")");
             if (!string.IsNullOrEmpty(keys))
             {
-                var kvs = from k in keys.Split(';', ',')
-                          select $"r[\"_field\"] == \"{k}\"";
-                sb.AppendLine(@$"|> filter(fn: (r) => {string.Join(" or ", kvs)})");
+                sb.AppendLine($"|> filter(fn: (r) => {BuildFieldFilter(keys)})");
                 sb.AppendLine(@$"|> group(columns: [""_field""])");
             }
             if (every > TimeSpan.Zero && aggregate != Aggregate.None)
@@ -245,6 +243,38 @@ from(bucket: ""{_bucket}"")
                 _logger.LogError(ex, $"{msg.DeviceId}数据处理失败{ex.Message} {ex.InnerException?.Message} ");
             }
             return (result, telemetries);
+        }
+
+        /// <summary>生成 Flux 字符串字面量，避免测点名或配置名改变查询语义。</summary>
+        private static string FluxString(string? value)
+            => $"\"{(value ?? string.Empty).Replace("\\", "\\\\", StringComparison.Ordinal)
+                .Replace("\"", "\\\"", StringComparison.Ordinal)
+                .Replace("\r", "\\r", StringComparison.Ordinal)
+                .Replace("\n", "\\n", StringComparison.Ordinal)}\"";
+
+        /// <summary>用固定格式生成时间字面量，避免本地化格式影响 Flux 解析。</summary>
+        private static string FluxTime(DateTime value)
+            => value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+
+        /// <summary>限制配置中的相对时间为简单持续时间，非法值回退到默认观察窗口。</summary>
+        private static string NormalizeLatest(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 32 || value[0] != '-')
+                return "-72h";
+            return value.All(c => char.IsAsciiDigit(c) || c is '-' or '+' or '.' or 's' or 'm' or 'h' or 'd' or 'w')
+                ? value : "-72h";
+        }
+
+        /// <summary>将逗号或分号分隔的测点名编码为固定数量的 Flux 比较项。</summary>
+        private static string BuildFieldFilter(string keys)
+        {
+            var fields = keys.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(key => key.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .Take(256)
+                .Select(FluxString)
+                .ToArray();
+            return fields.Length == 0 ? "false" : string.Join(" or ", fields.Select(field => $"r[\\\"_field\\\"] == {field}"));
         }
 
         public Task<bool> CheckTelemetryStorage()

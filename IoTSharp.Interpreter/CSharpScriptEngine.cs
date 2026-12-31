@@ -60,7 +60,9 @@ namespace IoTSharp.Interpreter
             dynamic obj = JsonObjectSerializer.DeserializeExpando(input);
             dynamic result = runscript(obj);
             var json = JsonObjectSerializer.Serialize(result);
-            _logger.LogDebug($"source:{Environment.NewLine}{_source}{Environment.NewLine}{Environment.NewLine}input:{Environment.NewLine}{input}{Environment.NewLine}{Environment.NewLine} ouput:{Environment.NewLine}{json}{Environment.NewLine}{Environment.NewLine}");
+            var outputLength = ((object?)json)?.ToString()?.Length ?? 0;
+            _logger.LogDebug("脚本执行完成，源码长度 {SourceLength}，输入长度 {InputLength}，输出长度 {OutputLength}",
+                _source?.Length ?? 0, input?.Length ?? 0, outputLength);
 
             return json;
         }

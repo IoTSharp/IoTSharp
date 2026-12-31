@@ -34,6 +34,12 @@ namespace IoTSharp.EventBus.CAP
             var services = opt.services;
             services.AddTransient<ISubscriber, CapSubscriber>();
             services.AddTransient<IPublisher, CapPublisher>();
+            const string dashboardPolicy = "IoTSharp.CapDashboard";
+            if (settings.EnableCapDashboard)
+            {
+                services.AddAuthorization(options => options.AddPolicy(dashboardPolicy, policy => policy
+                    .RequireAuthenticatedUser().RequireRole(nameof(UserRole.SystemAdmin))));
+            }
             services.AddCap(x =>
             {
                 string _hc_EventBusStore = $"{nameof(EventBusStore)}-{Enum.GetName(settings.EventBusStore)}";
@@ -124,8 +130,14 @@ namespace IoTSharp.EventBus.CAP
                         x.UseInMemoryMessageQueue();
                         break;
                 }
-                x.UseDashboard();
-                //x.UseDiscovery();
+                if (settings.EnableCapDashboard)
+                {
+                    x.UseDashboard(options =>
+                    {
+                        options.AllowAnonymousExplicit = false;
+                        options.AuthorizationPolicy = dashboardPolicy;
+                    });
+                }
             });
         }
 

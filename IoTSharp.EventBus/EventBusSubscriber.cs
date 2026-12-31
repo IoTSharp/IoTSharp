@@ -102,7 +102,7 @@ namespace IoTSharp.EventBus
                                 throw new AggregateException("连接或活动属性未完整保存。", result2.exceptions.Values);
                             result2.exceptions?.ToList().ForEach(ex =>
                             {
-                                _logger.LogError($"{ex.Key} {ex.Value} {JsonObjectSerializer.Serialize(msg.MsgBody[ex.Key])}");
+                                _logger.LogError(ex.Value, "属性 {AttributeKey} 保存失败，异常类型 {ExceptionType}", ex.Key, ex.Value.GetType().Name);
                             });
                             if (_event != EventType.None)
                             {
@@ -128,15 +128,11 @@ namespace IoTSharp.EventBus
             }
             catch (DbUpdateException due) when (!orderedData && !SonnetDbWriteRecovery.ShouldPropagate(due))
             {
-                var dc = msg.ToDictionary();
-                string json = JsonObjectSerializer.Serialize(dc);
-                _logger.LogError(due, "StoreAttributeData DbUpdateException:" + due.InnerException?.Message + Environment.NewLine + json + Environment.NewLine);
+                _logger.LogError(due, "属性保存失败，异常类型 {ExceptionType}", due.GetType().Name);
             }
             catch (Exception ex) when (!orderedData && !SonnetDbWriteRecovery.ShouldPropagate(ex))
             {
-                var dc = msg.ToDictionary();
-                string json = JsonObjectSerializer.Serialize(dc);
-                _logger.LogError(ex, "StoreAttributeData:" + ex.Message + Environment.NewLine + json + Environment.NewLine);
+                _logger.LogError(ex, "属性保存失败，异常类型 {ExceptionType}", ex.GetType().Name);
             }
         }
 
@@ -320,14 +316,15 @@ namespace IoTSharp.EventBus
                         else
                         {
                             //如果设备通过网关创建， 当警告先来， 设备创建再后会出现此问题。
-                            _logger.LogWarning($"处理{alarmDto.OriginatorName} 的告警{alarmDto.AlarmType} 错误:{alm.Code}-{alm.Msg}");
+                            _logger.LogWarning("告警处理失败，来源长度 {OriginatorLength}，类型长度 {AlarmTypeLength}，代码 {ErrorCode}",
+                                alarmDto.OriginatorName?.Length ?? 0, alarmDto.AlarmType?.Length ?? 0, alm.Code);
                         }
                     }
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, $"处理{alarmDto.OriginatorName} 的告警{alarmDto.AlarmType} 时遇到异常:{ex.Message}");
+                _logger.LogError(ex, "告警处理异常，异常类型 {ExceptionType}", ex.GetType().Name);
 
             }
         }

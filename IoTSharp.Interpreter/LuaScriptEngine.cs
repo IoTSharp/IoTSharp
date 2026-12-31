@@ -33,11 +33,8 @@ namespace IoTSharp.Interpreter
             }
 
             var outputjson = ToJsonNode(result)?.ToJsonString(JsonOptions.Default) ?? "null";
-            _logger.LogDebug("source:{NewLine}{Source}{NewLine}{NewLine}input:{NewLine}{Input}{NewLine}{NewLine}output:{NewLine}{Output}{NewLine}{NewLine}",
-                Environment.NewLine,
-                _source,
-                input,
-                outputjson);
+            _logger.LogDebug("Lua 脚本执行完成，源码长度 {SourceLength}，输入长度 {InputLength}，输出长度 {OutputLength}",
+                _source?.Length ?? 0, input?.Length ?? 0, outputjson?.Length ?? 0);
 
             return outputjson;
         }

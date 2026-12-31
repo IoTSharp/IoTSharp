@@ -1,5 +1,7 @@
 ﻿using IoTSharp.Contracts;
 using IoTSharp.Data;
+using IoTSharp.Data.Extensions;
+using IoTSharp.Extensions;
 using IoTSharp.Dtos;
 using IoTSharp.Models.FormFieldTypes;
 using Microsoft.AspNetCore.Authorization;
@@ -21,12 +23,17 @@ namespace IoTSharp.Controllers
             this._context = context;
         }
 
-        //测试动态表单的远程数据源
+        /// <summary>在调用者可见的有效设备内按名称筛选，只返回表单需要的标识及显示名。</summary>
         [HttpGet]
         public ApiResult<List<NzOption>> GetDeviceListForComboxDataSouce(string q)
         {
+            var profile = this.GetUserProfile();
+            var devices = _context.Device.WithActiveOwnership().Where(d => d.TenantId == profile.Tenant);
+            if (!User.IsInRole(nameof(UserRole.TenantAdmin)) && !User.IsInRole(nameof(UserRole.SystemAdmin)))
+                devices = devices.Where(d => d.CustomerId == profile.Customer);
+            if (!string.IsNullOrWhiteSpace(q)) devices = devices.Where(d => d.Name.Contains(q));
             return new ApiResult<List<NzOption>>(ApiCode.Success, "Ok",
-                _context.Device.Skip(0).Take(10).ToList()
+                devices.OrderBy(d => d.Name).ThenBy(d => d.Id).Take(10).Select(d => new { d.Id, d.Name }).ToList()
                     .Select(c => new NzOption { value = c.Id.ToString(), label = c.Name, title = c.Name }).ToList());
         }
     }

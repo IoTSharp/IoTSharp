@@ -233,11 +233,9 @@ namespace IoTSharp
                 {
                     // 请求开始和结束日志由宿主在路由前生成，可能包含路径中的认证凭据。
                     loggingBuilder.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
-                    loggingBuilder.AddRinLogger();
                     loggingBuilder.AddPrettyConsole();
                 }
             );
-            services.AddRin();
             services.AddOpenApiDocument(configure =>
             {
                 Assembly assembly = typeof(Startup).GetTypeInfo().Assembly;
@@ -563,18 +561,10 @@ namespace IoTSharp
             var settings = new AppSettings();
             Configuration.Bind(settings);
 
-            if ((env.IsDevelopment() || !env.IsEnvironment("Production")) && !env.IsEnvironment("Test"))
+            // 共享宿主不记录请求和响应正文，开发环境也可能处理真实凭据。
+            if (env.IsDevelopment())
             {
-                // 开发诊断不捕获 OAuth 请求头和包含一次性密钥的管理响应。
-                app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/oauth2")
-                    && !ctx.Request.Path.StartsWithSegments("/api/IntegrationApplications")
-                    && !ctx.Request.Path.StartsWithSegments("/api/v1/integrations"), branch =>
-                {
-                    branch.UseRin();
-                    branch.UseRinMvcSupport();
-                });
                 app.UseDeveloperExceptionPage();
-                app.UseRinDiagnosticsHandler();
             }
             else
             {

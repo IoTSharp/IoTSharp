@@ -54,7 +54,8 @@ namespace IoTSharp.Interpreter
             }
 
             var json = IoTSharp.Data.JsonDB.JsonDbExecutor.Execute(source, input, _methods);
-            _logger.LogDebug($"source:{Environment.NewLine}{source}{Environment.NewLine}{Environment.NewLine}input:{Environment.NewLine}{input}{Environment.NewLine}{Environment.NewLine} ouput:{Environment.NewLine}{json}{Environment.NewLine}{Environment.NewLine}");
+            _logger.LogDebug("SQL 脚本执行完成，源码长度 {SourceLength}，输入长度 {InputLength}，输出长度 {OutputLength}",
+                source?.Length ?? 0, input?.Length ?? 0, json?.Length ?? 0);
             return json;
         }
 

@@ -47,8 +47,8 @@ namespace IoTSharp.Controllers
             var profile = this.GetUserProfile();
             if (!User.IsInRole(nameof(UserRole.SystemAdmin)) && tenantId != profile.Tenant)
                 return new ApiResult<List<Customer>>(ApiCode.DoNotAllow, "只能读取当前租户的客户。", []);
-            var query = _context.Customer.Where(c => c.Tenant.Id == tenantId && !c.Deleted);
-            if (IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this))
+            var query = _context.Customer.Where(c => c.Tenant.Id == tenantId && !c.Tenant.Deleted && !c.Deleted);
+            if (!CanManageTenant(tenantId))
                 query = query.Where(c => c.Id == profile.Customer);
             return new ApiResult<List<Customer>>(ApiCode.Success, "OK", await query.ToListAsync());
         }
@@ -92,13 +92,11 @@ namespace IoTSharp.Controllers
         [ProducesDefaultResponseType]
         public async Task<ApiResult<AISettingsDto>> SetAISettings([FromRoute] Guid customerId, [FromBody] AISettingsSetDto dto)
         {
-            var profile = this.GetUserProfile();
             if (customerId != Guid.Empty)
             {
-                var querym = _context.Customer.Include(c => c.Tenant).Include(s => s.AISettings).Where(c => !c.Deleted && c.Tenant.Id == profile.Tenant && c.Id == customerId);
-                if (querym.Any())
+                var d = await FindCustomerForSettingsAsync(customerId);
+                if (d != null)
                 {
-                    var d = await querym.FirstOrDefaultAsync();
 
                     if (d.AISettings == null)
                     {
@@ -139,13 +137,11 @@ namespace IoTSharp.Controllers
         [ProducesDefaultResponseType]
         public async Task<ApiResult<AISettingsDto>> GetAISettings([FromRoute] Guid customerId)
         {
-            var profile = this.GetUserProfile();
             if (customerId != Guid.Empty)
             {
-                var querym = _context.Customer.Include(c => c.Tenant).Include(s => s.AISettings).Where(c => !c.Deleted && c.Tenant.Id == profile.Tenant && c.Id == customerId);
-                if (querym.Any())
+                var d = await FindCustomerForSettingsAsync(customerId);
+                if (d != null)
                 {
-                    var d = await querym.FirstOrDefaultAsync();
                     var s = d?.AISettings ?? new AISettings() { Name = "None" };
                     var data = new AISettingsDto() { Enable = s.Enable, MCP_API_KEY = s.MCP_API_KEY, Name = s.Name };
                     return new ApiResult<AISettingsDto>(ApiCode.Success, "OK", data);
@@ -304,31 +300,44 @@ namespace IoTSharp.Controllers
                 && id != Guid.Empty;
         }
 
+        /// <summary>系统管理员可明确指定租户，租户管理员只管理自己的客户目录。</summary>
+        private bool CanManageTenant(Guid tenantId) => tenantId != Guid.Empty &&
+            (User.IsInRole(nameof(UserRole.SystemAdmin)) ||
+             (User.IsInRole(nameof(UserRole.TenantAdmin)) && TryGetClaimId(IoTSharpClaimTypes.Tenant, out var own) && own == tenantId));
+
+        /// <summary>读取、轮换客户密钥前均按客户资料的同一归属策略授权。</summary>
+        private async Task<Customer> FindCustomerForSettingsAsync(Guid id)
+        {
+            var customer = await _context.Customer.Include(c => c.Tenant).Include(c => c.AISettings)
+                .SingleOrDefaultAsync(c => c.Id == id && !c.Deleted && c.Tenant != null && !c.Tenant.Deleted);
+            return customer != null && CanAccessCustomer(customer) ? customer : null;
+        }
+
         /// <summary>
         /// 为当前客户所在的租户新增客户
         /// </summary>
         /// <param name="customer"></param>
         /// <returns></returns>
-        [Authorize(Roles = nameof(UserRole.CustomerAdmin))]
+        [Authorize(Roles = nameof(UserRole.TenantAdmin) + "," + nameof(UserRole.SystemAdmin))]
         [HttpPost]
         public async Task<ApiResult<Customer>> PostCustomer(CustomerDto customer)
         {
-            if (customer.TenantId != Guid.Empty && (User.IsInRole(nameof(UserRole.SystemAdmin)) || User.IsInRole(nameof(UserRole.TenantAdmin))))
+            var tenantId = customer?.TenantId ?? Guid.Empty;
+            if (tenantId == Guid.Empty) TryGetClaimId(IoTSharpClaimTypes.Tenant, out tenantId);
+            if (customer == null || !CanManageTenant(tenantId))
+                return new(ApiCode.DoNotAllow, "无权新增客户。", null);
+            var tenant = await _context.Tenant.SingleOrDefaultAsync(t => t.Id == tenantId && !t.Deleted);
+            if (tenant == null) return new(ApiCode.CantFindObject, "租户不存在。", null);
+            var created = new Customer
             {
-                var tent = _context.Tenant.Find(customer.TenantId);
-                customer.Tenant = tent;
-            }
-            else
-            {
-                var tid = User.Claims.First(c => c.Type == IoTSharpClaimTypes.Tenant);
-                var tidguid = new Guid(tid.Value);
-                var tent = _context.Tenant.Find(tidguid);
-                customer.Tenant = tent;
-            }
-            _context.Customer.Add(customer);
+                Tenant = tenant, Name = customer.Name, Email = customer.Email, Phone = customer.Phone,
+                Country = customer.Country, Province = customer.Province, City = customer.City,
+                Street = customer.Street, Address = customer.Address, ZipCode = customer.ZipCode
+            };
+            _context.Customer.Add(created);
             await _context.SaveChangesAsync();
 
-            return new ApiResult<Customer>(ApiCode.Success, "Ok", await _context.Customer.SingleOrDefaultAsync(c => c.Id == customer.Id));
+            return new ApiResult<Customer>(ApiCode.Success, "Ok", created);
         }
 
         /// <summary>
@@ -337,20 +346,20 @@ namespace IoTSharp.Controllers
         /// <param name="id"></param>
         /// <returns></returns>
         // DELETE: api/Customers/5
-        [Authorize(Roles = nameof(UserRole.TenantAdmin))]
+        [Authorize(Roles = nameof(UserRole.TenantAdmin) + "," + nameof(UserRole.SystemAdmin))]
         [HttpDelete("{id}")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiResult), StatusCodes.Status404NotFound)]
         [ProducesDefaultResponseType]
         public async Task<ApiResult<Customer>> DeleteCustomer(Guid id)
         {
-            var customer = await _context.Customer.FindAsync(id);
-            if (customer == null)
+            var customer = await _context.Customer.Include(c => c.Tenant)
+                .SingleOrDefaultAsync(c => c.Id == id && !c.Deleted && c.Tenant != null && !c.Tenant.Deleted);
+            if (customer == null || !CanManageTenant(customer.Tenant.Id))
             {
                 return new ApiResult<Customer>(ApiCode.NotFoundCustomer, "This customer was not found", null);
             }
             customer.Deleted = true;
-            _context.Customer.Update(customer);
             await _context.SaveChangesAsync();
             return new ApiResult<Customer>(ApiCode.Success, "Ok", customer);
         }

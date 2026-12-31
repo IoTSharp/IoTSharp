@@ -20,6 +20,7 @@ namespace IoTSharp.Controllers
     /// </summary>
     [Route("api/[controller]/[action]")]
     [ApiController]
+    [Microsoft.AspNetCore.Authorization.Authorize]
     public class AlarmController : ControllerBase
     {
         private readonly ApplicationDbContext _context;
@@ -37,39 +38,8 @@ namespace IoTSharp.Controllers
         [HttpPost]
         public async Task<ApiResult> Occurred([FromBody] CreateAlarmDto dto)
         {
-            var oname = dto.OriginatorName;
-            Guid? sourceId = Guid.TryParse(oname, out var parsedId) ? parsedId : null;
-            return await _context.OccurredAlarm(dto, _alarm =>
-            {
-                Guid originator = Guid.Empty;
-                switch (dto.OriginatorType)
-                {
-                    case OriginatorType.Device:
-                        originator =
-                            _context.Device.FirstOrDefault(d => (d.Id == sourceId || d.Name == oname) && d.Deleted == false)?.Id ??
-                            Guid.Empty;
-                        break;
-
-                    case OriginatorType.Gateway:
-                        originator =
-                            _context.Gateway.FirstOrDefault(d => (d.Id == sourceId || d.Name == oname) && d.Deleted == false)?.Id ??
-                            Guid.Empty;
-                        break;
-
-                    case OriginatorType.Asset:
-                        originator =
-                            _context.Assets.FirstOrDefault(d => (d.Id == sourceId || d.Name == oname) && d.Deleted == false)?.Id ??
-                            Guid.Empty;
-                        break;
-
-                    case OriginatorType.Unknow:
-                    default:
-                        break;
-                }
-
-                _alarm.OriginatorId = originator;
-                _context.JustFill(this, _alarm);
-            });
+            var profile = this.GetUserProfile();
+            return await _context.OccurredAlarm(dto, profile.Tenant, profile.Customer);
         }
 
         /// <summary>
@@ -165,22 +135,21 @@ namespace IoTSharp.Controllers
 
 
 
-        private object GetOriginator(Alarm Alarm)
+        /// <summary>历史告警的来源也要按当前归属复核，仅投影显示字段。</summary>
+        private object GetOriginator(Alarm alarm)
         {
-            switch (Alarm.OriginatorType)
+            var profile = this.GetUserProfile();
+            switch (alarm.OriginatorType)
             {
-                case OriginatorType.Unknow:
-
-                    break;
                 case OriginatorType.Device:
-                    return _context.Device.SingleOrDefault(c => c.Id == Alarm.OriginatorId);
-
                 case OriginatorType.Gateway:
-                    return _context.Device.SingleOrDefault(c => c.Id == Alarm.OriginatorId);
-
+                    return _context.Device.WithActiveOwnership().Where(c => c.Id == alarm.OriginatorId
+                        && c.TenantId == profile.Tenant && c.CustomerId == profile.Customer)
+                        .Select(c => new ModelOriginatorItem { Id = c.Id, Name = c.Name }).SingleOrDefault();
                 case OriginatorType.Asset:
-                    return _context.Assets.SingleOrDefault(c => c.Id == Alarm.OriginatorId);
-
+                    return _context.Assets.Where(c => !c.Deleted && c.Id == alarm.OriginatorId
+                        && c.Tenant.Id == profile.Tenant && c.Customer.Id == profile.Customer)
+                        .Select(c => new ModelOriginatorItem { Id = c.Id, Name = c.Name }).SingleOrDefault();
             }
 
             return null;

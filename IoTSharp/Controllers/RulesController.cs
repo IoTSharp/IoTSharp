@@ -45,6 +45,31 @@ namespace IoTSharp.Controllers
             _helper = helper;
         }
 
+        private bool CustomerScoped => !User.IsInRole(nameof(UserRole.TenantAdmin))
+            && !User.IsInRole(nameof(UserRole.SystemAdmin));
+
+        /// <summary>试运行、编辑和查询共用权限边界。租户管理员可以管理本租户的客户规则。</summary>
+        private IQueryable<FlowRule> VisibleRules()
+        {
+            var profile = this.GetUserProfile();
+            var query = _context.FlowRules.Where(r => r.Tenant.Id == profile.Tenant && !r.Tenant.Deleted
+                && r.Customer.Tenant.Id == profile.Tenant && !r.Customer.Deleted && r.RuleStatus > -1);
+            return CustomerScoped ? query.Where(r => r.Customer.Id == profile.Customer) : query;
+        }
+
+        /// <summary>节点必须同时属于已授权的规则及其当前有效版本。</summary>
+        private Task<bool> HasNodeAsync(Guid ruleId, Guid flowId) => VisibleRules().AnyAsync(rule =>
+            rule.RuleId == ruleId && _context.Flows.Any(node => node.FlowId == flowId && node.FlowStatus > 0
+                && node.FlowRule.RuleId == rule.RuleId && node.Tenant.Id == rule.Tenant.Id
+                && node.Customer.Id == rule.Customer.Id));
+
+        private IQueryable<BaseEvent> VisibleEvents()
+        {
+            var visible = VisibleRules();
+            return _context.BaseEvents.Where(e => e.EventStaus > -1 && e.Tenant.Id == e.FlowRule.Tenant.Id
+                && e.Customer.Id == e.FlowRule.Customer.Id && visible.Any(rule => rule.RuleId == e.FlowRule.RuleId));
+        }
+
         /// <summary>
         /// 更新节点的条件表达式
         /// </summary>
@@ -55,7 +80,10 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<bool>> UpdateFlowExpression(UpdateFlowExpression m)
         {
             var profile = this.GetUserProfile();
-            var flow = await _context.Flows.SingleOrDefaultAsync(c => c.FlowId == m.FlowId && c.Tenant.Id == profile.Tenant);
+            var visible = VisibleRules();
+            var flow = await _context.Flows.SingleOrDefaultAsync(c => c.FlowId == m.FlowId && c.Tenant.Id == profile.Tenant
+                && c.FlowStatus > 0 && c.Customer.Id == c.FlowRule.Customer.Id
+                && visible.Any(rule => rule.RuleId == c.FlowRule.RuleId));
             if (flow != null)
             {
                 flow.Conditionexpression = m.Expression;
@@ -73,7 +101,7 @@ namespace IoTSharp.Controllers
             var profile = this.GetUserProfile();
 
             Expression<Func<FlowRule, bool>> condition = x => x.RuleStatus > -1 && x.Tenant.Id == profile.Tenant;
-            if (IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this))
+            if (CustomerScoped)
                 condition = condition.And(x => x.Customer.Id == profile.Customer);
             if (!string.IsNullOrEmpty(m.Name))
             {
@@ -121,7 +149,7 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<bool>> Update(FlowRule m)
         {
             var profile = this.GetUserProfile();
-            var flowrule = _context.FlowRules.SingleOrDefault(c => c.RuleId == m.RuleId && c.Tenant.Id == profile.Tenant);
+            var flowrule = VisibleRules().SingleOrDefault(c => c.RuleId == m.RuleId);
             if (flowrule != null)
             {
                 try
@@ -145,7 +173,7 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<bool>> Delete(Guid id)
         {
             var profile = this.GetUserProfile();
-            var rule = _context.FlowRules.SingleOrDefault(c => c.RuleId == id && c.Tenant.Id == profile.Tenant);
+            var rule = VisibleRules().SingleOrDefault(c => c.RuleId == id);
             if (rule != null)
             {
                 try
@@ -175,7 +203,7 @@ namespace IoTSharp.Controllers
         public ApiResult<FlowRule> Get(Guid id)
         {
             var profile = this.GetUserProfile();
-            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
+            var scoped = CustomerScoped;
             var rule = _context.FlowRules.SingleOrDefault(c => c.RuleId == id && c.Tenant.Id == profile.Tenant
                 && (!scoped || c.Customer.Id == profile.Customer));
             if (rule != null)
@@ -196,7 +224,7 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<bool>> Fork(FlowRule flowRule)
         {
             var profile = this.GetUserProfile();
-            var rule = await _context.FlowRules.SingleOrDefaultAsync(c => c.RuleId == flowRule.RuleId && c.Tenant.Id == profile.Tenant);
+            var rule = await VisibleRules().SingleOrDefaultAsync(c => c.RuleId == flowRule.RuleId);
             if (rule != null)
             {
 
@@ -223,7 +251,8 @@ namespace IoTSharp.Controllers
                 _context.FlowRules.Add(newrule);
                 await _context.SaveChangesAsync();
 
-                var flows = _context.Flows.Where(c => c.FlowRule.RuleId == rule.RuleId && c.CreateId == rule.CreateId).ToList();
+                var flows = _context.Flows.Where(c => c.FlowRule.RuleId == rule.RuleId && c.CreateId == rule.CreateId
+                    && c.Tenant.Id == profile.Tenant && c.Customer.Id == c.FlowRule.Customer.Id).ToList();
                 var newflows = flows.Select(c => new Flow()
                 {
                     FlowRule = newrule,
@@ -275,9 +304,10 @@ namespace IoTSharp.Controllers
                 {
                     if (!_context.DeviceRules.Any(c => c.FlowRule.RuleId == m.rule && c.Device.Id == d))
                     {
-                        var dev = _context.Device.SingleOrDefault(c => c.Id == d && c.Tenant.Id == profile.Tenant);
-                        var rule = _context.FlowRules.SingleOrDefault(c =>
-                            c.RuleId == m.rule && c.Tenant.Id == profile.Tenant);
+                        var scoped = CustomerScoped;
+                        var dev = _context.Device.SingleOrDefault(c => c.Id == d && !c.Deleted && c.Tenant.Id == profile.Tenant
+                            && (!scoped || c.CustomerId == profile.Customer));
+                        var rule = VisibleRules().SingleOrDefault(c => c.RuleId == m.rule);
                         if (dev != null)
                         {
                             if (rule != null)
@@ -311,8 +341,11 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<bool>> DeleteDeviceRules(Guid deviceId, Guid ruleId)
         {
             var profile = this.GetUserProfile();
+            var scoped = CustomerScoped;
             var map = await _context.DeviceRules.Include(c => c.Device)
-                .Include(c => c.FlowRule).FirstOrDefaultAsync(c => c.FlowRule.RuleId == ruleId && c.Device.Id == deviceId && c.Device.Tenant.Id == profile.Tenant && c.FlowRule.Tenant.Id == profile.Tenant);
+                .Include(c => c.FlowRule).FirstOrDefaultAsync(c => c.FlowRule.RuleId == ruleId && c.Device.Id == deviceId
+                    && c.Device.Tenant.Id == profile.Tenant && c.FlowRule.Tenant.Id == profile.Tenant
+                    && (!scoped || (c.Device.CustomerId == profile.Customer && c.FlowRule.Customer.Id == profile.Customer)));
             if (map != null)
             {
                 _context.DeviceRules.Remove(map);
@@ -326,10 +359,11 @@ namespace IoTSharp.Controllers
         public ApiResult<List<FlowRule>> GetDeviceRules(Guid deviceId)
         {
             var profile = this.GetUserProfile();
-            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
+            var scoped = CustomerScoped;
             return new ApiResult<List<FlowRule>>(ApiCode.Success, "Ok", _context.DeviceRules.Include(c => c.Device)
                 .Where(c => c.Device.Id == deviceId && c.Device.Tenant.Id == profile.Tenant
-                    && (!scoped || c.Device.CustomerId == profile.Customer))
+                    && c.FlowRule.Tenant.Id == profile.Tenant
+                    && (!scoped || (c.Device.CustomerId == profile.Customer && c.FlowRule.Customer.Id == profile.Customer)))
                 .Select(c => c.FlowRule).Select(c => new FlowRule() { RuleId = c.RuleId, CreatTime = c.CreatTime, Name = c.Name, RuleDesc = c.RuleDesc }).ToList());
         }
 
@@ -339,7 +373,9 @@ namespace IoTSharp.Controllers
 
 
             var profile = this.GetUserProfile();
-            Expression<Func<DeviceRule, bool>> condition = x => x.Device.Customer.Id == profile.Customer && !x.Device.Deleted && x.Device.Tenant.Id == profile.Tenant && x.FlowRule.RuleId == m.ruleId;
+            var visible = VisibleRules();
+            Expression<Func<DeviceRule, bool>> condition = x => x.Device.Customer.Id == profile.Customer && !x.Device.Deleted && x.Device.Tenant.Id == profile.Tenant
+                && x.FlowRule.RuleId == m.ruleId && visible.Any(rule => rule.RuleId == x.FlowRule.RuleId);
             if (!string.IsNullOrEmpty(m.Name))
             {
                 if (System.Text.RegularExpressions.Regex.IsMatch(m.Name, @"(?im)^[{(]?[0-9A-F]{8}[-]?(?:[0-9A-F]{4}[-]?){3}[0-9A-F]{12}[)}]?$"))
@@ -371,7 +407,7 @@ namespace IoTSharp.Controllers
         public ApiResult<List<Flow>> GetFlows(Guid ruleId)
         {
             var profile = this.GetUserProfile();
-            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
+            var scoped = CustomerScoped;
             return new ApiResult<List<Flow>>(ApiCode.Success, "Ok",
                 _context.Flows.Include(c => c.FlowRule)
                 .Where(c => c.FlowRule.RuleId == ruleId && c.FlowStatus > 0 && c.Tenant.Id == profile.Tenant
@@ -405,7 +441,7 @@ namespace IoTSharp.Controllers
             }
 
             var profile = this.GetUserProfile();
-            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
+            var scoped = CustomerScoped;
             var CreatorId = Guid.NewGuid();
             var CreateDate = DateTime.UtcNow;
             var rule = _context.FlowRules.Include(c => c.Customer).Include(c => c.Tenant).FirstOrDefault(c =>
@@ -416,6 +452,11 @@ namespace IoTSharp.Controllers
             {
                 return new ApiResult<bool>(ApiCode.CantFindObject, "can't find that rule", false);
             }
+
+            if (!User.IsInRole(nameof(UserRole.SystemAdmin)) &&
+                (activity.BaseBpmnObjects?.Any(n => RuleScriptPolicy.RequiresApproval(n.BizObject?.flowscripttype)) == true
+                 || activity.Tasks?.Any(n => RuleScriptPolicy.RequiresApproval(n.BizObject?.flowscripttype)) == true))
+                return new(ApiCode.DoNotAllow, RuleScriptPolicy.Denied, false);
 
             rule.DefinitionsXml = m.Xml;
             rule.Creator = profile.Id.ToString();
@@ -706,13 +747,13 @@ namespace IoTSharp.Controllers
         [HttpPost]
         public ApiResult<bool> SaveDiagramV(ModelDiagram m)
         {
-            if (m is null || m.RuleId == Guid.Empty)
+            if (m?.nodes == null || m.lines == null || m.RuleId == Guid.Empty || m.nodes.Any(n => n == null) || m.lines.Any(l => l == null))
             {
                 return new ApiResult<bool>(ApiCode.InValidData, "diagram payload is invalid", false);
             }
 
             var profile = this.GetUserProfile();
-            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
+            var scoped = CustomerScoped;
             try
             {
                 var CreatorId = Guid.NewGuid();
@@ -725,6 +766,10 @@ namespace IoTSharp.Controllers
                 {
                     return new ApiResult<bool>(ApiCode.CantFindObject, "can't find that rule", false);
                 }
+
+                if (!User.IsInRole(nameof(UserRole.SystemAdmin))
+                    && m.nodes.Any(n => n.nodetype == "script" && RuleScriptPolicy.RequiresApproval(n.mata)))
+                    return new(ApiCode.DoNotAllow, RuleScriptPolicy.Denied, false);
 
                 rule.Creator = profile.Id.ToString();
                 rule.CreateId = CreatorId;
@@ -867,7 +912,7 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<ModelDiagram>> GetDiagramV(Guid id)
         {
             var profile = this.GetUserProfile();
-            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
+            var scoped = CustomerScoped;
 
             try
             {
@@ -972,7 +1017,7 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<Activity>> GetDiagram(Guid id)
         {
             var profile = this.GetUserProfile();
-            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
+            var scoped = CustomerScoped;
             var ruleflow = await _context.FlowRules.FirstOrDefaultAsync(c => c.RuleId == id && c.Tenant.Id == profile.Tenant
                 && (!scoped || c.Customer.Id == profile.Customer));
             if (ruleflow is null)
@@ -1469,7 +1514,6 @@ namespace IoTSharp.Controllers
                 return new ApiResult<dynamic>(ApiCode.InValidData, "workflow payload is invalid", null);
             }
 
-            var profile = this.GetUserProfile();
             form.TryGetPropertyValue("form", out var formdata);
             var ruleToken = form.SelectByPath("extradata.ruleflowid")?.GetStringValue();
             if (formdata is null || string.IsNullOrWhiteSpace(ruleToken) || !Guid.TryParse(ruleToken, out var ruleid))
@@ -1485,8 +1529,19 @@ namespace IoTSharp.Controllers
 
 
 
+            if (!await VisibleRules().AnyAsync(r => r.RuleId == ruleid))
+                return new(ApiCode.CantFindObject, "找不到该规则。", null);
             var testabizId = Guid.NewGuid().ToString(); //根据业务保存起来，用来查询执行事件和步骤
-            var result = await _flowRuleProcessor.RunFlowRules(ruleid, d, Guid.Empty, FlowRuleRunType.TestPurpose, testabizId);
+            List<FlowOperation> result;
+            try
+            {
+                result = await _flowRuleProcessor.RunFlowRules(ruleid, d, Guid.Empty, FlowRuleRunType.TestPurpose, testabizId);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return new(ApiCode.DoNotAllow, RuleScriptPolicy.Denied, null);
+            }
+            if (result == null) return new(ApiCode.CantFindObject, "找不到该规则。", null);
             _context.SaveFlowResult(Guid.Empty, ruleid, result);
             return new ApiResult<dynamic>(ApiCode.Success, "test complete", result.OrderBy(c => c.Step).
                 Where(c => c.BaseEvent.Bizid == testabizId).ToList()
@@ -1509,10 +1564,8 @@ namespace IoTSharp.Controllers
             m ??= new EventParam();
             m.Offset = Math.Max(m.Offset, 0);
             m.Limit = Math.Clamp(m.Limit < 1 ? 10 : m.Limit, 1, 100);
-            var profile = this.GetUserProfile();
-            Expression<Func<BaseEvent, bool>> condition = x => x.EventStaus > -1 && x.Tenant.Id == profile.Tenant;
-            if (IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this))
-                condition = condition.And(x => x.Customer.Id == profile.Customer);
+            var events = VisibleEvents();
+            Expression<Func<BaseEvent, bool>> condition = x => true;
             if (!string.IsNullOrEmpty(m.Name))
             {
                 condition = condition.And(x => x.EventName.Contains(m.Name));
@@ -1533,7 +1586,7 @@ namespace IoTSharp.Controllers
                 condition = condition.And(x => x.Creator == m.Creator.Value);
             }
 
-            var result = _context.BaseEvents.OrderByDescending(c => c.CreaterDateTime).Where(condition)
+            var result = events.OrderByDescending(c => c.CreaterDateTime).Where(condition)
                 .Skip((m.Offset) * m.Limit).Take(m.Limit).Select(c => new BaseEventDto
                 {
                     Name = c.FlowRule.Name,
@@ -1555,7 +1608,7 @@ namespace IoTSharp.Controllers
             }
             return new ApiResult<PagedData<BaseEventDto>>(ApiCode.Success, "OK", new PagedData<BaseEventDto>
             {
-                total = _context.BaseEvents.Count(condition),
+                total = events.Count(condition),
                 rows = result
             });
         }
@@ -1576,24 +1629,25 @@ namespace IoTSharp.Controllers
         public ApiResult<dynamic> GetFlowOperations(Guid eventId)
         {
             var profile = this.GetUserProfile();
-            var _event = _context.BaseEvents.Include(c => c.FlowRule).SingleOrDefault(c => c.EventId == eventId);
+            var _event = VisibleEvents().AsNoTracking().Include(c => c.FlowRule).SingleOrDefault(c => c.EventId == eventId);
             if (_event is null || _event.FlowRule is null)
             {
                 return new ApiResult<dynamic>(ApiCode.CantFindObject, "can't find that event", null);
             }
 
-            var _operations = _context.FlowOperations.Include(c => c.Flow).Where(c => c.BaseEvent == _event).ToList();
-
-
-
-            var flows = _context.Flows.Where(c => c.FlowRule.RuleId == _event.FlowRule.RuleId);
+            var ruleId = _event.FlowRule.RuleId;
+            var flows = _context.Flows.Where(c => c.FlowRule.RuleId == ruleId && c.Tenant.Id == profile.Tenant
+                && c.Customer.Id == c.FlowRule.Customer.Id);
+            var _operations = _context.FlowOperations.AsNoTracking().Include(c => c.Flow)
+                .Where(c => c.BaseEvent.EventId == eventId && c.FlowRule.RuleId == ruleId
+                    && (c.Flow == null || flows.Any(f => f.FlowId == c.Flow.FlowId))).ToList();
             var sf = flows.Where(c => c.FlowType == "bpmn:SequenceFlow").ToArray();
             var links = new List<dynamic>();
             var nodes = new List<string>();
             foreach (var item in sf)
             {
-                var target = _operations.FirstOrDefault(c => c.Flow.bpmnid == item.TargetId);
-                var source = _operations.FirstOrDefault(c => c.Flow.bpmnid == item.SourceId);
+                var target = _operations.FirstOrDefault(c => c.Flow?.bpmnid == item.TargetId && c.Flow != null);
+                var source = _operations.FirstOrDefault(c => c.Flow?.bpmnid == item.SourceId && c.Flow != null);
                 if (target != null && source != null)
                 {
 
@@ -1637,7 +1691,7 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<PagedData<RuleTaskExecutor>>> Executors(QueryDto m)
         {
             var profile = this.GetUserProfile();
-            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
+            var scoped = CustomerScoped;
             var rte = _context.RuleTaskExecutors.Where(x => x.ExecutorStatus > -1 && x.Tenant.Id == profile.Tenant
                 && (!scoped || x.Customer.Id == profile.Customer)).OrderByDescending(x => x.AddDateTime);
             var pd = new PagedData<RuleTaskExecutor>
@@ -1652,7 +1706,7 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<RuleTaskExecutor>> GetExecutor(Guid Id)
         {
             var profile = this.GetUserProfile();
-            var scoped = IoTSharp.Services.OnlineDemoSettings.IsScopedCustomer(this);
+            var scoped = CustomerScoped;
             var executor = await _context.RuleTaskExecutors.SingleOrDefaultAsync(c => c.ExecutorId == Id && c.Tenant.Id == profile.Tenant
                 && (!scoped || c.Customer.Id == profile.Customer));
 
@@ -1667,7 +1721,8 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<bool>> DeleteExecutor(Guid Id)
         {
             var profile = this.GetUserProfile();
-            var executor = await _context.RuleTaskExecutors.SingleOrDefaultAsync(c => c.ExecutorId == Id && c.Tenant.Id == profile.Tenant);
+            var scoped = CustomerScoped;
+            var executor = await _context.RuleTaskExecutors.SingleOrDefaultAsync(c => c.ExecutorId == Id && c.Tenant.Id == profile.Tenant && (!scoped || c.Customer.Id == profile.Customer));
 
             if (executor != null)
             {
@@ -1683,7 +1738,8 @@ namespace IoTSharp.Controllers
         public async Task<ApiResult<bool>> UpdateExecutor(RuleTaskExecutor m)
         {
             var profile = this.GetUserProfile();
-            var executor = await _context.RuleTaskExecutors.SingleOrDefaultAsync(c => c.ExecutorId == m.ExecutorId && c.Tenant.Id == profile.Tenant);
+            var scoped = CustomerScoped;
+            var executor = await _context.RuleTaskExecutors.SingleOrDefaultAsync(c => c.ExecutorId == m.ExecutorId && c.Tenant.Id == profile.Tenant && (!scoped || c.Customer.Id == profile.Customer));
             if (executor != null)
             {
                 executor.DefaultConfig = m.DefaultConfig;
@@ -1722,10 +1778,20 @@ namespace IoTSharp.Controllers
         [HttpPost]
         public async Task<ApiResult<RuleTaskExecutorTestResultDto>> TestTask(RuleTaskExecutorTestDto m)
         {
-            var profile = this.GetUserProfile();
-            var result = await _flowRuleProcessor.TestScript(m.ruleId, m.flowId, m.Data);
-            await _context.SaveChangesAsync();
-            return new ApiResult<RuleTaskExecutorTestResultDto>(ApiCode.Success, "Ok", new RuleTaskExecutorTestResultDto() { Data = result.Data });
+            if (m == null || m.ruleId == Guid.Empty || m.flowId == Guid.Empty)
+                return new(ApiCode.InValidData, "无效的节点。", null);
+            if (!await HasNodeAsync(m.ruleId, m.flowId))
+                return new(ApiCode.CantFindObject, "找不到该节点。", null);
+            try
+            {
+                var result = await _flowRuleProcessor.TestScript(m.ruleId, m.flowId, m.Data);
+                if (!result.IsExecuted) return new(ApiCode.InValidData, "该节点未执行。", null);
+                return new(ApiCode.Success, "Ok", new RuleTaskExecutorTestResultDto { Data = result.Data });
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return new(ApiCode.DoNotAllow, RuleScriptPolicy.Denied, null);
+            }
         }
 
         [HttpPost("RuleCondition")]
@@ -1736,7 +1802,8 @@ namespace IoTSharp.Controllers
                 return new ApiResult<ConditionTestResult>(ApiCode.InValidData, "rule condition payload is invalid", null);
             }
 
-            var profile = this.GetUserProfile();
+            if (!await HasNodeAsync(m.ruleId, m.flowId))
+                return new(ApiCode.CantFindObject, "找不到该节点。", null);
             var data = JsonObjectSerializer.DeserializeExpando(m.Data);
             if (!data.Any())
             {

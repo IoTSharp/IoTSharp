@@ -453,18 +453,23 @@ namespace IoTSharp.FlowRuleEngine
         public Task<List<FlowOperation>> RunFlowRules(Guid ruleid, object data, Guid deviceId, FlowRuleRunType type, string bizId)
             => RunFlowRulesCoreAsync(ruleid, data, deviceId, type, bizId, null, EventType.None);
 
+        /// <summary>检查计算所使用的真实节点，不能依赖图编辑器的校验。</summary>
+        internal bool CanExecuteNode(Flow node) => RuleScriptPolicy.CanExecute(_setting, node);
+
         /// <summary>回执规则在动作前落下业务标识与版本证据，其他入口沿用原有缓存和业务标识。</summary>
         private async Task<List<FlowOperation>> RunFlowRulesCoreAsync(Guid ruleid, object data, Guid deviceId,
             FlowRuleRunType type, string bizId, TelemetryRuleSource source, EventType kind)
         {
             var _allflowoperation = new List<FlowOperation>();
-            var cacheRule = source == null ? await GetFlowRule(ruleid)
+            var cacheRule = source == null && type != FlowRuleRunType.TestPurpose ? await GetFlowRule(ruleid)
                 : new CacheValue<CachedFlowRule>(await LoadFlowRuleAsync(ruleid), true);
             if (cacheRule is { HasValue: true, Value.Rule: not null })
             {
                 FlowRule rule = cacheRule.Value.Rule;
                 var _allFlows = cacheRule.Value.Flows;
-                _logger.LogInformation($"开始执行规则链{rule?.Name}({ruleid})");
+                if (type == FlowRuleRunType.TestPurpose && _allFlows.Any(node => !CanExecuteNode(node)))
+                    throw new UnauthorizedAccessException(RuleScriptPolicy.Denied);
+                _logger.LogInformation("开始执行规则链 {RuleId}", ruleid);
                 var @event = new BaseEvent()
                 {
                     CreaterDateTime = DateTime.UtcNow,
@@ -588,7 +593,7 @@ namespace IoTSharp.FlowRuleEngine
         /// <summary>缓存可序列化的规则定义和启用节点，使用独立键避开旧缓存中的空元组。</summary>
         private async Task<CacheValue<CachedFlowRule>> GetFlowRule(Guid ruleid)
         {
-            return await _caching.GetAsync($"RunFlowRules_v2_{ruleid}", () => LoadFlowRuleAsync(ruleid),
+            return await _caching.GetAsync($"RunFlowRules_v3_{ruleid}", () => LoadFlowRuleAsync(ruleid),
                 TimeSpan.FromSeconds(_setting.RuleCachingExpiration));
         }
 
@@ -599,8 +604,10 @@ namespace IoTSharp.FlowRuleEngine
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var rule = await context.FlowRules.AsNoTracking().FirstOrDefaultAsync(c => c.RuleId == ruleid);
             var flows = rule == null ? new List<Flow>() : await context.Flows.AsNoTracking()
-                .Where(c => c.FlowRule.RuleId == ruleid && c.FlowStatus > 0).ToListAsync();
-            _logger.LogInformation("读取规则链{RuleName}({RuleId}),子流程共计:{Count}", rule?.Name, ruleid, flows.Count);
+                .Where(c => c.FlowRule.RuleId == ruleid && c.FlowStatus > 0
+                    && c.Tenant.Id == c.FlowRule.Tenant.Id && c.Customer.Id == c.FlowRule.Customer.Id
+                    && !c.Tenant.Deleted && !c.Customer.Deleted).ToListAsync();
+            _logger.LogInformation("读取规则链 {RuleId}，子流程共计 {Count}", ruleid, flows.Count);
             return new CachedFlowRule(rule, flows);
         }
 
@@ -670,6 +677,14 @@ namespace IoTSharp.FlowRuleEngine
                                 BaseEvent = peroperation.BaseEvent
                             };
                             _allflowoperation.Add(taskoperation);
+                            if (!CanExecuteNode(flow))
+                            {
+                                taskoperation.NodeStatus = 2;
+                                taskoperation.OperationDesc = RuleScriptPolicy.Denied;
+                                _logger.LogWarning("拒绝未审批的脚本节点 {FlowId}", flow.FlowId);
+                                if (receipt) throw new UnauthorizedAccessException(RuleScriptPolicy.Denied);
+                                return;
+                            }
 
                             //脚本处理
                             if (!string.IsNullOrEmpty(flow.NodeProcessScriptType) && (!string.IsNullOrEmpty(flow.NodeProcessScript) || !string.IsNullOrEmpty(flow.NodeProcessClass)))
@@ -1057,10 +1072,11 @@ namespace IoTSharp.FlowRuleEngine
 
         public async Task<ScriptTestResult> TestScript(Guid ruleid, Guid flowId, string data)
         {
-            var cacheRule = await GetFlowRule(ruleid);
-            if (cacheRule.HasValue)
+            var definition = await LoadFlowRuleAsync(ruleid);
+            if (definition.Rule != null)
             {
-                var flow = cacheRule.Value.Flows.FirstOrDefault(c => c.FlowId == flowId);
+                var flow = definition.Flows.FirstOrDefault(c => c.FlowId == flowId);
+                if (flow != null && !CanExecuteNode(flow)) throw new UnauthorizedAccessException(RuleScriptPolicy.Denied);
 
                 if (!string.IsNullOrEmpty(flow?.NodeProcessScriptType) &&
                     (!string.IsNullOrEmpty(flow.NodeProcessScript) || !string.IsNullOrEmpty(flow.NodeProcessClass)))
@@ -1169,11 +1185,12 @@ namespace IoTSharp.FlowRuleEngine
 
         public async Task<ConditionTestResult> TestCondition(Guid ruleid, Guid flowId, dynamic data)
         {
-            var cacheRule = await GetFlowRule(ruleid);
-            if (cacheRule.HasValue)
+            var definition = await LoadFlowRuleAsync(ruleid);
+            if (definition.Rule != null)
             {
-                var _allFlows = cacheRule.Value.Flows;
+                var _allFlows = definition.Flows;
                 var flow = _allFlows.FirstOrDefault(c => c.FlowId == flowId);
+                if (flow == null) return null;
                 var flows = _allFlows.Where(c => c.SourceId == flow.bpmnid).ToList();
                 var emptyflow = flows.Where(c => c.Conditionexpression == string.Empty).ToList() ?? new List<Flow>();
                 var tasks = new BaseRuleTask()
