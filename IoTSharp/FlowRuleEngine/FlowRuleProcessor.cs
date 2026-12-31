@@ -123,12 +123,12 @@ namespace IoTSharp.FlowRuleEngine
                 }
                 else
                 {
-                    _logger.LogDebug($"{devid}的数据无相关规则链处理。");
+                    _logger.LogDebug("设备 {DeviceId} 未找到相关规则链", devid);
                 }
             }
             catch (Exception ex) when (!ordered)
             {
-                _logger.LogError(ex, $"{devid}处理规则链时遇到异常:{ex.Message}");
+                _logger.LogError(ex, "设备 {DeviceId} 处理规则链异常，异常类型 {ExceptionType}", devid, ex.GetType().Name);
 
             }
         }
@@ -1020,13 +1020,13 @@ namespace IoTSharp.FlowRuleEngine
                     }
                     else
                     {
-                        _logger.LogWarning($"执行 {flowId}的规则链时遇到未预期的数据类型:{data.GetType()}");
+                        _logger.LogWarning("规则链 {FlowId} 收到未预期的数据类型 {DataType}", flowId, data.GetType().Name);
                     }
                 }
             }
             else
             {
-                _logger.LogWarning($"ProcessCondition flowId={flowId}");
+                _logger.LogWarning("规则条件没有找到流程，流程 ID {FlowId}", flowId);
             }
             return emptyflow;
         }
@@ -1106,12 +1106,12 @@ namespace IoTSharp.FlowRuleEngine
                                     }
                                     catch (Exception ex)
                                     {
-                                        _logger.LogWarning($"执行{flow.NodeProcessClass}失败， {ex.Message}");
+                                        _logger.LogWarning(ex, "执行规则节点失败，节点类型 {NodeType}，异常类型 {ExceptionType}", flow.NodeProcessClass, ex.GetType().Name);
                                     }
                                 }
                                 else
                                 {
-                                    _logger.LogWarning($"{flow.NodeProcessClass},未找到类型 ");
+                                    _logger.LogWarning("未找到规则节点类型 {NodeType}", flow.NodeProcessClass);
                                 }
                             }
                             break;

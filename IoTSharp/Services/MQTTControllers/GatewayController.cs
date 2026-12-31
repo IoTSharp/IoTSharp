@@ -208,11 +208,11 @@ namespace IoTSharp.Services.MQTTControllers
                 await using var scope = _scopeFactor.CreateAsyncScope();
                 var result = await scope.ServiceProvider.GetRequiredService<RawDataGateway>()
                     .ExecuteAsync(_dev, "xml", Message.ConvertPayloadToString());
-                _logger.LogInformation($"调用XML网关处理语句返回:{result.Code}-{result.Msg}");
+                _logger.LogInformation("XML 网关处理完成，代码 {Code}，消息长度 {MessageLength}", result.Code, result.Msg?.Length ?? 0);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, $"调用XML网关失败:{ex.Message}");
+                _logger.LogError(ex, "XML 网关处理失败，异常类型 {ExceptionType}", ex.GetType().Name);
             }
             await Ok();
         }
@@ -227,11 +227,11 @@ namespace IoTSharp.Services.MQTTControllers
                 await using var scope = _scopeFactor.CreateAsyncScope();
                 var result = await scope.ServiceProvider.GetRequiredService<RawDataGateway>()
                     .ExecuteAsync(_dev, "json", Message.ConvertPayloadToString());
-                _logger.LogInformation($"调用Json网关处理语句返回:{result.Code}-{result.Msg}");
+                _logger.LogInformation("JSON 网关处理完成，代码 {Code}，消息长度 {MessageLength}", result.Code, result.Msg?.Length ?? 0);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, $"调用Json网关失败:{ex.Message}");
+                _logger.LogError(ex, "JSON 网关处理失败，异常类型 {ExceptionType}", ex.GetType().Name);
             }
             await Ok();
         }
@@ -248,19 +248,19 @@ namespace IoTSharp.Services.MQTTControllers
                     await using var scope = _scopeFactor.CreateAsyncScope();
                     var result = await scope.ServiceProvider.GetRequiredService<KepServerEx>()
                         .ExecuteAsync(_dev, Message.Payload.ToArray());
-                    _logger.LogInformation($"调用KepServerEx网关处理语句返回:{result.Code}-{result.Msg}");
+                    _logger.LogInformation("KepServerEx 网关处理完成，代码 {Code}，消息长度 {MessageLength}", result.Code, result.Msg?.Length ?? 0);
                     await Ok();
                 }
                 else
                 {
                     await BadMessage();
-                    _logger.LogWarning($"调用KepServerEx网关时未找到设备");
+                    _logger.LogWarning("KepServerEx 网关处理时未找到设备");
                 }
 
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, $"调用KepServerEx失败:{ex.Message}");
+                _logger.LogError(ex, "KepServerEx 网关处理失败，异常类型 {ExceptionType}", ex.GetType().Name);
             }
 
         }

@@ -98,7 +98,7 @@ namespace IoTSharp.Gateways
             {
                 var device = _dev.JudgeOrCreateNewDevice(dev, _scopeFactor, _logger);
                 await _queue.PublishActive(device.Id, ActivityStatus.Activity);
-                _logger.LogInformation($"{_dev.Name}的网关数据正在处理设备{dev}， 设备ID为{_dev?.Id}");
+                _logger.LogInformation("网关 {GatewayName} 正在处理设备 {DeviceName}，设备 ID {GatewayId}", _dev.Name, dev, _dev.Id);
                 var plst = from d in kp.Tags where d.CanUse && d.DeviceName == dev select new KeyValuePair<string, object>(d.TelemetryName, d.TagValue.ToClrObject());
 
                 if (plst.Any())
@@ -112,7 +112,7 @@ namespace IoTSharp.Gateways
                         DataCatalog = DataCatalog.TelemetryData
                     });
                 }
-                _logger.LogInformation($"{_dev.Name}的网关数据处理完成，设备{dev}ID为{device?.Id}共计{plst.Count()}条");
+                _logger.LogInformation("网关 {GatewayName} 处理设备 {DeviceName} 完成，设备 ID {DeviceId}，遥测数量 {TelemetryCount}", _dev.Name, dev, device?.Id, plst.Count());
             }
             var _sys = from d in kp.Tags where d.CanUse && d.IsSystem select new KeyValuePair<string, object>(d.TelemetryName, d.TagValue.ToClrObject());
             if (_sys.Any())
@@ -126,7 +126,7 @@ namespace IoTSharp.Gateways
                     DataCatalog = DataCatalog.TelemetryData
                 });
             }
-            _logger.LogInformation($"{_dev.Name}的网关数据处理完成，设备的系统属性共计{_sys.Count()}条");
+            _logger.LogInformation("网关 {GatewayName} 系统属性处理完成，属性数量 {AttributeCount}", _dev.Name, _sys.Count());
             return new ApiResult() { Code = (int)ApiCode.Success, Msg = "OK" };
         }
     }

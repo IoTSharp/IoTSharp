@@ -80,7 +80,7 @@ namespace IoTSharp.Gateways
                     var pathx = atts.FirstOrDefault(al => al.KeyName == _map_to_jsontext_in_json)?.Value_String;
                     if (pathx != null)
                     {
-                        _logger.LogWarning($"数据在{pathx}中以文本格式存放，在这里选中并转换为json格式");
+                        _logger.LogWarning("映射路径中的数据以文本格式存放，正在转换为 JSON，路径长度 {PathLength}", pathx?.Length ?? 0);
                         jt = JsonNodeParser.ParseNode(jroot.SelectByPath(pathx).GetStringValue());
                     }
                     else
@@ -96,7 +96,7 @@ namespace IoTSharp.Gateways
                         var jary = jt.SelectByPath(data_in_array) as JsonArray;
                         if (jary == null)
                         {
-                            _logger.LogWarning($"指定了数据在{data_in_array}中，但它为空或者不是数组。");
+                            _logger.LogWarning("映射的数据数组为空或类型不正确，路径长度 {PathLength}", data_in_array?.Length ?? 0);
                             result = new ApiResult(ApiCode.CantFindObject, $"Can't found a arryay   by {data_in_array} ");
                         }
                         else
@@ -147,7 +147,7 @@ namespace IoTSharp.Gateways
             }
             else
             {
-                _logger.LogInformation($"{_dev}的数据不符合规范， 也无相关规则链处理。");
+                _logger.LogInformation("设备数据不符合规范，未找到相关规则链，设备 {DeviceId}", _dev.Id);
                 result = new ApiResult(ApiCode.InValidData, $"{_dev}的数据不符合规范， 也无相关规则链处理。");
             }
             return result;

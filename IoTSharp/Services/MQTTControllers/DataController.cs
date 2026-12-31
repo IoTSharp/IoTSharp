@@ -88,13 +88,13 @@ namespace IoTSharp.Services.MQTTControllers
                 var obj = Message.Payload.ToArray();
                 rules.Value.ToList().ForEach(async g =>
                 {
-                    _logger.LogInformation($"{ClientId}的数据{Message.Topic}通过规则链{g}进行处理。");
+                    _logger.LogInformation("客户端 {ClientId} 的数据主题 {Topic} 通过规则链 {RuleId} 处理", ClientId, Message.Topic, g);
                     await _flowRuleProcessor.RunFlowRules(g, obj, p_dev.Id, FlowRuleRunType.Normal, null);
                 });
             }
             else
             {
-                _logger.LogInformation($"{ClientId}的数据{Message.Topic}不符合规范， 也无相关规则链处理。");
+                _logger.LogInformation("客户端 {ClientId} 的数据主题 {Topic} 未找到相关规则链", ClientId, Message.Topic);
             }
         }
         [MqttRoute("json")]
@@ -116,13 +116,13 @@ namespace IoTSharp.Services.MQTTControllers
                 var obj = JsonObjectSerializer.DeserializeUntyped(Message.ConvertPayloadToString());
                 rules.Value.ToList().ForEach(async g =>
                 {
-                    _logger.LogInformation($"{ClientId}的数据{Message.Topic}通过规则链{g}进行处理。");
+                    _logger.LogInformation("客户端 {ClientId} 的数据主题 {Topic} 通过规则链 {RuleId} 处理", ClientId, Message.Topic, g);
                     await _flowRuleProcessor.RunFlowRules(g, obj, p_dev.Id, FlowRuleRunType.Normal, null);
                 });
             }
             else
             {
-                _logger.LogInformation($"{ClientId}的数据{Message.Topic}不符合规范， 也无相关规则链处理。");
+                _logger.LogInformation("客户端 {ClientId} 的数据主题 {Topic} 未找到相关规则链", ClientId, Message.Topic);
             }
         }
     }

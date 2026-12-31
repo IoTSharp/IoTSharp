@@ -1530,7 +1530,7 @@ namespace IoTSharp.Controllers
                     {
                         rules.Value.ToList().ForEach(async g =>
                         {
-                            _logger.LogInformation($"{_dev.Id}的数据通过规则链{g}进行处理。");
+                            _logger.LogInformation("设备 {DeviceId} 通过规则链 {RuleId} 处理数据", _dev.Id, g);
 
                             var result = await _flowRuleProcessor.RunFlowRules(g, JsonObjectSerializer.DeserializeUntyped(json), _dev.Id, FlowRuleRunType.Normal, null);
 
@@ -1546,7 +1546,7 @@ namespace IoTSharp.Controllers
                 }
                 else
                 {
-                    _logger.LogInformation($"{_dev}的数据不符合规范， 也无相关规则链处理。");
+                    _logger.LogInformation("设备数据不符合规范，未找到相关规则链，设备 {DeviceId}", _dev.Id);
                     return BadRequest(new ApiResult(ApiCode.InValidData, $"{_dev}的数据不符合规范， 也无相关规则链处理。"));
                 }
             }
