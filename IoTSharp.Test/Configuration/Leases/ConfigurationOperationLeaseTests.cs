@@ -126,6 +126,76 @@ namespace IoTSharp.Test.Configuration.Leases
         [Fact]
         public Task TemplateAndReleaseCompetition_RejectsOverlappingConfigurationTask() => ValidateTemplateAndReleaseCompetitionAsync(_fixture);
 
+        /// <summary>
+        /// 验证模板发布只能指向最近登记的 EdgeNode 运行时实例，拒绝旧实例且不留下配置版本副作用。
+        /// </summary>
+        [Fact(Timeout = 90000)]
+        public async Task TemplatePublish_RejectsStaleRuntimeIdentityBeforeCreatingConfiguration()
+        {
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(80));
+            var token = cancellation.Token;
+            using var management = _fixture.CreateClient();
+            using var runtime = _fixture.CreateClient();
+            var gatewayId = (await _fixture.CreateDeviceAsync(
+                management, $"template-runtime-identity-{Guid.NewGuid():N}", DeviceType.Gateway)).Data!.Id;
+            var accessToken = await _fixture.GetDeviceAccessTokenAsync(management, gatewayId);
+            var registration = new EdgeRegistrationDto
+            {
+                RuntimeType = EdgeRuntimeTypes.Collector,
+                InstanceId = "collector-a",
+                Version = "2.0-test"
+            };
+            using (var response = await runtime.PostAsJsonAsync($"/api/Edge/{accessToken}/Register", registration, token))
+            {
+                var result = await ReadAsync<EdgeRegistrationResultDto>(response, token);
+                Assert.Equal((int)ApiCode.Success, result.Code);
+            }
+
+            await _fixture.AuthorizeClientAsync(management);
+            var templateId = await CreateTemplateAsync(management, token);
+            var publishUrl = $"/api/CollectionTemplates/{templateId}/PublishConfig";
+            using (var rejectedResponse = await management.PostAsJsonAsync(publishUrl,
+                new CollectionTemplateConfigurationPublishRequestDto
+                {
+                    EdgeNodeId = gatewayId,
+                    TargetType = EdgeTaskTargetType.EdgeNode,
+                    RuntimeType = registration.RuntimeType,
+                    InstanceId = "collector-old"
+                }, token))
+            {
+                var rejected = await ReadAsync<CollectionTemplateConfigurationPublishResultDto>(rejectedResponse, token);
+                Assert.Equal((int)ApiCode.InValidData, rejected.Code);
+                Assert.Contains("instanceId", rejected.Msg, StringComparison.OrdinalIgnoreCase);
+                Assert.Null(rejected.Data);
+            }
+
+            using (var scope = _fixture.Services.CreateScope())
+            {
+                var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                Assert.Empty(await context.CollectionConfigurationVersions
+                    .Where(item => item.SourceId == templateId.ToString("D"))
+                    .ToListAsync(token));
+                Assert.Empty(await context.EdgeCollectionAssignments
+                    .Where(item => item.SourceId == templateId.ToString("D"))
+                    .ToListAsync(token));
+            }
+
+            using var acceptedResponse = await management.PostAsJsonAsync(publishUrl,
+                new CollectionTemplateConfigurationPublishRequestDto
+                {
+                    EdgeNodeId = gatewayId,
+                    TargetType = EdgeTaskTargetType.EdgeNode,
+                    RuntimeType = registration.RuntimeType,
+                    InstanceId = registration.InstanceId
+                }, token);
+            var accepted = await ReadAsync<CollectionTemplateConfigurationPublishResultDto>(acceptedResponse, token);
+            Assert.Equal((int)ApiCode.Success, accepted.Code);
+            Assert.Equal(registration.RuntimeType, accepted.Data!.Assignment.RuntimeType);
+            Assert.Equal(registration.InstanceId, accepted.Data.Assignment.InstanceId);
+            Assert.Equal($"{gatewayId}:collector:collector-a", accepted.Data.Assignment.TargetKey);
+            Assert.Equal(accepted.Data.ConfigurationVersion.Id, accepted.Data.Assignment.CollectionConfigurationVersionId);
+        }
+
         /// <summary>验证 ValidateTemplateAndReleaseCompetitionAsync 对应的测试条件和结果。</summary>
         internal static async Task ValidateTemplateAndReleaseCompetitionAsync(AppInstance fixture)
         {

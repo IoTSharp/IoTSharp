@@ -266,6 +266,16 @@ namespace IoTSharp.Contracts
         public DateTime? ReportedAt { get; set; }
 
         /// <summary>
+        /// 可选的运行时类型。提供时必须与当前注册实例一致。
+        /// </summary>
+        public string RuntimeType { get; set; } = string.Empty;
+
+        /// <summary>
+        /// 可选的运行时实例标识。提供时必须与当前注册实例一致。
+        /// </summary>
+        public string InstanceId { get; set; } = string.Empty;
+
+        /// <summary>
         /// 支持的南向协议或协议族。
         /// </summary>
         public string[] Protocols { get; set; } = [];

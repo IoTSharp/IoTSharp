@@ -394,6 +394,11 @@ namespace IoTSharp.Controllers
                 return Ok(new ApiResult(ApiCode.InValidData, heartbeatError));
             }
 
+            if (!TryApplyRuntimeIdentity(node, request?.RuntimeType, request?.InstanceId, allowPendingBinding: true, out var identityError))
+            {
+                return Ok(new ApiResult(ApiCode.InValidData, identityError));
+            }
+
             var heartbeatAt = request?.Timestamp?.ToUniversalTime() ?? receivedAt;
             node.LastHeartbeatDateTime = heartbeatAt;
             node.Status = string.IsNullOrWhiteSpace(request?.Status) ? EdgeNodeStatusNames.Running : request.Status;
@@ -413,14 +418,12 @@ namespace IoTSharp.Controllers
 
             if (!string.IsNullOrWhiteSpace(request?.RuntimeType))
             {
-                node.RuntimeType = request.RuntimeType;
-                attrs[Constants._EdgeRuntimeType] = request.RuntimeType;
+                attrs[Constants._EdgeRuntimeType] = node.RuntimeType;
             }
 
             if (!string.IsNullOrWhiteSpace(request?.InstanceId))
             {
-                node.InstanceId = request.InstanceId;
-                attrs[Constants._EdgeInstanceId] = request.InstanceId;
+                attrs[Constants._EdgeInstanceId] = node.InstanceId;
             }
 
             if (request?.Healthy != null)
@@ -453,10 +456,12 @@ namespace IoTSharp.Controllers
         /// </summary>
         /// <param name="id">已授权的 Gateway 标识。</param>
         /// <param name="limit">返回条数上限，范围为 1 到 100。</param>
+        /// <param name="taskId">可选的诊断任务 ID。指定后仅返回该任务的执行状态，不合并旧设备属性。</param>
         /// <returns>按服务器接收时间倒序排列的观测。</returns>
         [HttpGet("{id:guid}/HealthObservations")]
         [Authorize(Roles = nameof(UserRole.NormalUser))]
-        public async Task<ApiResult<List<HealthObservationDto>>> GetHealthObservations(Guid id, [FromQuery] int limit = 100)
+        public async Task<ApiResult<List<HealthObservationDto>>> GetHealthObservations(
+            Guid id, [FromQuery] int limit = 100, [FromQuery] Guid? taskId = null)
         {
             var profile = this.GetUserProfile();
             var gateway = await GetGatewayForProfileAsync(id, profile.Tenant, profile.Customer);
@@ -466,15 +471,9 @@ namespace IoTSharp.Controllers
             }
 
             limit = Math.Clamp(limit, 1, 100);
-            var records = await _context.EdgeTaskReceipts.AsNoTracking()
-                .Where(receipt => receipt.GatewayId == gateway.Id && !receipt.Deleted
-                    && receipt.TenantId == profile.Tenant && receipt.CustomerId == profile.Customer
-                    && receipt.ReceivedAt != default && receipt.Id != Guid.Empty && !receipt.Task.Deleted
-                    && receipt.Task.TaskType == EdgeTaskType.HealthProbe && receipt.Task.GatewayId == gateway.Id
-                    && (receipt.Task.TargetType == EdgeTaskTargetType.EdgeNode || receipt.Task.TargetType == EdgeTaskTargetType.GatewayRuntime)
-                    && receipt.Task.TenantId == profile.Tenant && receipt.Task.CustomerId == profile.Customer)
+            var records = await EdgeHealthProbePolicy.Receipts(_context, gateway.Id, profile.Tenant, profile.Customer, taskId)
                 .OrderByDescending(receipt => receipt.ReceivedAt)
-                .ThenBy(receipt => receipt.Id)
+                .ThenByDescending(receipt => receipt.Id)
                 .Take(limit)
                 .Select(receipt => new { receipt.Id, receipt.ReceivedAt, receipt.Status })
                 .ToListAsync(HttpContext.RequestAborted);
@@ -494,8 +493,11 @@ namespace IoTSharp.Controllers
                     StatusCode = receipt.Status.ToString(),
                     Value = JsonSerializer.SerializeToElement(receipt.Status.ToString())
                 })
-                .Concat(await ReadLegacyHealthObservationsAsync(gateway.Id, HttpContext.RequestAborted))
                 .ToList();
+            if (!taskId.HasValue)
+            {
+                observations.AddRange(await ReadLegacyHealthObservationsAsync(gateway.Id, HttpContext.RequestAborted));
+            }
             var normalized = HealthObservationHistoryPolicy.Normalize(observations, limit).ToList();
             return new ApiResult<List<HealthObservationDto>>(ApiCode.Success, "OK", normalized);
         }
@@ -622,6 +624,11 @@ namespace IoTSharp.Controllers
                     out var capabilityError))
             {
                 return Ok(new ApiResult(ApiCode.InValidData, capabilityError));
+            }
+
+            if (!TryApplyRuntimeIdentity(node, request?.RuntimeType, request?.InstanceId, allowPendingBinding: false, out var identityError))
+            {
+                return Ok(new ApiResult(ApiCode.InValidData, identityError));
             }
 
             var capability = CreateEdgeCapabilityDto(node, request, now);
@@ -2549,6 +2556,89 @@ namespace IoTSharp.Controllers
             /// 最近一次正式回执上报时间。
             /// </summary>
             public DateTime? LastReceiptAt { get; set; }
+        }
+
+        /// <summary>
+        /// 核对运行时身份，并在尚未注册的 Pending 节点上由首个心跳完成绑定。
+        /// </summary>
+        /// <param name="node">当前 Gateway 对应的 EdgeNode。</param>
+        /// <param name="runtimeType">执行端上报的运行时类型。</param>
+        /// <param name="instanceId">执行端上报的实例标识。</param>
+        /// <param name="allowPendingBinding">是否允许首个心跳绑定 Pending 节点。</param>
+        /// <param name="error">失败时的可读错误。</param>
+        /// <returns>身份一致或可以安全绑定时返回 true。</returns>
+        private static bool TryApplyRuntimeIdentity(
+            EdgeNode node,
+            string runtimeType,
+            string instanceId,
+            bool allowPendingBinding,
+            out string error)
+        {
+            error = string.Empty;
+            if (node == null)
+            {
+                error = "Edge runtime node is required";
+                return false;
+            }
+
+            var suppliedRuntimeType = runtimeType?.Trim() ?? string.Empty;
+            var suppliedInstanceId = instanceId?.Trim() ?? string.Empty;
+            var currentRuntimeType = node.RuntimeType?.Trim() ?? string.Empty;
+            var currentInstanceId = node.InstanceId?.Trim() ?? string.Empty;
+            var pendingBinding = node.LastRegistrationDateTime == null
+                && string.Equals(node.Status, EdgeNodeStatusNames.Pending, StringComparison.OrdinalIgnoreCase);
+
+            if (pendingBinding && !allowPendingBinding
+                && (!string.IsNullOrWhiteSpace(suppliedRuntimeType) || !string.IsNullOrWhiteSpace(suppliedInstanceId)))
+            {
+                error = "Edge runtime must register before reporting a runtime identity";
+                return false;
+            }
+
+            if (!pendingBinding
+                && !string.IsNullOrWhiteSpace(suppliedRuntimeType)
+                && !string.IsNullOrWhiteSpace(currentRuntimeType)
+                && !string.Equals(suppliedRuntimeType, currentRuntimeType, StringComparison.Ordinal))
+            {
+                error = "runtimeType does not match the registered edge instance";
+                return false;
+            }
+
+            if (!pendingBinding
+                && !string.IsNullOrWhiteSpace(suppliedInstanceId)
+                && !string.IsNullOrWhiteSpace(currentInstanceId)
+                && !string.Equals(suppliedInstanceId, currentInstanceId, StringComparison.Ordinal))
+            {
+                error = "instanceId does not match the registered edge instance";
+                return false;
+            }
+
+            if (allowPendingBinding && pendingBinding)
+            {
+                if (!string.IsNullOrWhiteSpace(suppliedRuntimeType))
+                {
+                    node.RuntimeType = suppliedRuntimeType;
+                }
+
+                if (!string.IsNullOrWhiteSpace(suppliedInstanceId))
+                {
+                    node.InstanceId = suppliedInstanceId;
+                }
+            }
+            else if (!pendingBinding)
+            {
+                if (string.IsNullOrWhiteSpace(currentRuntimeType) && !string.IsNullOrWhiteSpace(suppliedRuntimeType))
+                {
+                    node.RuntimeType = suppliedRuntimeType;
+                }
+
+                if (string.IsNullOrWhiteSpace(currentInstanceId) && !string.IsNullOrWhiteSpace(suppliedInstanceId))
+                {
+                    node.InstanceId = suppliedInstanceId;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>

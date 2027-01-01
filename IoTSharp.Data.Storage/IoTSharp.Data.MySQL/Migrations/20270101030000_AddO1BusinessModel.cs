@@ -14,19 +14,19 @@ public partial class AddO1BusinessModel : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AddColumn<Guid>("AssetId", "Device", nullable: true);
+        migrationBuilder.AddColumn<Guid>("AssetId", "Device", type: "char(36)", nullable: true, collation: "ascii_general_ci");
         migrationBuilder.AddColumn<string>("BusinessOwnerReference", "Assets", maxLength: 200, nullable: true);
         migrationBuilder.AddColumn<string>("MaintenanceOwnerReference", "Assets", maxLength: 200, nullable: true);
         migrationBuilder.AddColumn<string>("MaintenancePolicy", "Assets", maxLength: 1000, nullable: true);
-        migrationBuilder.AddColumn<Guid>("ParentAssetId", "Assets", nullable: true);
+        migrationBuilder.AddColumn<Guid>("ParentAssetId", "Assets", type: "char(36)", nullable: true, collation: "ascii_general_ci");
         migrationBuilder.AddColumn<string>("ComponentKey", "AssetRelations", maxLength: 256, nullable: true);
         migrationBuilder.AddColumn<string>("MappingVersion", "AssetRelations", maxLength: 128, nullable: true);
         migrationBuilder.AddColumn<string>("SemanticId", "AssetRelations", maxLength: 256, nullable: true);
 
         migrationBuilder.CreateIndex("IX_Device_AssetId_Deleted", "Device", new[] { "AssetId", "Deleted" });
         migrationBuilder.CreateIndex("IX_Assets_ParentAssetId_Deleted", "Assets", new[] { "ParentAssetId", "Deleted" });
-        migrationBuilder.AddForeignKey("FK_Assets_Assets_ParentAssetId", "Assets", "ParentAssetId", "Assets", "Id", onDelete: ReferentialAction.Restrict);
-        migrationBuilder.AddForeignKey("FK_Device_Assets_AssetId", "Device", "AssetId", "Assets", "Id", onDelete: ReferentialAction.SetNull);
+        migrationBuilder.AddForeignKey("FK_Assets_Assets_ParentAssetId", "Assets", "ParentAssetId", principalTable: "Assets", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
+        migrationBuilder.AddForeignKey("FK_Device_Assets_AssetId", "Device", "AssetId", principalTable: "Assets", principalColumn: "Id", onDelete: ReferentialAction.SetNull);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)

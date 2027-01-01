@@ -25,8 +25,8 @@ public partial class AddO1BusinessModel : Migration
 
         migrationBuilder.CreateIndex("IX_Device_AssetId_Deleted", "Device", new[] { "AssetId", "Deleted" });
         migrationBuilder.CreateIndex("IX_Assets_ParentAssetId_Deleted", "Assets", new[] { "ParentAssetId", "Deleted" });
-        migrationBuilder.AddForeignKey("FK_Assets_Assets_ParentAssetId", "Assets", "ParentAssetId", "Assets", "Id", onDelete: ReferentialAction.Restrict);
-        migrationBuilder.AddForeignKey("FK_Device_Assets_AssetId", "Device", "AssetId", "Assets", "Id", onDelete: ReferentialAction.SetNull);
+        migrationBuilder.AddForeignKey("FK_Assets_Assets_ParentAssetId", "Assets", "ParentAssetId", principalTable: "Assets", principalColumn: "Id", onDelete: ReferentialAction.Restrict);
+        migrationBuilder.AddForeignKey("FK_Device_Assets_AssetId", "Device", "AssetId", principalTable: "Assets", principalColumn: "Id", onDelete: ReferentialAction.SetNull);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)

@@ -564,6 +564,12 @@
         "reportedAt": {
           "$ref": "#/$defs/dateTime"
         },
+        "runtimeType": {
+          "type": "string"
+        },
+        "instanceId": {
+          "type": "string"
+        },
         "protocols": {
           "$ref": "#/$defs/stringArray"
         },

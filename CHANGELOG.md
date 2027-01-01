@@ -40,7 +40,8 @@ This project follows a lightweight Keep a Changelog style. Version numbers in th
 - Added execution receipt visibility and guarded retry handling to the Release Center plan detail for roadmap #140.
 - Added Release Center batch observation snapshots and console rendering for pending, active, successful, failed, dispatched, terminal, and latest-receipt states.
 - Added O1/O2 correctness gates for Asset-to-Device bindings, expired EdgeNode heartbeats, health observation source identity, and cached online-count freshness.
-- Added the O2 HealthProbe control-plane slice with scoped create/list APIs, bounded diagnostic parameters, edge-task-v1 runtime pull and token-authenticated receipt flow, SQLite integration coverage, audit linkage, and health-observation-v1 result readback.
+- Added the O2 HealthProbe control-plane slice with scoped create/list APIs, bounded diagnostic parameters, edge-task-v1 runtime pull and token-authenticated receipt flow, SQLite integration coverage, audit linkage, task-level health-observation-v1 result readback, runtime-instance rebinding checks, and cross-provider migration guards.
+- O3 configuration publication now verifies an explicitly requested runtimeType and instanceId against the latest registered EdgeNode instance before creating a configuration version, assignment, or ConfigPullRequest task.
 
 ### Changed
 

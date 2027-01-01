@@ -146,7 +146,9 @@ public static class EdgeRuntimeContractValidation
         }
 
         error = string.Empty;
-        if (!ValidateDate(request.ReportedAt, lastReportedAt, now, "reportedAt", out error)
+        if (!ValidateOptional(request.RuntimeType, "runtimeType", out error)
+            || !ValidateOptional(request.InstanceId, "instanceId", out error)
+            || !ValidateDate(request.ReportedAt, lastReportedAt, now, "reportedAt", out error)
             || !ValidateStringList(request.Protocols, MaxCapabilityEntries, "protocols", out error)
             || !ValidateEnumList(request.SupportedProtocols, MaxCapabilityEntries, "supportedProtocols", out error)
             || !ValidateStringList(request.SupportedPointTypes, MaxCapabilityEntries, "supportedPointTypes", out error)

@@ -313,6 +313,7 @@ O2 在既有 `edge-task-v1` 上增加管理端诊断入口，诊断任务仍由 
 - 从模板生成新的 `collection-config-v1` 运行时配置，并保存为 `CollectionConfigurationVersion`。
 - 创建引用该版本快照的 Active `EdgeCollectionAssignment`，并把同一 Gateway 上旧 Active 分配标记为 Superseded。
 - 创建 `edge-task-v1` 的 `ConfigPullRequest` EdgeTask，让执行端通过既有 `/api/EdgeTask/Dispatch/{accessToken}` 拉取。
+- 发布请求如果提供 `runtimeType` 或 `instanceId`，平台必须与最近登记的 EdgeNode 实例逐字段匹配。未登记运行时或旧实例会被拒绝，平台不会创建该次配置版本、Active assignment 或 `ConfigPullRequest` 任务。
 
 发布任务参数必须包含：
 
@@ -507,6 +508,7 @@ Gateway/EdgeNode 运行时软件发布会生成 `SoftwareUpdate` EdgeTask，任�
   - IpAddress
   - Metadata
 - 第一版不保留多实例并存模型，一个 access_token 当前只映射一个 EdgeNode 运行时视图
+- Register 可以显式切换当前实例。切换完成后，旧实例继续上报不一致的 runtimeType 或 instanceId 时会被拒绝
 
 ### 心跳超时
 
@@ -526,6 +528,8 @@ Capabilities 接口：
 ```json
 {
   "contractVersion": "edge-capability-v1",
+  "runtimeType": "collector",
+  "instanceId": "collector-a",
   "protocols": ["modbus-tcp", "opcua"],
   "supportedProtocols": ["Modbus", "OpcUa"],
   "supportedPointTypes": ["coil", "holding-register", "opcua-node"],
@@ -558,6 +562,8 @@ Capabilities 接口：
 - supportedPointTypes、supportedTransforms 和 supportedReportTriggers 用于 Collection Template 与执行端能力匹配
 - taskCapabilities 表示任务合同、进度和取消能力，不表示任务执行结果
 - compatibleContracts 表示执行端兼容合同，不替代跨仓兼容矩阵文档
+- runtimeType 和 instanceId 可选，执行端提供时平台按当前注册实例逐字段校验
+- 注册后旧实例继续上报不一致的身份字段时，Heartbeat 和 Capabilities 会被拒绝
 - 第一版不在 capabilities 中直接承载复杂嵌套状态机定义
 
 ### metadata 边界

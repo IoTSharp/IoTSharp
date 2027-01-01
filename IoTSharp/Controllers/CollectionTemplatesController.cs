@@ -425,6 +425,12 @@ namespace IoTSharp.Controllers
             var now = DateTime.UtcNow;
             var updatedBy = ResolveUserName(profile);
             var node = await EnsureEdgeNodeAsync(gateway);
+            var identityError = ValidatePublishRuntimeIdentity(node, request?.RuntimeType, request?.InstanceId);
+            if (!string.IsNullOrWhiteSpace(identityError))
+            {
+                return Ok(new ApiResult<CollectionTemplateConfigurationPublishResultDto>(ApiCode.InValidData, identityError, null));
+            }
+
             await using var lease = await _configurationLeaseService.TryAcquireAsync(
                 gateway.Id,
                 updatedBy,
@@ -613,6 +619,48 @@ namespace IoTSharp.Controllers
                 CustomerId = gateway.CustomerId ?? gateway.Customer?.Id,
                 Gateway = gateway
             };
+        }
+
+        /// <summary>
+        /// 核对配置发布请求中的运行时身份，确保目标仍是最近登记的 EdgeNode 实例。
+        /// </summary>
+        /// <param name="node">平台侧 EdgeNode。</param>
+        /// <param name="runtimeType">请求指定的运行时类型。</param>
+        /// <param name="instanceId">请求指定的运行时实例标识。</param>
+        /// <returns>身份不一致时返回错误信息，否则返回空字符串。</returns>
+        private static string ValidatePublishRuntimeIdentity(EdgeNode node, string runtimeType, string instanceId)
+        {
+            var suppliedRuntimeType = runtimeType?.Trim() ?? string.Empty;
+            var suppliedInstanceId = instanceId?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(suppliedRuntimeType) && string.IsNullOrWhiteSpace(suppliedInstanceId))
+            {
+                return string.Empty;
+            }
+
+            var isRegistered = node?.LastRegistrationDateTime != null
+                && !string.Equals(node.Status, EdgeNodeStatusNames.Pending, StringComparison.OrdinalIgnoreCase);
+            if (!isRegistered)
+            {
+                return "Edge runtime must register before publishing a runtime-specific collection configuration";
+            }
+
+            var registeredRuntimeType = node.RuntimeType?.Trim() ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(suppliedRuntimeType)
+                && !string.IsNullOrWhiteSpace(registeredRuntimeType)
+                && !string.Equals(suppliedRuntimeType, registeredRuntimeType, StringComparison.Ordinal))
+            {
+                return "runtimeType does not match the registered edge instance";
+            }
+
+            var registeredInstanceId = node.InstanceId?.Trim() ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(suppliedInstanceId)
+                && !string.IsNullOrWhiteSpace(registeredInstanceId)
+                && !string.Equals(suppliedInstanceId, registeredInstanceId, StringComparison.Ordinal))
+            {
+                return "instanceId does not match the registered edge instance";
+            }
+
+            return string.Empty;
         }
 
         /// <summary>

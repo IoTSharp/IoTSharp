@@ -146,21 +146,24 @@ namespace IoTSharp.Controllers
                 return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "Configuration tasks require a Gateway target", null));
             }
 
+            return await DispatchToDeviceAsync(request, profile, device, cancellationToken);
+        }
+
+        /// <summary>向已授权的设备投递任务。诊断入口使用同一次读取的节点身份和地址，重放时核对原始内容。</summary>
+        private async System.Threading.Tasks.Task<ActionResult<ApiResult<EdgeTaskRequestDto>>> DispatchToDeviceAsync(
+            EdgeTaskRequestDto request, UserProfile profile, Device device, CancellationToken cancellationToken,
+            bool managedProbe = false, Guid? nodeId = null)
+        {
             var now = DateTime.UtcNow;
             request.ContractVersion = TaskContractVersion;
             request.CreatedAt = request.CreatedAt == default ? now : request.CreatedAt.ToUniversalTime();
             request.Address.DeviceId = device.Id;
 
             var requestPayload = SerializeOrNull(request) ?? "{}";
-            var formalTask = await _context.EdgeTasks.FirstOrDefaultAsync(task => task.Id == request.TaskId && !task.Deleted);
-            if (formalTask != null && formalTask.GatewayId != device.Id)
-            {
-                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "taskId already exists for another edge target", null));
-            }
-
+            var formalTask = await _context.EdgeTasks.AsNoTracking().FirstOrDefaultAsync(task => task.Id == request.TaskId, cancellationToken);
             if (formalTask != null)
             {
-                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.Success, "OK", ToEdgeTaskRequestDto(formalTask)));
+                return ReplayDispatch(formalTask, request, profile, managedProbe, nodeId);
             }
 
             if (request.TaskType == EdgeTaskType.ConfigPullRequest)
@@ -198,7 +201,9 @@ namespace IoTSharp.Controllers
                 }
             }
 
-            formalTask = await CreateFormalEdgeTaskAsync(request, device, requestPayload);
+            formalTask = managedProbe
+                ? CreateFormalEdgeTask(request, device, requestPayload, nodeId)
+                : await CreateFormalEdgeTaskAsync(request, device, requestPayload);
             _context.EdgeTasks.Add(formalTask);
             if (configurationAssignment != null)
             {
@@ -223,7 +228,21 @@ namespace IoTSharp.Controllers
                 },
                 EdgeTaskStatus.Pending.ToString(),
                 now);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException) when (managedProbe)
+            {
+                // 并发创建由主键裁决。只回读一次，无法确认已有任务时保留原数据库错误。
+                _context.ChangeTracker.Clear();
+                var winner = await _context.EdgeTasks.AsNoTracking().FirstOrDefaultAsync(task => task.Id == request.TaskId, cancellationToken);
+                if (winner == null)
+                {
+                    throw;
+                }
+                return ReplayDispatch(winner, request, profile, managedProbe, nodeId);
+            }
             if (configurationLease != null)
             {
                 await configurationLease.CompleteAsync(cancellationToken);
@@ -238,6 +257,22 @@ namespace IoTSharp.Controllers
                 SanitizeLogValue(request.Address.InstanceId));
 
             return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.Success, "OK", request));
+        }
+
+        /// <summary>仅在任务归属与类型一致时恢复请求。诊断入口额外校验运行实例及请求内容。</summary>
+        private ActionResult<ApiResult<EdgeTaskRequestDto>> ReplayDispatch(EdgeTask task, EdgeTaskRequestDto request,
+            UserProfile profile, bool managedProbe, Guid? nodeId)
+        {
+            if (!task.Deleted && task.GatewayId == request.Address.DeviceId && task.TenantId == profile.Tenant
+                && task.CustomerId == profile.Customer && task.TaskType == request.TaskType)
+            {
+                var original = ToEdgeTaskRequestDto(task);
+                if (!managedProbe || EdgeHealthProbePolicy.MatchesRequest(task, original, request, nodeId))
+                {
+                    return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.Success, "OK", original));
+                }
+            }
+            return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "taskId conflicts with an existing task", null));
         }
 
         /// <summary>
@@ -500,11 +535,13 @@ namespace IoTSharp.Controllers
                 return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, $"parameters cannot contain more than {MaxDiagnosticParameterEntries} items", null));
             }
 
+            var taskParameters = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             foreach (var parameter in parameters)
             {
-                if (string.IsNullOrWhiteSpace(parameter.Key) || parameter.Key.Length > MaxDiagnosticKeyLength)
+                if (string.IsNullOrWhiteSpace(parameter.Key) || parameter.Key.Length > MaxDiagnosticKeyLength
+                    || !taskParameters.TryAdd(parameter.Key, parameter.Value))
                 {
-                    return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, $"parameter keys cannot exceed {MaxDiagnosticKeyLength} characters", null));
+                    return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "Invalid or duplicate diagnostic parameter key", null));
                 }
 
                 try
@@ -525,17 +562,16 @@ namespace IoTSharp.Controllers
             }
 
             var metadata = request.Metadata ?? [];
-            var hasDiagnosticSource = metadata.Keys.Any(key => string.Equals(key, "diagnosticSource", StringComparison.OrdinalIgnoreCase));
-            if (metadata.Count > MaxDiagnosticMetadataEntries
-                || (!hasDiagnosticSource && metadata.Count >= MaxDiagnosticMetadataEntries))
+            if (metadata.Count > MaxDiagnosticMetadataEntries)
             {
                 return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, $"metadata cannot contain more than {MaxDiagnosticMetadataEntries} items", null));
             }
 
+            var taskMetadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in metadata)
             {
                 if (string.IsNullOrWhiteSpace(item.Key) || item.Key.Length > MaxDiagnosticKeyLength
-                    || item.Value?.Length > MaxDiagnosticValueLength)
+                    || item.Value?.Length > MaxDiagnosticValueLength || !taskMetadata.TryAdd(item.Key, item.Value))
                 {
                     return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "diagnostic metadata contains an invalid key or value", null));
                 }
@@ -556,7 +592,13 @@ namespace IoTSharp.Controllers
             }
 
             var runtime = await _context.EdgeNodes.AsNoTracking()
-                .FirstOrDefaultAsync(node => node.GatewayId == gateway.Id && !node.Deleted, cancellationToken);
+                .Where(node => node.GatewayId == gateway.Id)
+                .Select(node => new { node.Id, node.TenantId, node.CustomerId, node.Deleted, node.RuntimeType, node.InstanceId })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (runtime != null && (runtime.Deleted || runtime.TenantId != profile.Tenant || runtime.CustomerId != profile.Customer))
+            {
+                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.NotFoundDevice, "Edge device not found", null));
+            }
             var runtimeType = string.IsNullOrWhiteSpace(runtime?.RuntimeType)
                 ? EdgeRuntimeTypes.Gateway
                 : runtime.RuntimeType.Trim();
@@ -564,20 +606,23 @@ namespace IoTSharp.Controllers
             var targetType = string.Equals(runtimeType, EdgeRuntimeTypes.Gateway, StringComparison.OrdinalIgnoreCase)
                 ? EdgeTaskTargetType.GatewayRuntime
                 : EdgeTaskTargetType.EdgeNode;
-            var taskId = request.TaskId.GetValueOrDefault(Guid.NewGuid());
-            if (taskId == Guid.Empty)
+            var taskId = request.TaskId is { } providedId && providedId != Guid.Empty ? providedId : Guid.NewGuid();
+            var targetKey = BuildEdgeTargetKey(gateway.Id, runtimeType, instanceId);
+            // EdgeTask 和 EdgeTaskReceipt 的身份列长为 128，回执合同对 targetKey 另有限制。
+            if (runtimeType.Length > 128 || instanceId.Length > 128 || targetKey.Length > EdgeRuntimeContractValidation.MaxIdentityLength)
             {
-                taskId = Guid.NewGuid();
+                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "Runtime identity exceeds the task address limits", null));
             }
 
-            var taskParameters = new Dictionary<string, object>(parameters, StringComparer.OrdinalIgnoreCase)
+            // 移除大小写变体后写入规范键名，保留键也计入最终载荷上限。
+            taskParameters.Remove("probe");
+            taskParameters["probe"] = probe;
+            taskMetadata.Remove("diagnosticSource");
+            taskMetadata["diagnosticSource"] = "management-health-probe";
+            if (taskParameters.Count > MaxDiagnosticParameterEntries || taskMetadata.Count > MaxDiagnosticMetadataEntries)
             {
-                ["probe"] = probe
-            };
-            var taskMetadata = new Dictionary<string, string>(metadata, StringComparer.OrdinalIgnoreCase)
-            {
-                ["diagnosticSource"] = "management-health-probe"
-            };
+                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "Diagnostic payload exceeds limits including reserved keys", null));
+            }
             var dispatchRequest = new EdgeTaskRequestDto
             {
                 ContractVersion = TaskContractVersion,
@@ -591,13 +636,13 @@ namespace IoTSharp.Controllers
                     DeviceId = gateway.Id,
                     RuntimeType = runtimeType,
                     InstanceId = instanceId,
-                    TargetKey = BuildEdgeTargetKey(gateway.Id, runtimeType, instanceId)
+                    TargetKey = targetKey
                 },
                 Parameters = taskParameters,
                 Metadata = taskMetadata
             };
 
-            return await Dispatch(dispatchRequest, cancellationToken);
+            return await DispatchToDeviceAsync(dispatchRequest, profile, gateway, cancellationToken, managedProbe: true, nodeId: runtime?.Id);
         }
 
         /// <summary>
@@ -632,12 +677,7 @@ namespace IoTSharp.Controllers
 
             limit = Math.Clamp(limit, 1, 100);
             offset = Math.Clamp(offset, 0, 1_000_000);
-            var query = _context.EdgeTasks.AsNoTracking()
-                .Where(task => task.GatewayId == gateway.Id
-                    && task.TaskType == EdgeTaskType.HealthProbe
-                    && !task.Deleted
-                    && task.TenantId == profile.Tenant
-                    && task.CustomerId == profile.Customer);
+            var query = EdgeHealthProbePolicy.Tasks(_context, gateway.Id, profile.Tenant, profile.Customer);
             var total = await query.CountAsync(cancellationToken);
             var rows = await query
                 .OrderByDescending(task => task.UpdatedAt)
@@ -681,16 +721,10 @@ namespace IoTSharp.Controllers
                 return new ApiResult<EdgeTaskReceiptDto>(ApiCode.NotFoundDevice, "Edge device not found", null);
             }
 
-            var receipt = await _context.EdgeTaskReceipts.AsNoTracking()
-                .Where(item => item.TaskId == taskId
-                    && item.GatewayId == gateway.Id
-                    && !item.Deleted
-                    && item.TenantId == profile.Tenant
-                    && item.CustomerId == profile.Customer
-                    && !item.Task.Deleted
-                    && item.Task.TaskType == EdgeTaskType.HealthProbe)
+            var receipt = await EdgeHealthProbePolicy.Receipts(_context, gateway.Id, profile.Tenant, profile.Customer, taskId)
                 .OrderByDescending(item => item.ReceivedAt)
                 .ThenByDescending(item => item.ReportedAt)
+                .ThenByDescending(item => item.Id)
                 .FirstOrDefaultAsync(cancellationToken);
 
             return new ApiResult<EdgeTaskReceiptDto>(
@@ -1275,6 +1309,12 @@ namespace IoTSharp.Controllers
                 .Select(node => (Guid?)node.Id)
                 .FirstOrDefaultAsync();
 
+            return CreateFormalEdgeTask(request, gateway, requestPayload, edgeNodeId);
+        }
+
+        /// <summary>使用已解析的节点标识生成任务快照，未注册的网关保留空节点标识。</summary>
+        private static EdgeTask CreateFormalEdgeTask(EdgeTaskRequestDto request, Device gateway, string requestPayload, Guid? edgeNodeId)
+        {
             return new EdgeTask
             {
                 Id = request.TaskId,
