@@ -457,7 +457,9 @@ Tomur 是可选离线 AI Provider。2026-09-05 公开文档已有测试、真实
 
 ## 当前执行窗口
 
-当前执行窗口是 O1 实现和验证准备：持续完成 Product 能力模型、Asset 归属、Device 绑定、状态合同和影响证据读取的问题修复。O2、O3、O4、O5 的控制面、契约和测试工作可以按实现依赖继续推进。真实业务评审、Gateway/EdgeNode、真机采集、canary、rollback 和现场回执集中进入[最终验证路线图](final-validation-roadmap.md)，不作为无关实现工作的阻塞条件。
+当前执行窗口推进 O2 控制面和验证准备，并继续维护 O1 业务模型的证据边界。持续完成 Gateway/EdgeNode 注册、心跳、能力、任务和诊断合同的可编码部分。O3、O4、O5 的控制面、契约和测试工作可以按实现依赖继续推进。真实业务评审、Gateway/EdgeNode、真机采集、canary、rollback 和现场回执集中进入[最终验证路线图](final-validation-roadmap.md)，不作为无关实现工作的阻塞条件。
+
+2027-01-01 已增加 `/api/EdgeTask/HealthProbe/{deviceId}` 创建入口和同路径的 HealthProbe 状态查询。入口复用 `edge-task-v1`，执行端回执继续要求 `X-Edge-Access-Token`，本地 SQLite 集成测试覆盖创建、拉取、状态机、审计和 `health-observation-v1` 结果读取。真实运行时观察窗口仍按 FV-2 记录为 `NOT_RUN`。
 
 2026-09-05 起，O1 具体对应已有 LaneApp 收费现场数据。立即处理 #100~#106 已发现的统计、查询、隔离和交付问题，并推进 #110 的现有对象/状态核验；Asset 和 EdgeNode 的真实启用仍待证据。以“设备健康、诊断、维护结果、逐步预测”为用户价值主线，前端按 [监测工作流规划](../design/iotsharp-ui-redesign-roadmap.md) 实施。
 

@@ -13,6 +13,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using EdgeDiagnosticRequestDto = IoTSharp.Dtos.EdgeDiagnosticRequestDto;
 using EdgeNodeQueryDto = IoTSharp.Dtos.EdgeNodeQueryDto;
 using EdgeTaskAuditLogDto = IoTSharp.Dtos.EdgeTaskAuditLogDto;
 using EdgeTaskRetryRequestDto = IoTSharp.Dtos.EdgeTaskRetryRequestDto;
@@ -65,6 +66,10 @@ namespace IoTSharp.Controllers
         private const string RuntimeReceiptSource = "RuntimeAuthenticated";
         private const string ManagementReceiptSource = "ManagementAuthenticated";
         private const string AuditActionManagementReceipt = "EdgeTaskManagementReceipt";
+        private const int MaxDiagnosticParameterEntries = 32;
+        private const int MaxDiagnosticMetadataEntries = 32;
+        private const int MaxDiagnosticKeyLength = 128;
+        private const int MaxDiagnosticValueLength = 2048;
         private static readonly TimeSpan DefaultRetryTtl = TimeSpan.FromDays(1);
         private static readonly IReadOnlyDictionary<EdgeTaskStatus, EdgeTaskStatus[]> AllowedTransitions = EdgeTaskStateMachine.AllowedTransitions;
         private static readonly JsonSerializerOptions ContractJsonOptions = new(JsonSerializerDefaults.Web) { PropertyNameCaseInsensitive = true };
@@ -453,6 +458,245 @@ namespace IoTSharp.Controllers
 
             var receipt = JsonSerializer.Deserialize<EdgeTaskReceiptDto>(receiptValue, ContractJsonOptions);
             return new ApiResult<EdgeTaskReceiptDto>(ApiCode.Success, "OK", receipt);
+        }
+
+        /// <summary>
+        /// 通过平台控制面创建一次受控 HealthProbe 任务。
+        /// </summary>
+        /// <param name="deviceId">已授权的 Gateway 设备标识。</param>
+        /// <param name="request">探测类型、过期时间和有界诊断参数。</param>
+        /// <param name="cancellationToken">请求取消令牌。</param>
+        /// <returns>已创建的 edge-task-v1 任务请求。</returns>
+        [HttpPost("HealthProbe/{deviceId:guid}")]
+        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesDefaultResponseType]
+        public async System.Threading.Tasks.Task<ActionResult<ApiResult<EdgeTaskRequestDto>>> DispatchHealthProbe(
+            Guid deviceId,
+            [FromBody] EdgeDiagnosticRequestDto request,
+            CancellationToken cancellationToken = default)
+        {
+            if (request == null)
+            {
+                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "Diagnostic payload is required", null));
+            }
+
+            var probe = string.IsNullOrWhiteSpace(request.Probe) ? "health" : request.Probe.Trim().ToLowerInvariant();
+            if (!string.Equals(probe, "health", StringComparison.Ordinal))
+            {
+                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "Only the health probe is supported", null));
+            }
+
+            var now = DateTime.UtcNow;
+            var expireAt = request.ExpireAt?.ToUniversalTime();
+            if (expireAt is { } requestedExpiry && requestedExpiry <= now)
+            {
+                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "expireAt must be in the future", null));
+            }
+
+            var parameters = request.Parameters ?? [];
+            if (parameters.Count > MaxDiagnosticParameterEntries)
+            {
+                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, $"parameters cannot contain more than {MaxDiagnosticParameterEntries} items", null));
+            }
+
+            foreach (var parameter in parameters)
+            {
+                if (string.IsNullOrWhiteSpace(parameter.Key) || parameter.Key.Length > MaxDiagnosticKeyLength)
+                {
+                    return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, $"parameter keys cannot exceed {MaxDiagnosticKeyLength} characters", null));
+                }
+
+                try
+                {
+                    if (JsonSerializer.Serialize(parameter.Value).Length > MaxDiagnosticValueLength)
+                    {
+                        return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, $"parameter {parameter.Key} exceeds {MaxDiagnosticValueLength} serialized characters", null));
+                    }
+                }
+                catch (JsonException)
+                {
+                    return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, $"parameter {parameter.Key} is not valid JSON", null));
+                }
+                catch (NotSupportedException)
+                {
+                    return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, $"parameter {parameter.Key} is not supported JSON", null));
+                }
+            }
+
+            var metadata = request.Metadata ?? [];
+            var hasDiagnosticSource = metadata.Keys.Any(key => string.Equals(key, "diagnosticSource", StringComparison.OrdinalIgnoreCase));
+            if (metadata.Count > MaxDiagnosticMetadataEntries
+                || (!hasDiagnosticSource && metadata.Count >= MaxDiagnosticMetadataEntries))
+            {
+                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, $"metadata cannot contain more than {MaxDiagnosticMetadataEntries} items", null));
+            }
+
+            foreach (var item in metadata)
+            {
+                if (string.IsNullOrWhiteSpace(item.Key) || item.Key.Length > MaxDiagnosticKeyLength
+                    || item.Value?.Length > MaxDiagnosticValueLength)
+                {
+                    return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.InValidData, "diagnostic metadata contains an invalid key or value", null));
+                }
+            }
+
+            var profile = this.GetUserProfile();
+            var gateway = await _context.Device
+                .Include(device => device.Tenant)
+                .Include(device => device.Customer)
+                .FirstOrDefaultAsync(device => device.Id == deviceId
+                    && !device.Deleted
+                    && device.DeviceType == DeviceType.Gateway
+                    && device.Tenant.Id == profile.Tenant
+                    && device.Customer.Id == profile.Customer, cancellationToken);
+            if (gateway == null)
+            {
+                return Ok(new ApiResult<EdgeTaskRequestDto>(ApiCode.NotFoundDevice, "Edge device not found", null));
+            }
+
+            var runtime = await _context.EdgeNodes.AsNoTracking()
+                .FirstOrDefaultAsync(node => node.GatewayId == gateway.Id && !node.Deleted, cancellationToken);
+            var runtimeType = string.IsNullOrWhiteSpace(runtime?.RuntimeType)
+                ? EdgeRuntimeTypes.Gateway
+                : runtime.RuntimeType.Trim();
+            var instanceId = runtime?.InstanceId?.Trim() ?? string.Empty;
+            var targetType = string.Equals(runtimeType, EdgeRuntimeTypes.Gateway, StringComparison.OrdinalIgnoreCase)
+                ? EdgeTaskTargetType.GatewayRuntime
+                : EdgeTaskTargetType.EdgeNode;
+            var taskId = request.TaskId.GetValueOrDefault(Guid.NewGuid());
+            if (taskId == Guid.Empty)
+            {
+                taskId = Guid.NewGuid();
+            }
+
+            var taskParameters = new Dictionary<string, object>(parameters, StringComparer.OrdinalIgnoreCase)
+            {
+                ["probe"] = probe
+            };
+            var taskMetadata = new Dictionary<string, string>(metadata, StringComparer.OrdinalIgnoreCase)
+            {
+                ["diagnosticSource"] = "management-health-probe"
+            };
+            var dispatchRequest = new EdgeTaskRequestDto
+            {
+                ContractVersion = TaskContractVersion,
+                TaskId = taskId,
+                TaskType = EdgeTaskType.HealthProbe,
+                CreatedAt = now,
+                ExpireAt = expireAt,
+                Address = new EdgeTaskAddressDto
+                {
+                    TargetType = targetType,
+                    DeviceId = gateway.Id,
+                    RuntimeType = runtimeType,
+                    InstanceId = instanceId,
+                    TargetKey = BuildEdgeTargetKey(gateway.Id, runtimeType, instanceId)
+                },
+                Parameters = taskParameters,
+                Metadata = taskMetadata
+            };
+
+            return await Dispatch(dispatchRequest, cancellationToken);
+        }
+
+        /// <summary>
+        /// 查询指定 Gateway 的 HealthProbe 任务状态，供诊断工作台关联执行回执。
+        /// </summary>
+        /// <param name="deviceId">已授权的 Gateway 设备标识。</param>
+        /// <param name="limit">返回条数上限，范围为 1 到 100。</param>
+        /// <param name="offset">页号，从 0 开始。</param>
+        /// <param name="cancellationToken">请求取消令牌。</param>
+        /// <returns>按更新时间倒序排列的 HealthProbe 任务。</returns>
+        [HttpGet("HealthProbe/{deviceId:guid}")]
+        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesDefaultResponseType]
+        public async System.Threading.Tasks.Task<ApiResult<PagedData<EdgeTaskDto>>> ListHealthProbes(
+            Guid deviceId,
+            [FromQuery] int limit = 50,
+            [FromQuery] int offset = 0,
+            CancellationToken cancellationToken = default)
+        {
+            var profile = this.GetUserProfile();
+            var gateway = await _context.Device.AsNoTracking()
+                .FirstOrDefaultAsync(device => device.Id == deviceId
+                    && !device.Deleted
+                    && device.DeviceType == DeviceType.Gateway
+                    && device.TenantId == profile.Tenant
+                    && device.CustomerId == profile.Customer, cancellationToken);
+            if (gateway == null)
+            {
+                return new ApiResult<PagedData<EdgeTaskDto>>(ApiCode.NotFoundDevice, "Edge device not found", null);
+            }
+
+            limit = Math.Clamp(limit, 1, 100);
+            offset = Math.Clamp(offset, 0, 1_000_000);
+            var query = _context.EdgeTasks.AsNoTracking()
+                .Where(task => task.GatewayId == gateway.Id
+                    && task.TaskType == EdgeTaskType.HealthProbe
+                    && !task.Deleted
+                    && task.TenantId == profile.Tenant
+                    && task.CustomerId == profile.Customer);
+            var total = await query.CountAsync(cancellationToken);
+            var rows = await query
+                .OrderByDescending(task => task.UpdatedAt)
+                .ThenByDescending(task => task.Id)
+                .Skip(offset * limit)
+                .Take(limit)
+                .ToListAsync(cancellationToken);
+
+            return new ApiResult<PagedData<EdgeTaskDto>>(ApiCode.Success, "OK", new PagedData<EdgeTaskDto>
+            {
+                total = total,
+                rows = rows.Select(ToEdgeTaskDto).ToList()
+            });
+        }
+
+        /// <summary>
+        /// 读取单次 HealthProbe 的最新正式回执和执行结果。
+        /// </summary>
+        /// <param name="deviceId">已授权的 Gateway 设备标识。</param>
+        /// <param name="taskId">HealthProbe 任务标识。</param>
+        /// <param name="cancellationToken">请求取消令牌。</param>
+        /// <returns>最新回执；任务尚未回执时返回空数据。</returns>
+        [HttpGet("HealthProbe/{deviceId:guid}/{taskId:guid}/Receipt")]
+        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesDefaultResponseType]
+        public async System.Threading.Tasks.Task<ApiResult<EdgeTaskReceiptDto>> GetHealthProbeReceipt(
+            Guid deviceId,
+            Guid taskId,
+            CancellationToken cancellationToken = default)
+        {
+            var profile = this.GetUserProfile();
+            var gateway = await _context.Device.AsNoTracking()
+                .FirstOrDefaultAsync(device => device.Id == deviceId
+                    && !device.Deleted
+                    && device.DeviceType == DeviceType.Gateway
+                    && device.TenantId == profile.Tenant
+                    && device.CustomerId == profile.Customer, cancellationToken);
+            if (gateway == null)
+            {
+                return new ApiResult<EdgeTaskReceiptDto>(ApiCode.NotFoundDevice, "Edge device not found", null);
+            }
+
+            var receipt = await _context.EdgeTaskReceipts.AsNoTracking()
+                .Where(item => item.TaskId == taskId
+                    && item.GatewayId == gateway.Id
+                    && !item.Deleted
+                    && item.TenantId == profile.Tenant
+                    && item.CustomerId == profile.Customer
+                    && !item.Task.Deleted
+                    && item.Task.TaskType == EdgeTaskType.HealthProbe)
+                .OrderByDescending(item => item.ReceivedAt)
+                .ThenByDescending(item => item.ReportedAt)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            return new ApiResult<EdgeTaskReceiptDto>(
+                ApiCode.Success,
+                "OK",
+                receipt == null ? null : ToEdgeTaskReceiptDto(receipt));
         }
 
         [HttpGet("History/{deviceId}")]
@@ -2206,6 +2450,14 @@ namespace IoTSharp.Controllers
 
         private static bool IsReleasePackageTask(EdgeTaskType taskType)
             => taskType is EdgeTaskType.SoftwareUpdate or EdgeTaskType.DeviceScriptOta or EdgeTaskType.FirmwareOta;
+
+        private static string BuildEdgeTargetKey(Guid gatewayId, string runtimeType, string instanceId)
+        {
+            var normalizedRuntimeType = string.IsNullOrWhiteSpace(runtimeType) ? EdgeRuntimeTypes.Gateway : runtimeType.Trim();
+            return string.IsNullOrWhiteSpace(instanceId)
+                ? $"{gatewayId}:{normalizedRuntimeType}"
+                : $"{gatewayId}:{normalizedRuntimeType}:{instanceId.Trim()}";
+        }
 
         private async System.Threading.Tasks.Task<Guid?> ResolveDeviceIdAsync(string targetKey, string instanceId, Guid? deviceId)
         {

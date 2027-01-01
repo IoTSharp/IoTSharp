@@ -48,6 +48,8 @@ title: 生产闭环验收
 
 执行端使用自己的令牌调用 `/api/Edge/{access_token}/Register`、`Heartbeat` 和 `Capabilities`。保留实例身份、版本、平台接收时间及执行端日志；只保存令牌脱敏后的路径。
 
+平台实现已补充 `POST /api/EdgeTask/HealthProbe/{deviceId}` 和 `GET /api/EdgeTask/HealthProbe/{deviceId}`。管理端创建受控 HealthProbe 后，执行端通过 `edge-task-v1` 拉取，按 `Accepted → Running → Succeeded` 回执，平台将任务状态、审计和 `health-observation-v1` 观测关联保存。该本地 SQLite 闭环属于控制面和合同证据，不能替代 FV-2 的真实运行时日志、连续心跳窗口和现场诊断回执。
+
 使用管理端 `/api/Edge/{id}/RuntimeStatus` 与 `/Capability` 交叉核对。事先批准心跳观察窗口、最大间隔与时钟误差，在窗口内保存多次连续报告。实际执行一条诊断任务，关联任务 ID、受理回执、执行端日志、结果回执和平台审计。注册或心跳成功不替代诊断执行证据。
 
 匿名运行时调用 `/api/EdgeTask/Receipt` 必须携带 `X-Edge-Access-Token`，令牌须属于任务的通道设备。Gateway 可处理其正式任务；直连 Device 仅可处理以自身为目标的脚本或固件 OTA，不能接管 Gateway 配置或诊断。已认证的 NormalUser 保留同租户、同客户的管理端回执入口；此类人工回执不能作为执行端证据。过去未携带令牌的匿名客户端需更新请求头。

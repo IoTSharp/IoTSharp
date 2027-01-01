@@ -68,17 +68,19 @@ M1 到 M5 的 `✅` 只表示平台基线。M2 到 M5 的真实 Gateway、IoTEdg
 
 ## 当前执行窗口
 
-当前只推进 O1，并修复影响证据读取的现有问题。业务清单、责任人和数据语义没有确认时，不在数据库中臆造 Product、Asset 或 Device 归属。缺少这些最终验证输入时，继续推进控制面、契约、测试和文档工作，生产对象创建和生产完成声明留在最终验证路线图。
+当前执行窗口推进 O2 控制面和验证准备，同时保留 O1 业务模型的证据边界。业务清单、责任人和数据语义没有确认时，不在数据库中臆造 Product、Asset 或 Device 归属。缺少这些最终验证输入时，继续推进控制面、契约、测试和文档工作，生产对象创建和生产完成声明留在最终验证路线图。
 
 | 顺序 | 状态 | 工作 | 完成证据 |
 | --- | --- | --- | --- |
 | O1 | `🚧` | 实现 Product 能力、Asset 层级、Device 绑定和状态合同 | 本地/合同/集成验证持续推进，最终业务清单和评审回执转入最终验证路线图 |
-| O2 | `⬜` | 实现 Gateway/EdgeNode 注册、心跳、能力、任务和诊断合同 | 控制面和测试 fixtures 持续推进，真实运行时日志和平台回执转入最终验证路线图 |
+| O2 | `🚧` | 实现 Gateway/EdgeNode 注册、心跳、能力、任务和诊断合同 | 已增加受控 HealthProbe 创建、任务状态查询和 SQLite 回执闭环测试；真实运行时日志、连续心跳窗口和平台回执仍转入最终验证路线图 |
 | O3 | `⬜` | 实现 Collection Template 和不可变配置版本 | 版本、哈希和收敛测试持续推进，真实点位结果转入最终验证路线图 |
 | O4 | `⬜` | 实现 Release Center canary、暂停、恢复和 rollback 行为 | 本地和受控测试持续推进，真实批次、观察窗口和回滚结果转入最终验证路线图 |
 | O5 | `⏸️` | 以真实规则流量增强 RuleChain | 草稿隔离、发布版本、节点 trace、失败回放、权限审计、背压和失败定位 |
 
 2027-01-01 的 O1 控制面增量已接入现有 Product、Asset 和 Device 路径。Asset 支持父子层级、业务责任引用和维护口径，Device 支持 Product 与 Asset 绑定，点位关系保留 semantic-core 追踪字段，设备详情提供 `device-state-v1` 状态快照。生产业务清单、评审回执和现场验收仍按 FV-0/FV-1 保持 `UNKNOWN` 或 `NOT_RUN`。
+
+2027-01-01 已启动 O2 平台实现。管理端可通过 `/api/EdgeTask/HealthProbe/{deviceId}` 创建受控 `HealthProbe`，执行端通过既有 `edge-task-v1` 拉取并使用 `X-Edge-Access-Token` 回执，管理端可按设备读取诊断任务状态和 `health-observation-v1` 观测。SQLite 集成测试覆盖创建、拉取、`Accepted → Running → Succeeded` 回执、审计和错误探测类型。真实 Gateway/EdgeNode 仍按 FV-2 保持 `NOT_RUN`。
 
 ### 当前优先事项
 

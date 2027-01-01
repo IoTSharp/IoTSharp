@@ -19,6 +19,19 @@
 - 运行时写操作界面
 - 指标聚合分析
 
+## O2 HealthProbe 控制面增量
+
+O2 在既有 `edge-task-v1` 上增加管理端诊断入口，诊断任务仍由 EdgeNode 或 Gateway 运行时执行。
+
+- `POST /api/EdgeTask/HealthProbe/{deviceId}` 创建受控 `HealthProbe` 任务。请求只允许 `health` 探测类型，参数和元数据有界，任务按租户和客户范围校验。
+- `GET /api/EdgeTask/HealthProbe/{deviceId}` 查询该 Gateway 的 HealthProbe 任务状态。
+- `GET /api/EdgeTask/HealthProbe/{deviceId}/{taskId}/Receipt` 读取单次诊断的最新正式回执和结果载荷。
+- 执行端通过既有 `GET /api/EdgeTask/Dispatch/{accessToken}` 拉取任务。
+- 执行端通过既有 `POST /api/EdgeTask/Dispatch/{accessToken}/Accept` 和 `POST /api/EdgeTask/Receipt` 回执。匿名回执必须携带 `X-Edge-Access-Token`，状态按 `Accepted → Running → Succeeded/Failed/TimedOut/Cancelled` 流转。
+- 管理端通过 `GET /api/Edge/{id}/HealthObservations` 读取 `health-observation-v1` 观测。平台任务、回执、审计和观测可以按 Gateway、任务 ID 与时间交叉核对。
+
+该增量只证明平台控制面、契约和 SQLite 集成闭环。真实运行时日志、连续心跳窗口和现场诊断结果仍按 O2 最终验证路线图单独取证。
+
 ## EdgeNode 查询模型
 
 ### 列表页字段
