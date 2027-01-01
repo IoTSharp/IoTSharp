@@ -16,6 +16,11 @@ namespace IoTSharp.Dtos
         public IdentityType IdentityType { get; set; }
 
         public Guid? ProductId { get; set; }
+
+        /// <summary>
+        /// 可选的业务资产标识。创建时必须属于当前租户和客户。
+        /// </summary>
+        public Guid? AssetId { get; set; }
     }
     public class DevicePostProductDto
     {

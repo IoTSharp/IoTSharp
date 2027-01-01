@@ -61,6 +61,17 @@ namespace IoTSharp.Data
         [System.Text.Json.Serialization.JsonIgnore]
         public Product Product { get; set; }
 
+        /// <summary>
+        /// 设备所属业务资产标识。
+        /// </summary>
+        public Guid? AssetId { get; set; }
+
+        /// <summary>
+        /// 设备所属业务资产。
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public Asset Asset { get; set; }
+
         public DeviceIdentity DeviceIdentity { get; set; }
 
         public bool Deleted { get; set; }

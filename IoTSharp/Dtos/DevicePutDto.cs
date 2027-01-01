@@ -1,4 +1,4 @@
-﻿using IoTSharp.Contracts;
+using IoTSharp.Contracts;
 using IoTSharp.Data;
 using System;
 using System.Collections.Generic;
@@ -22,6 +22,11 @@ namespace IoTSharp.Dtos
         /// 可选的产品模板标识。修改时必须属于当前租户和客户。
         /// </summary>
         public Guid? ProductId { get; set; }
+
+        /// <summary>
+        /// 可选的业务资产标识。为空表示解除业务资产绑定。
+        /// </summary>
+        public Guid? AssetId { get; set; }
 
     }
 }

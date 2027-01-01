@@ -173,8 +173,11 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         var savedAssetResponse = await client.PostAsJsonAsync("/api/Asset/Save", new AssetAddDto
         {
             Name = assetName,
-            AssetType = "lane",
-            Description = "device business context"
+            AssetType = "station",
+            Description = "device business context",
+            BusinessOwnerReference = "operations-owner",
+            MaintenanceOwnerReference = "operations-maintainer",
+            MaintenancePolicy = "scheduled"
         });
         var savedAsset = await ReadApiResultAsync<bool>(savedAssetResponse);
         Assert.Equal((int)ApiCode.Success, savedAsset.Code);
@@ -182,6 +185,53 @@ public abstract class IoTSharpBusinessTestSuite<TFixture>
         var assets = await GetApiResultAsync<PagedData<AssetDto>>(client,
             $"/api/Asset/List?offset=0&limit=20&name={Uri.EscapeDataString(assetName)}");
         var asset = Assert.Single(assets.Data!.rows, item => item.Name == assetName);
+        Assert.Equal("operations-owner", asset.BusinessOwnerReference);
+
+        var childAssetName = $"binding-child-asset-{Guid.NewGuid():N}";
+        var savedChildAssetResponse = await client.PostAsJsonAsync("/api/Asset/Save", new AssetAddDto
+        {
+            Name = childAssetName,
+            AssetType = "lane",
+            Description = "child business context",
+            ParentAssetId = asset.Id,
+            BusinessOwnerReference = "lane-owner",
+            MaintenanceOwnerReference = "lane-maintainer",
+            MaintenancePolicy = "inspect-before-release"
+        });
+        var savedChildAsset = await ReadApiResultAsync<bool>(savedChildAssetResponse);
+        Assert.Equal((int)ApiCode.Success, savedChildAsset.Code);
+
+        var childAssets = await GetApiResultAsync<PagedData<AssetDto>>(client,
+            $"/api/Asset/List?offset=0&limit=20&parentAssetId={asset.Id}");
+        var childAsset = Assert.Single(childAssets.Data!.rows, item => item.Name == childAssetName);
+        Assert.Equal(asset.Id, childAsset.ParentAssetId);
+        Assert.Equal("lane-maintainer", childAsset.MaintenanceOwnerReference);
+
+        var directBindResponse = await client.PostAsJsonAsync("/api/Asset/BindDevice", new AssetDeviceBindingDto
+        {
+            AssetId = childAsset.Id,
+            DeviceId = deviceId
+        });
+        var directBind = await ReadApiResultAsync<bool>(directBindResponse);
+        Assert.Equal((int)ApiCode.Success, directBind.Code);
+        Assert.True(directBind.Data);
+
+        var boundDetail = await Fixture.GetDeviceDetailAsync(client, deviceId);
+        Assert.Equal(childAsset.Id, boundDetail.Data!.AssetId);
+        Assert.Equal(childAssetName, boundDetail.Data.AssetName);
+        Assert.Equal(DeviceDataFreshness.Unknown, boundDetail.Data.State.DataFreshness);
+        Assert.Equal(DeviceFunctionalState.Unknown, boundDetail.Data.State.FunctionalState);
+        Assert.True(DeviceStateContractValidation.TryValidate(boundDetail.Data.State, out var stateError), stateError);
+
+        var directUnbind = await client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/Asset/RemoveDevice")
+        {
+            Content = JsonContent.Create(new ModelAssetDevice { AssetId = childAsset.Id, Deviceid = deviceId })
+        });
+        var directUnbindResult = await ReadApiResultAsync<bool>(directUnbind);
+        Assert.Equal((int)ApiCode.Success, directUnbindResult.Code);
+        Assert.True(directUnbindResult.Data);
+        var afterDirectUnbind = await Fixture.GetDeviceDetailAsync(client, deviceId);
+        Assert.Null(afterDirectUnbind.Data!.AssetId);
 
         var emptyBindingResponse = await client.PostAsJsonAsync("/api/Asset/addDevice", new ModelAddAssetDevice
         {

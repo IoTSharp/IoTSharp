@@ -49,6 +49,11 @@ namespace IoTSharp.Dtos
         /// </summary>
         public bool Active { get; set; }
         /// <summary>
+        /// 是否收到过活跃状态观测，用于区分 false 与未知。
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool ActiveObserved { get; set; }
+        /// <summary>
         /// 旧版最后活跃时间。仅保留兼容，不作为控制台在线状态展示。
         /// </summary>
         public DateTime? LastActivityDateTime { get; set; }
@@ -95,5 +100,25 @@ namespace IoTSharp.Dtos
         /// 设备绑定的产品模板名称。
         /// </summary>
         public string ProductName { get; set; }
+
+        /// <summary>
+        /// 设备绑定的业务资产标识。
+        /// </summary>
+        public Guid? AssetId { get; set; }
+
+        /// <summary>
+        /// 设备绑定的业务资产名称。
+        /// </summary>
+        public string AssetName { get; set; }
+
+        /// <summary>
+        /// 状态属性最近一次被平台接收的时间。
+        /// </summary>
+        public DateTime? StateObservedAtDateTime { get; set; }
+
+        /// <summary>
+        /// 设备状态合同 v1 的归一化快照。
+        /// </summary>
+        public DeviceStateDto State { get; set; }
     }
 }

@@ -34,7 +34,7 @@ namespace IoTSharp.Controllers
         }
 
         [HttpGet]
-        public async Task<ApiResult<PagedData<AssetDto>>> List([FromQuery] QueryDto m)
+        public async Task<ApiResult<PagedData<AssetDto>>> List([FromQuery] QueryDto m, Guid? parentAssetId = null)
         {
             var profile = this.GetUserProfile();
 
@@ -46,9 +46,22 @@ namespace IoTSharp.Controllers
             {
                 condition = condition.And(x => x.Name.Contains(m.Name));
             }
+            if (parentAssetId.HasValue)
+            {
+                condition = condition.And(x => x.ParentAssetId == parentAssetId.Value);
+            }
             var query = _context.Assets.Where(condition).OrderBy(k => k.Name).Skip((m.Offset) * m.Limit).Take(m.Limit)
                     .Select(c => new AssetDto
-                    { Id = c.Id, AssetType = c.AssetType, Description = c.Description, Name = c.Name });
+                    {
+                        Id = c.Id,
+                        AssetType = c.AssetType,
+                        Description = c.Description,
+                        Name = c.Name,
+                        ParentAssetId = c.ParentAssetId,
+                        BusinessOwnerReference = c.BusinessOwnerReference,
+                        MaintenanceOwnerReference = c.MaintenanceOwnerReference,
+                        MaintenancePolicy = c.MaintenancePolicy
+                    });
             return new ApiResult<PagedData<AssetDto>>(ApiCode.Success, "OK", new PagedData<AssetDto>
             {
                 total = await _context.Assets.CountAsync(condition),
@@ -150,7 +163,10 @@ namespace IoTSharp.Controllers
                             keyName = r.KeyName,
                             Name = r.Name,
                             Description = r.Description,
-                            Id = r.Id
+                            Id = r.Id,
+                            SemanticId = r.SemanticId,
+                            ComponentKey = r.ComponentKey,
+                            MappingVersion = r.MappingVersion
                         }).ToArray(),
                         Temps = c.Where(r => r.DataCatalog == DataCatalog.TelemetryLatest).Select(r => new ModelAssetAttrItem
                         {
@@ -158,7 +174,10 @@ namespace IoTSharp.Controllers
                             keyName = r.KeyName,
                             Name = r.Name,
                             Description = r.Description,
-                            Id = r.Id
+                            Id = r.Id,
+                            SemanticId = r.SemanticId,
+                            ComponentKey = r.ComponentKey,
+                            MappingVersion = r.MappingVersion
                         }).ToArray()
                     };
                 })
@@ -189,7 +208,11 @@ namespace IoTSharp.Controllers
                         AssetType = asset.AssetType,
                         Description = asset.Description,
                         Id = asset.Id,
-                        Name = asset.Name
+                        Name = asset.Name,
+                        ParentAssetId = asset.ParentAssetId,
+                        BusinessOwnerReference = asset.BusinessOwnerReference,
+                        MaintenanceOwnerReference = asset.MaintenanceOwnerReference,
+                        MaintenancePolicy = asset.MaintenancePolicy
                     });
             }
 
@@ -216,9 +239,19 @@ namespace IoTSharp.Controllers
 
             try
             {
+                var hierarchy = await ValidateParentAssetAsync(dto.ParentAssetId, asset.Id, profile.Tenant, profile.Customer);
+                if (!hierarchy.Valid)
+                {
+                    return new ApiResult<bool>(ApiCode.InValidData, hierarchy.Error, false);
+                }
+
                 asset.AssetType = dto.AssetType;
                 asset.Name = dto.Name;
                 asset.Description = dto.Description;
+                asset.ParentAssetId = dto.ParentAssetId;
+                asset.BusinessOwnerReference = dto.BusinessOwnerReference;
+                asset.MaintenanceOwnerReference = dto.MaintenanceOwnerReference;
+                asset.MaintenancePolicy = dto.MaintenancePolicy;
                 _context.Assets.Update(asset);
                 await _context.SaveChangesAsync();
 
@@ -244,12 +277,22 @@ namespace IoTSharp.Controllers
             {
 
                 var profile = this.GetUserProfile();
+                var hierarchy = await ValidateParentAssetAsync(dto.ParentAssetId, Guid.Empty, profile.Tenant, profile.Customer);
+                if (!hierarchy.Valid)
+                {
+                    return new ApiResult<bool>(ApiCode.InValidData, hierarchy.Error, false);
+                }
+
                 Asset asset = new Asset();
                 asset.Tenant = _context.Tenant.SingleOrDefault(c => c.Id == profile.Tenant);
                 asset.Customer = _context.Customer.SingleOrDefault(c => c.Id == profile.Customer);
                 asset.AssetType = dto.AssetType;
                 asset.Name = dto.Name;
                 asset.Description = dto.Description;
+                asset.ParentAssetId = dto.ParentAssetId;
+                asset.BusinessOwnerReference = dto.BusinessOwnerReference;
+                asset.MaintenanceOwnerReference = dto.MaintenanceOwnerReference;
+                asset.MaintenancePolicy = dto.MaintenancePolicy;
                 _context.Assets.Add(asset);
                 await _context.SaveChangesAsync();
                 return new ApiResult<bool>(ApiCode.Success, "Ok", true);
@@ -278,6 +321,16 @@ namespace IoTSharp.Controllers
 
                     return new ApiResult<bool>(ApiCode.CantFindObject, "Not found asset", false);
                 }
+
+                var directDeviceBindingExists = await _context.Device.AnyAsync(device =>
+                    device.AssetId == asset.Id && !device.Deleted
+                    && device.TenantId == profile.Tenant && device.CustomerId == profile.Customer);
+                if (directDeviceBindingExists)
+                {
+                    return new ApiResult<bool>(ApiCode.InValidData,
+                        "Please remove direct device bindings before deleting the asset", false);
+                }
+
                 asset.Deleted = true;
                 if (asset.OwnedAssets.Count > 0)
                 {
@@ -353,6 +406,9 @@ namespace IoTSharp.Controllers
                             Description = "",
                             KeyName = keyName,
                             Name = string.IsNullOrWhiteSpace(item.Name) ? keyName : item.Name.Trim(),
+                            SemanticId = item.SemanticId?.Trim(),
+                            ComponentKey = item.ComponentKey?.Trim(),
+                            MappingVersion = item.MappingVersion?.Trim()
                         };
                         asset.OwnedAssets.Add(relation);
                         // 关系使用预生成的 Guid，显式标记新增，避免 EF 将新关系识别为已有记录的更新。
@@ -379,7 +435,10 @@ namespace IoTSharp.Controllers
                             DataCatalog = DataCatalog.TelemetryLatest,
                             Description = "",
                             KeyName = keyName,
-                            Name = string.IsNullOrWhiteSpace(item.Name) ? keyName : item.Name.Trim()
+                            Name = string.IsNullOrWhiteSpace(item.Name) ? keyName : item.Name.Trim(),
+                            SemanticId = item.SemanticId?.Trim(),
+                            ComponentKey = item.ComponentKey?.Trim(),
+                            MappingVersion = item.MappingVersion?.Trim()
                         };
                         asset.OwnedAssets.Add(relation);
                         _context.AssetRelations.Add(relation);
@@ -401,6 +460,43 @@ namespace IoTSharp.Controllers
 
 
 
+        /// <summary>
+        /// 将设备绑定到业务资产。设备只能有一个当前业务资产绑定。
+        /// </summary>
+        [HttpPost]
+        public async Task<ApiResult<bool>> BindDevice([FromBody] AssetDeviceBindingDto dto)
+        {
+            var profile = this.GetUserProfile();
+            if (dto == null || dto.AssetId == Guid.Empty || dto.DeviceId == Guid.Empty)
+            {
+                return new ApiResult<bool>(ApiCode.InValidData, "asset and device are required", false);
+            }
+
+            var asset = await _context.Assets.SingleOrDefaultAsync(item =>
+                item.Id == dto.AssetId
+                && item.Customer.Id == profile.Customer
+                && item.Tenant.Id == profile.Tenant
+                && !item.Deleted);
+            if (asset == null)
+            {
+                return new ApiResult<bool>(ApiCode.CantFindObject, "Not found asset", false);
+            }
+
+            var device = await _context.Device.SingleOrDefaultAsync(item =>
+                item.Id == dto.DeviceId
+                && item.CustomerId == profile.Customer
+                && item.TenantId == profile.Tenant
+                && !item.Deleted);
+            if (device == null)
+            {
+                return new ApiResult<bool>(ApiCode.NotFoundDevice, "Not found device", false);
+            }
+
+            device.AssetId = asset.Id;
+            await _context.SaveChangesAsync();
+            return new ApiResult<bool>(ApiCode.Success, "Ok", true);
+        }
+
         [HttpDelete]
         public async Task<ApiResult<bool>> RemoveDevice(ModelAssetDevice m)
         {
@@ -421,21 +517,31 @@ namespace IoTSharp.Controllers
                     return new ApiResult<bool>(ApiCode.CantFindObject, "Not found asset", false);
                 }
 
-                var deviceExists = await _context.Device.AnyAsync(c => c.Id == m.Deviceid
+                var device = await _context.Device.SingleOrDefaultAsync(c => c.Id == m.Deviceid
                     && c.CustomerId == profile.Customer
                     && c.TenantId == profile.Tenant
                     && !c.Deleted);
-                if (!deviceExists)
+                if (device == null)
                 {
                     return new ApiResult<bool>(ApiCode.NotFoundDevice, "Not found device", false);
                 }
 
                 var relations = asset.OwnedAssets.Where(c => c.DeviceId == m.Deviceid).ToList();
-                if (relations.Count == 0)
+                var directBinding = device.AssetId == asset.Id;
+                if (relations.Count == 0 && !directBinding)
                 {
                     return new ApiResult<bool>(ApiCode.CantFindObject, "Device is not related to this asset", false);
                 }
-                _context.AssetRelations.RemoveRange(relations);
+
+                if (relations.Count > 0)
+                {
+                    _context.AssetRelations.RemoveRange(relations);
+                }
+                if (directBinding)
+                {
+                    device.AssetId = null;
+                    _context.Device.Update(device);
+                }
                 await _context.SaveChangesAsync();
                 return new ApiResult<bool>(ApiCode.Success, "Ok", true);
             }
@@ -521,6 +627,32 @@ namespace IoTSharp.Controllers
                 return new ApiResult<bool>(ApiCode.Exception, "error", false);
             }
 
+        }
+
+        private async Task<(bool Valid, string Error)> ValidateParentAssetAsync(
+            Guid? parentAssetId,
+            Guid assetId,
+            Guid tenantId,
+            Guid customerId)
+        {
+            if (!parentAssetId.HasValue)
+            {
+                return (true, string.Empty);
+            }
+
+            var assets = await _context.Assets
+                .Where(item => item.Tenant.Id == tenantId && item.Customer.Id == customerId && !item.Deleted)
+                .Select(item => new { item.Id, item.ParentAssetId })
+                .ToListAsync();
+            var parentByAssetId = assets.ToDictionary(item => item.Id, item => item.ParentAssetId);
+            if (!parentByAssetId.ContainsKey(parentAssetId.Value))
+            {
+                return (false, "parentAssetId does not identify an asset in the current scope");
+            }
+
+            return AssetHierarchyPolicy.TryValidateParent(assetId, parentAssetId, parentByAssetId, out var error)
+                ? (true, string.Empty)
+                : (false, error);
         }
     }
 }

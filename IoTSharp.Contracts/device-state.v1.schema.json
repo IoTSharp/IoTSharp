@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://iotsharp.local/contracts/device-state-v1.schema.json",
+  "title": "IoTSharp device-state-v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contractVersion", "deviceId"],
+  "properties": {
+    "contractVersion": { "const": "device-state-v1" },
+    "deviceId": { "type": "string", "format": "uuid" },
+    "productId": { "type": ["string", "null"], "format": "uuid" },
+    "assetId": { "type": ["string", "null"], "format": "uuid" },
+    "connectionState": { "type": "string", "enum": ["Unknown", "Connected", "Disconnected"] },
+    "activityState": { "type": "string", "enum": ["Unknown", "Active", "Inactive"] },
+    "dataFreshness": { "type": "string", "enum": ["Unknown", "Fresh", "Stale"] },
+    "functionalState": { "type": "string", "enum": ["Unknown", "Healthy", "Degraded", "Fault", "Maintenance"] },
+    "online": { "type": ["boolean", "null"] },
+    "onlineReason": { "type": "string", "enum": ["Unknown", "PersistentConnection", "RecentActivity", "Disconnected", "ActivityTimeout"] },
+    "observedAt": { "type": ["string", "null"], "format": "date-time" },
+    "receivedAt": { "type": ["string", "null"], "format": "date-time" },
+    "expiresAt": { "type": ["string", "null"], "format": "date-time" },
+    "statusCode": { "type": ["string", "null"], "maxLength": 256 },
+    "quality": { "type": "string", "enum": ["unknown", "good", "uncertain", "bad"] }
+  }
+}

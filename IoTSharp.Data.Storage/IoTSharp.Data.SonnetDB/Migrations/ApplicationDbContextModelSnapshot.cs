@@ -15,7 +15,7 @@ namespace IoTSharp.Data.SonnetDB.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.14");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("IoTSharp.Data.AISettings", b =>
                 {
@@ -103,6 +103,10 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                     b.Property<string>("AssetType")
                         .HasColumnType("STRING");
 
+                    b.Property<string>("BusinessOwnerReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("STRING");
+
                     b.Property<Guid?>("CustomerId")
                         .HasColumnType("STRING");
 
@@ -112,7 +116,18 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("STRING");
 
+                    b.Property<string>("MaintenanceOwnerReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("MaintenancePolicy")
+                        .HasMaxLength(1000)
+                        .HasColumnType("STRING");
+
                     b.Property<string>("Name")
+                        .HasColumnType("STRING");
+
+                    b.Property<Guid?>("ParentAssetId")
                         .HasColumnType("STRING");
 
                     b.Property<Guid?>("TenantId")
@@ -124,7 +139,16 @@ namespace IoTSharp.Data.SonnetDB.Migrations
 
                     b.HasIndex("TenantId");
 
-                    b.ToTable("Assets");
+                    b.HasIndex("ParentAssetId", "Deleted");
+
+                    b.ToTable("Assets", t =>
+                        {
+                            t.HasCheckConstraint("CK_Assets_BusinessOwnerReference_MaxLength", "\"BusinessOwnerReference\" IS NULL OR char_length(\"BusinessOwnerReference\") <= 200");
+
+                            t.HasCheckConstraint("CK_Assets_MaintenanceOwnerReference_MaxLength", "\"MaintenanceOwnerReference\" IS NULL OR char_length(\"MaintenanceOwnerReference\") <= 200");
+
+                            t.HasCheckConstraint("CK_Assets_MaintenancePolicy_MaxLength", "\"MaintenancePolicy\" IS NULL OR char_length(\"MaintenancePolicy\") <= 1000");
+                        });
                 });
 
             modelBuilder.Entity("IoTSharp.Data.AssetRelation", b =>
@@ -134,6 +158,10 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                         .HasColumnType("STRING");
 
                     b.Property<Guid?>("AssetId")
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("ComponentKey")
+                        .HasMaxLength(256)
                         .HasColumnType("STRING");
 
                     b.Property<int>("DataCatalog")
@@ -148,14 +176,29 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                     b.Property<string>("KeyName")
                         .HasColumnType("STRING");
 
+                    b.Property<string>("MappingVersion")
+                        .HasMaxLength(128)
+                        .HasColumnType("STRING");
+
                     b.Property<string>("Name")
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("SemanticId")
+                        .HasMaxLength(256)
                         .HasColumnType("STRING");
 
                     b.HasKey("Id");
 
                     b.HasIndex("AssetId");
 
-                    b.ToTable("AssetRelations");
+                    b.ToTable("AssetRelations", t =>
+                        {
+                            t.HasCheckConstraint("CK_AssetRelations_ComponentKey_MaxLength", "\"ComponentKey\" IS NULL OR char_length(\"ComponentKey\") <= 256");
+
+                            t.HasCheckConstraint("CK_AssetRelations_MappingVersion_MaxLength", "\"MappingVersion\" IS NULL OR char_length(\"MappingVersion\") <= 128");
+
+                            t.HasCheckConstraint("CK_AssetRelations_SemanticId_MaxLength", "\"SemanticId\" IS NULL OR char_length(\"SemanticId\") <= 256");
+                        });
                 });
 
             modelBuilder.Entity("IoTSharp.Data.AuditLog", b =>
@@ -949,135 +992,19 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                     b.ToTable("Customer");
                 });
 
-            modelBuilder.Entity("IoTSharp.Data.InboxMessage", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("STRING");
-
-                    b.Property<string>("Body")
-                        .IsRequired()
-                        .HasMaxLength(1500)
-                        .HasColumnType("STRING");
-
-                    b.Property<string>("Category")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("STRING");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("DATETIME2");
-
-                    b.Property<Guid>("CustomerId")
-                        .HasColumnType("STRING");
-
-                    b.Property<DateTime?>("ReadAt")
-                        .HasColumnType("DATETIME2");
-
-                    b.Property<string>("Sender")
-                        .IsRequired()
-                        .HasMaxLength(80)
-                        .HasColumnType("STRING");
-
-                    b.Property<Guid>("TenantId")
-                        .HasColumnType("STRING");
-
-                    b.Property<string>("Title")
-                        .IsRequired()
-                        .HasMaxLength(160)
-                        .HasColumnType("STRING");
-
-                    b.Property<string>("UserId")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("STRING");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("UserId", "TenantId", "CustomerId", "CreatedAt")
-                        .HasDatabaseName("IX_Inbox_Recipient_CreatedAt");
-
-                    b.HasIndex("UserId", "TenantId", "CustomerId", "ReadAt")
-                        .HasDatabaseName("IX_Inbox_Recipient_ReadAt");
-
-                    b.ToTable("InboxMessages");
-                });
-
-            modelBuilder.Entity("IoTSharp.Data.IntegrationApplication", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("STRING");
-
-                    b.Property<DateTime>("CreatedAtUtc")
-                        .HasColumnType("DATETIME2");
-
-                    b.Property<Guid>("CredentialVersion")
-                        .IsConcurrencyToken()
-                        .HasColumnType("STRING");
-
-                    b.Property<Guid?>("CustomerId")
-                        .HasColumnType("STRING");
-
-                    b.Property<DateTime?>("DisabledAtUtc")
-                        .HasColumnType("DATETIME2");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("STRING");
-
-                    b.Property<DateTime?>("RotatedAtUtc")
-                        .HasColumnType("DATETIME2");
-
-                    b.Property<string>("Scope")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("STRING");
-
-                    b.Property<string>("SecretHash")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("STRING");
-
-                    b.Property<Guid>("TenantId")
-                        .HasColumnType("STRING");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("TenantId", "CustomerId", "CreatedAtUtc")
-                        .HasDatabaseName("IX_IntegrationApps_Owner");
-
-                    b.ToTable("IntegrationApplications");
-                });
-
-            modelBuilder.Entity("IoTSharp.Data.PersonalProfile", b =>
-                {
-                    b.Property<string>("UserId")
-                        .HasMaxLength(128)
-                        .HasColumnType("STRING");
-
-                    b.Property<byte[]>("AvatarPng")
-                        .HasColumnType("BLOB");
-
-                    b.Property<string>("DisplayName")
-                        .HasMaxLength(80)
-                        .HasColumnType("STRING");
-
-                    b.Property<string>("Introduction")
-                        .HasMaxLength(300)
-                        .HasColumnType("STRING");
-
-                    b.HasKey("UserId");
-
-                    b.ToTable("PersonalProfiles");
-                });
-
             modelBuilder.Entity("IoTSharp.Data.DashboardTrendSample", b =>
                 {
-                    b.Property<long?>("Attributes")
-                        .HasColumnType("INT");
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("STRING");
+
+                    b.Property<DateTime>("StartUtc")
+                        .HasColumnType("DATETIME2");
 
                     b.Property<Guid>("CollectorId")
                         .HasColumnType("STRING");
+
+                    b.Property<long?>("Attributes")
+                        .HasColumnType("INT");
 
                     b.Property<int?>("OnlineDevices")
                         .HasColumnType("INT");
@@ -1091,14 +1018,8 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                     b.Property<DateTime?>("SnapshotUtc")
                         .HasColumnType("DATETIME2");
 
-                    b.Property<DateTime>("StartUtc")
-                        .HasColumnType("DATETIME2");
-
                     b.Property<long?>("Telemetry")
                         .HasColumnType("INT");
-
-                    b.Property<Guid>("TenantId")
-                        .HasColumnType("STRING");
 
                     b.HasKey("TenantId", "StartUtc", "CollectorId");
 
@@ -1179,6 +1100,9 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("STRING");
 
+                    b.Property<Guid?>("AssetId")
+                        .HasColumnType("STRING");
+
                     b.Property<Guid?>("CustomerId")
                         .HasColumnType("STRING");
 
@@ -1212,6 +1136,8 @@ namespace IoTSharp.Data.SonnetDB.Migrations
 
                     b.HasIndex("ProductId");
 
+                    b.HasIndex("AssetId", "Deleted");
+
                     b.HasIndex("TenantId", "Deleted");
 
                     b.HasIndex("CustomerId", "TenantId", "Deleted");
@@ -1233,6 +1159,7 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                         .HasColumnType("STRING");
 
                     b.Property<string>("IdentityId")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasColumnType("STRING");
 
@@ -1240,6 +1167,7 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                         .HasColumnType("INT");
 
                     b.Property<string>("IdentityValue")
+                        .IsConcurrencyToken()
                         .HasColumnType("STRING");
 
                     b.HasKey("Id");
@@ -2372,6 +2300,153 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                     b.HasIndex("TenantId");
 
                     b.ToTable("FlowRules");
+                });
+
+            modelBuilder.Entity("IoTSharp.Data.InboxMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(1500)
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("STRING");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("DATETIME2");
+
+                    b.Property<Guid>("CustomerId")
+                        .HasColumnType("STRING");
+
+                    b.Property<DateTime?>("ReadAt")
+                        .HasColumnType("DATETIME2");
+
+                    b.Property<string>("Sender")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("STRING");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("STRING");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "TenantId", "CustomerId", "CreatedAt")
+                        .HasDatabaseName("IX_Inbox_Recipient_CreatedAt");
+
+                    b.HasIndex("UserId", "TenantId", "CustomerId", "ReadAt")
+                        .HasDatabaseName("IX_Inbox_Recipient_ReadAt");
+
+                    b.ToTable("InboxMessages", t =>
+                        {
+                            t.HasCheckConstraint("CK_InboxMessages_Body_MaxLength", "\"Body\" IS NULL OR char_length(\"Body\") <= 1500");
+
+                            t.HasCheckConstraint("CK_InboxMessages_Category_MaxLength", "\"Category\" IS NULL OR char_length(\"Category\") <= 32");
+
+                            t.HasCheckConstraint("CK_InboxMessages_Sender_MaxLength", "\"Sender\" IS NULL OR char_length(\"Sender\") <= 80");
+
+                            t.HasCheckConstraint("CK_InboxMessages_Title_MaxLength", "\"Title\" IS NULL OR char_length(\"Title\") <= 160");
+
+                            t.HasCheckConstraint("CK_InboxMessages_UserId_MaxLength", "\"UserId\" IS NULL OR char_length(\"UserId\") <= 128");
+                        });
+                });
+
+            modelBuilder.Entity("IoTSharp.Data.IntegrationApplication", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("STRING");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("DATETIME2");
+
+                    b.Property<Guid>("CredentialVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("STRING");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("STRING");
+
+                    b.Property<DateTime?>("DisabledAtUtc")
+                        .HasColumnType("DATETIME2");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("STRING");
+
+                    b.Property<DateTime?>("RotatedAtUtc")
+                        .HasColumnType("DATETIME2");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("SecretHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("STRING");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("STRING");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CustomerId", "CreatedAtUtc")
+                        .HasDatabaseName("IX_IntegrationApps_Owner");
+
+                    b.ToTable("IntegrationApplications", t =>
+                        {
+                            t.HasCheckConstraint("CK_IntegrationApplications_Name_MaxLength", "\"Name\" IS NULL OR char_length(\"Name\") <= 100");
+
+                            t.HasCheckConstraint("CK_IntegrationApplications_Scope_MaxLength", "\"Scope\" IS NULL OR char_length(\"Scope\") <= 64");
+
+                            t.HasCheckConstraint("CK_IntegrationApplications_SecretHash_MaxLength", "\"SecretHash\" IS NULL OR char_length(\"SecretHash\") <= 64");
+                        });
+                });
+
+            modelBuilder.Entity("IoTSharp.Data.PersonalProfile", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(128)
+                        .HasColumnType("STRING");
+
+                    b.Property<byte[]>("AvatarPng")
+                        .HasColumnType("BLOB");
+
+                    b.Property<string>("DisplayName")
+                        .HasMaxLength(80)
+                        .HasColumnType("STRING");
+
+                    b.Property<string>("Introduction")
+                        .HasMaxLength(300)
+                        .HasColumnType("STRING");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("PersonalProfiles", t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonalProfiles_DisplayName_MaxLength", "\"DisplayName\" IS NULL OR char_length(\"DisplayName\") <= 80");
+
+                            t.HasCheckConstraint("CK_PersonalProfiles_Introduction_MaxLength", "\"Introduction\" IS NULL OR char_length(\"Introduction\") <= 300");
+
+                            t.HasCheckConstraint("CK_PersonalProfiles_UserId_MaxLength", "\"UserId\" IS NULL OR char_length(\"UserId\") <= 128");
+                        });
                 });
 
             modelBuilder.Entity("IoTSharp.Data.Product", b =>
@@ -3630,11 +3705,18 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                         .WithMany()
                         .HasForeignKey("CustomerId");
 
+                    b.HasOne("IoTSharp.Data.Asset", "ParentAsset")
+                        .WithMany("ChildAssets")
+                        .HasForeignKey("ParentAssetId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("IoTSharp.Data.Tenant", "Tenant")
                         .WithMany()
                         .HasForeignKey("TenantId");
 
                     b.Navigation("Customer");
+
+                    b.Navigation("ParentAsset");
 
                     b.Navigation("Tenant");
                 });
@@ -3816,6 +3898,11 @@ namespace IoTSharp.Data.SonnetDB.Migrations
 
             modelBuilder.Entity("IoTSharp.Data.Device", b =>
                 {
+                    b.HasOne("IoTSharp.Data.Asset", "Asset")
+                        .WithMany()
+                        .HasForeignKey("AssetId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("IoTSharp.Data.Customer", "Customer")
                         .WithMany("Devices")
                         .HasForeignKey("CustomerId");
@@ -3831,6 +3918,8 @@ namespace IoTSharp.Data.SonnetDB.Migrations
                     b.HasOne("IoTSharp.Data.Tenant", "Tenant")
                         .WithMany("Devices")
                         .HasForeignKey("TenantId");
+
+                    b.Navigation("Asset");
 
                     b.Navigation("Customer");
 
@@ -4394,6 +4483,8 @@ namespace IoTSharp.Data.SonnetDB.Migrations
 
             modelBuilder.Entity("IoTSharp.Data.Asset", b =>
                 {
+                    b.Navigation("ChildAssets");
+
                     b.Navigation("OwnedAssets");
                 });
 

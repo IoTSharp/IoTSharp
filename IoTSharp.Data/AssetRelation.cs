@@ -43,5 +43,20 @@ namespace IoTSharp.Data
         /// </summary>
         public string KeyName { get; set; }
 
+        /// <summary>
+        /// semantic-core 中的稳定点位标识。
+        /// </summary>
+        public string SemanticId { get; set; }
+
+        /// <summary>
+        /// 同一设备中的外设或部件标识。
+        /// </summary>
+        public string ComponentKey { get; set; }
+
+        /// <summary>
+        /// 点位映射版本。
+        /// </summary>
+        public string MappingVersion { get; set; }
+
     }
 }

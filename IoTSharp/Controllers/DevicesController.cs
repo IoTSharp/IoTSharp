@@ -188,6 +188,7 @@ namespace IoTSharp.Controllers
                     .Include(c => c.Customer)
                     .Include(c => c.Owner)
                     .Include(c => c.Product)
+                    .Include(c => c.Asset)
                     .Skip((m.Offset) * m.Limit)
                     .Take(m.Limit)
                     .ToListAsync();
@@ -222,6 +223,7 @@ namespace IoTSharp.Controllers
                              || a.KeyName == Constants._LastDisconnectDateTime)
                      select a;
             var alx = await al.ToListAsync();
+            dev.StateObservedAtDateTime = alx.Count == 0 ? null : alx.Max(item => item.DateTime);
             if (alx != null)
             {
                 alx.ForEach(a =>
@@ -229,6 +231,7 @@ namespace IoTSharp.Controllers
                     if (a.KeyName == Constants._Active)
                     {
                         dev.Active = (bool)a.Value_Boolean;
+                        dev.ActiveObserved = true;
                     }
                     else if (a.KeyName == Constants._LastActivityDateTime)
                     {
@@ -274,9 +277,14 @@ namespace IoTSharp.Controllers
             {
                 if (devicesById.TryGetValue(a.DeviceId, out var dev))
                 {
+                    if (!dev.StateObservedAtDateTime.HasValue || a.DateTime > dev.StateObservedAtDateTime.Value)
+                    {
+                        dev.StateObservedAtDateTime = a.DateTime;
+                    }
                     if (a.KeyName == Constants._Active)
                     {
                         dev.Active = (bool)a.Value_Boolean;
+                        dev.ActiveObserved = true;
                     }
                     else if (a.KeyName == Constants._LastActivityDateTime)
                     {
@@ -321,7 +329,41 @@ namespace IoTSharp.Controllers
                     _ => "缺少有效观测"
                 };
                 device.OnlineObservedAtDateTime = state.ObservedAtDateTime;
+                ApplyDeviceState(device);
             }
+        }
+
+        private static void ApplyDeviceState(DeviceDetailDto device)
+        {
+            device.State = new DeviceStateDto
+            {
+                DeviceId = device.Id,
+                ProductId = device.ProductId,
+                AssetId = device.AssetId,
+                ConnectionState = device.Connected switch
+                {
+                    true => DeviceConnectionState.Connected,
+                    false => DeviceConnectionState.Disconnected,
+                    _ => DeviceConnectionState.Unknown
+                },
+                ActivityState = device.ActiveObserved
+                    ? device.Active ? DeviceActivityState.Active : DeviceActivityState.Inactive
+                    : DeviceActivityState.Unknown,
+                DataFreshness = DeviceDataFreshness.Unknown,
+                FunctionalState = DeviceFunctionalState.Unknown,
+                Online = device.Online,
+                OnlineReason = device.OnlineReason,
+                ObservedAt = ToUtcOffset(device.OnlineObservedAtDateTime),
+                ReceivedAt = ToUtcOffset(device.StateObservedAtDateTime),
+                Quality = IoTSharp.Contracts.Semantic.QualityStatus.Unknown
+            };
+        }
+
+        private static DateTimeOffset? ToUtcOffset(DateTime? value)
+        {
+            return value.HasValue
+                ? new DateTimeOffset(DateTime.SpecifyKind(value.Value, DateTimeKind.Utc))
+                : null;
         }
 
         private static DeviceDetailDto ToDeviceDetailDto(Device x, bool canManage)
@@ -347,7 +389,15 @@ namespace IoTSharp.Controllers
                 Timeout = x.Timeout,
                 IdentityType = x.DeviceIdentity?.IdentityType ?? IdentityType.AccessToken,
                 ProductId = x.Product?.Id,
-                ProductName = x.Product?.Name
+                ProductName = x.Product?.Name,
+                AssetId = x.Asset?.Id,
+                AssetName = x.Asset?.Name,
+                State = new DeviceStateDto
+                {
+                    DeviceId = x.Id,
+                    ProductId = x.Product?.Id,
+                    AssetId = x.Asset?.Id
+                }
             };
         }
 
@@ -701,7 +751,7 @@ namespace IoTSharp.Controllers
         private Task<Device> FoundAsync(Guid deviceId, bool manage = false) =>
             DeviceUserScope.From(User).Filter(_context, manage)
                 .Include(d => d.Tenant).Include(d => d.Customer).Include(d => d.DeviceIdentity)
-                .Include(d => d.Owner).Include(d => d.Product)
+                .Include(d => d.Owner).Include(d => d.Product).Include(d => d.Asset)
                 .FirstOrDefaultAsync(d => d.Id == deviceId);
 
 
@@ -909,6 +959,21 @@ namespace IoTSharp.Controllers
             dev.DeviceType = device.DeviceType;
             try
             {
+                Asset asset = null;
+                if (device.AssetId.HasValue)
+                {
+                    asset = await _context.Assets.SingleOrDefaultAsync(item =>
+                        item.Id == device.AssetId.Value
+                        && item.Tenant.Id == dev.TenantId
+                        && item.Customer.Id == dev.CustomerId
+                        && !item.Deleted);
+                    if (asset == null)
+                    {
+                        return new ApiResult<bool>(ApiCode.CantFindObject, "Asset not found in the current tenant and customer", false);
+                    }
+                }
+                dev.Asset = asset;
+
                 Product product = null;
                 if (device.ProductId.HasValue)
                 {
@@ -1013,6 +1078,21 @@ namespace IoTSharp.Controllers
             devvalue.Timeout = device.Timeout;
             devvalue.Tenant = customer.Tenant;
             devvalue.Customer = customer;
+            Asset asset = null;
+            if (device.AssetId.HasValue)
+            {
+                asset = await _context.Assets.SingleOrDefaultAsync(item =>
+                    item.Id == device.AssetId.Value
+                    && item.Tenant.Id == customer.Tenant.Id
+                    && item.Customer.Id == customer.Id
+                    && !item.Deleted);
+                if (asset == null)
+                {
+                    return new ApiResult<Device>(ApiCode.CantFindObject, "Asset not found in the current tenant and customer", null);
+                }
+                devvalue.Asset = asset;
+            }
+
             Product product = null;
             if (device.ProductId.HasValue && device.ProductId.Value != Guid.Empty)
             {
@@ -1078,6 +1158,12 @@ namespace IoTSharp.Controllers
             {
                 if (device.DeviceType == DeviceType.Device)
                 {
+                    if (device.AssetId.HasValue)
+                    {
+                        return new ApiResult<bool>(ApiCode.NotFoundTenantOrCustomer,
+                            "Please remove the current device from its bound asset before deletion", false);
+                    }
+
                     var assets = await _context.Assets.Where(c => c.OwnedAssets.Any(d => d.DeviceId == device.Id) && c.Deleted == false)
                         .ToListAsync();
 
@@ -1116,6 +1202,12 @@ namespace IoTSharp.Controllers
 
                 if (device.DeviceType == DeviceType.Gateway)
                 {
+                    if (device.AssetId.HasValue)
+                    {
+                        return new ApiResult<bool>(ApiCode.NotFoundTenantOrCustomer,
+                            "Please remove the current gateway from its bound asset before deletion", false);
+                    }
+
                     var devices = await _context.Device.Where(c => c.Owner.Id == device.Id).ToArrayAsync();
                     if (devices.Length > 0)
                     {

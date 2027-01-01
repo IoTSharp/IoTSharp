@@ -111,6 +111,16 @@ namespace IoTSharp.Data
             modelBuilder.Entity<DeviceIdentity>().Property(c => c.IdentityId).IsConcurrencyToken();
             modelBuilder.Entity<DeviceIdentity>().Property(c => c.IdentityValue).IsConcurrencyToken();
             modelBuilder.Entity<Device>().HasOne(c => c.Product).WithMany(c => c.Devices).HasForeignKey("ProductId");
+            modelBuilder.Entity<Device>().HasOne(c => c.Asset).WithMany().HasForeignKey(c => c.AssetId).OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<Asset>().HasOne(c => c.ParentAsset).WithMany(c => c.ChildAssets).HasForeignKey(c => c.ParentAssetId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<Asset>().Property(c => c.BusinessOwnerReference).HasMaxLength(200);
+            modelBuilder.Entity<Asset>().Property(c => c.MaintenanceOwnerReference).HasMaxLength(200);
+            modelBuilder.Entity<Asset>().Property(c => c.MaintenancePolicy).HasMaxLength(1000);
+            modelBuilder.Entity<AssetRelation>().Property(c => c.SemanticId).HasMaxLength(256);
+            modelBuilder.Entity<AssetRelation>().Property(c => c.ComponentKey).HasMaxLength(256);
+            modelBuilder.Entity<AssetRelation>().Property(c => c.MappingVersion).HasMaxLength(128);
+            modelBuilder.Entity<Asset>().HasIndex(nameof(Asset.ParentAssetId), nameof(Asset.Deleted));
+            modelBuilder.Entity<Device>().HasIndex(nameof(IoTSharp.Data.Device.AssetId), nameof(IoTSharp.Data.Device.Deleted));
             modelBuilder.Entity<ProductCommand>().HasOne(c => c.Product).WithMany(c => c.Commands).HasForeignKey(c => c.ProductId);
             modelBuilder.Entity<ProductCommand>().HasIndex(c => new { c.ProductId, c.CommandStatus });
             modelBuilder.Entity<Device>().HasIndex(nameof(IoTSharp.Data.Device.CustomerId), nameof(IoTSharp.Data.Device.TenantId), nameof(IoTSharp.Data.Device.Deleted));

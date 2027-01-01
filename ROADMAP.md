@@ -78,6 +78,8 @@ M1 到 M5 的 `✅` 只表示平台基线。M2 到 M5 的真实 Gateway、IoTEdg
 | O4 | `⬜` | 实现 Release Center canary、暂停、恢复和 rollback 行为 | 本地和受控测试持续推进，真实批次、观察窗口和回滚结果转入最终验证路线图 |
 | O5 | `⏸️` | 以真实规则流量增强 RuleChain | 草稿隔离、发布版本、节点 trace、失败回放、权限审计、背压和失败定位 |
 
+2027-01-01 的 O1 控制面增量已接入现有 Product、Asset 和 Device 路径。Asset 支持父子层级、业务责任引用和维护口径，Device 支持 Product 与 Asset 绑定，点位关系保留 semantic-core 追踪字段，设备详情提供 `device-state-v1` 状态快照。生产业务清单、评审回执和现场验收仍按 FV-0/FV-1 保持 `UNKNOWN` 或 `NOT_RUN`。
+
 ### 当前优先事项
 
 | 编号 | 状态 | 事项 | 说明 |
