@@ -185,53 +185,67 @@ from(bucket: {FluxString(_bucket)})
             try
             {
                 List<PointData> lst = new List<PointData>();
-                msg.MsgBody.ToList().ForEach(kp =>
+                foreach (var kp in msg.MsgBody)
+                {
+                    if (kp.Value == null)
+                        continue;
+
+                    TelemetryData tdata = new TelemetryData()
                     {
-                        if (kp.Value != null)
-                        {
-                            TelemetryData tdata = new TelemetryData() { DateTime = msg.ts, DeviceId = msg.DeviceId, KeyName = kp.Key, Value_DateTime = DateTime.UnixEpoch };
-                            tdata.FillKVToMe(kp);
-                            var point = PointData.Measurement(nameof(TelemetryData))
-                .Tag("DeviceId", tdata.DeviceId.ToString());
-                            switch (tdata.Type)
-                            {
-                                case DataType.Boolean:
-                                    // point.Field("value_type", "value_boolean");
-                                    if (tdata.Value_Boolean.HasValue) point = point.Field(tdata.KeyName, tdata.Value_Boolean.Value);
-                                    break;
-                                case DataType.String:
-                                    //point.Field("value_string", "value_boolean");
-                                    point = point.Field(tdata.KeyName, tdata.Value_String);
-                                    break;
-                                case DataType.Long:
-                                    if (tdata.Value_Long.HasValue) point = point.Field(tdata.KeyName, tdata.Value_Long.Value);
-                                    break;
-                                case DataType.Double:
-                                    if (tdata.Value_Double.HasValue) point = point.Field(tdata.KeyName, tdata.Value_Double.Value);
-                                    break;
-                                case DataType.Json:
-                                    point = point.Field(tdata.KeyName, tdata.Value_Json);
-                                    break;
-                                case DataType.XML:
-                                    point = point.Field(tdata.KeyName, tdata.Value_XML);
-                                    break;
-                                case DataType.Binary:
-                                    point = point.Field(tdata.KeyName, Hex.BytesToHex(tdata.Value_Binary));
-                                    break;
-                                case DataType.DateTime:
-                                    point = point.Field(tdata.KeyName, tdata.Value_DateTime.GetValueOrDefault().Subtract(new DateTime(1970, 1, 1, 0, 0, 0, 0)).TotalMilliseconds);
-                                    break;
-                                default:
-                                    break;
-                            }
-                            if (point.HasFields())
-                            {
-                                point = point.Timestamp(msg.ts.ToUniversalTime(), WritePrecision.Ns);
-                                lst.Add(point);
-                                telemetries.Add(tdata);
-                            }
-                        }
-                    });
+                        DateTime = msg.ts,
+                        DeviceId = msg.DeviceId,
+                        KeyName = kp.Key,
+                        Value_DateTime = DateTime.UnixEpoch
+                    };
+                    tdata.FillKVToMe(kp);
+                    if (!IsSafeLineProtocolField(tdata))
+                    {
+                        _logger.LogWarning(
+                            "Telemetry of {DeviceId} skipped: the field name or textual value contains unsupported line protocol characters.",
+                            msg.DeviceId);
+                        continue;
+                    }
+
+                    var point = PointData.Measurement(nameof(TelemetryData))
+                        .Tag("DeviceId", tdata.DeviceId.ToString());
+                    switch (tdata.Type)
+                    {
+                        case DataType.Boolean:
+                            // point.Field("value_type", "value_boolean");
+                            if (tdata.Value_Boolean.HasValue) point = point.Field(tdata.KeyName, tdata.Value_Boolean.Value);
+                            break;
+                        case DataType.String:
+                            //point.Field("value_string", "value_boolean");
+                            point = point.Field(tdata.KeyName, tdata.Value_String);
+                            break;
+                        case DataType.Long:
+                            if (tdata.Value_Long.HasValue) point = point.Field(tdata.KeyName, tdata.Value_Long.Value);
+                            break;
+                        case DataType.Double:
+                            if (tdata.Value_Double.HasValue) point = point.Field(tdata.KeyName, tdata.Value_Double.Value);
+                            break;
+                        case DataType.Json:
+                            point = point.Field(tdata.KeyName, tdata.Value_Json);
+                            break;
+                        case DataType.XML:
+                            point = point.Field(tdata.KeyName, tdata.Value_XML);
+                            break;
+                        case DataType.Binary:
+                            point = point.Field(tdata.KeyName, Hex.BytesToHex(tdata.Value_Binary));
+                            break;
+                        case DataType.DateTime:
+                            point = point.Field(tdata.KeyName, tdata.Value_DateTime.GetValueOrDefault().Subtract(new DateTime(1970, 1, 1, 0, 0, 0, 0)).TotalMilliseconds);
+                            break;
+                        default:
+                            break;
+                    }
+                    if (point.HasFields())
+                    {
+                        point = point.Timestamp(msg.ts.ToUniversalTime(), WritePrecision.Ns);
+                        lst.Add(point);
+                        telemetries.Add(tdata);
+                    }
+                }
 
                 InfluxDBClient _taos = _taospool.Get();
                 var writeApi = _taos.GetWriteApiAsync();
@@ -244,6 +258,32 @@ from(bucket: {FluxString(_bucket)})
             }
             return (result, telemetries);
         }
+
+        /// <summary>验证遥测字段是否能安全进入 InfluxDB line protocol。</summary>
+        internal static bool IsSafeLineProtocolField(TelemetryData telemetry)
+        {
+            if (!IsSafeLineProtocolFieldName(telemetry.KeyName))
+                return false;
+
+            return telemetry.Type switch
+            {
+                DataType.String => IsSafeLineProtocolTextValue(telemetry.Value_String),
+                DataType.Json => IsSafeLineProtocolTextValue(telemetry.Value_Json),
+                DataType.XML => IsSafeLineProtocolTextValue(telemetry.Value_XML),
+                _ => true
+            };
+        }
+
+        /// <summary>拒绝客户端不会正确编码的 field name 字符。</summary>
+        internal static bool IsSafeLineProtocolFieldName(string? fieldName)
+            => !string.IsNullOrEmpty(fieldName)
+                && fieldName.IndexOf('\\') < 0
+                && fieldName.IndexOf('\r') < 0
+                && fieldName.IndexOf('\n') < 0;
+
+        /// <summary>拒绝会突破 line protocol 行边界的文本值。</summary>
+        internal static bool IsSafeLineProtocolTextValue(string? value)
+            => value is null || (value.IndexOf('\r') < 0 && value.IndexOf('\n') < 0);
 
         /// <summary>生成 Flux 字符串字面量，避免测点名或配置名改变查询语义。</summary>
         private static string FluxString(string? value)
