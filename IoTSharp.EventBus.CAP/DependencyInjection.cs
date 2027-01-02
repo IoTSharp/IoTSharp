@@ -1,7 +1,9 @@
 ﻿
 using DotNetCore.CAP;
 using DotNetCore.CAP.Dashboard;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using RabbitMQ.Client;
 using Savorboard.CAP.InMemoryMessageQueue;
@@ -18,11 +20,32 @@ namespace IoTSharp.EventBus.CAP
     public static class DependencyInjection
     {
 
+        private const string DashboardPolicy = "IoTSharp.CapDashboard";
+        private const string DashboardPath = "/cap";
+
+        /// <summary>在身份认证后校验整个面板路径，包括 CAP 标记为匿名的端点。</summary>
         public static IApplicationBuilder UseCAPEventBus(this IApplicationBuilder app)
         {
-            var provider = app.ApplicationServices;
-            var options = provider.GetService<EventBusOption>();
-            return app;
+            var settings = app.ApplicationServices.GetRequiredService<EventBusOption>().AppSettings;
+            // 与宿主的注册分支一致，除 SonnetMQ 外的默认分支也会注册 CAP。
+            if (settings.EventBus == EventBusFramework.SonnetMQ || !settings.EnableCapDashboard)
+                return app;
+
+            return app.Use(async (context, next) =>
+            {
+                if (context.Request.Path.StartsWithSegments(DashboardPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    var authorization = context.RequestServices.GetRequiredService<IAuthorizationService>();
+                    var result = await authorization.AuthorizeAsync(context.User, context, DashboardPolicy);
+                    if (!result.Succeeded)
+                    {
+                        context.Response.StatusCode = context.User.Identity?.IsAuthenticated == true
+                            ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
+                        return;
+                    }
+                }
+                await next(context);
+            });
         }
 
         public static void UserCAP(this EventBusOption opt)
@@ -34,10 +57,9 @@ namespace IoTSharp.EventBus.CAP
             var services = opt.services;
             services.AddTransient<ISubscriber, CapSubscriber>();
             services.AddTransient<IPublisher, CapPublisher>();
-            const string dashboardPolicy = "IoTSharp.CapDashboard";
             if (settings.EnableCapDashboard)
             {
-                services.AddAuthorization(options => options.AddPolicy(dashboardPolicy, policy => policy
+                services.AddAuthorization(options => options.AddPolicy(DashboardPolicy, policy => policy
                     .RequireAuthenticatedUser().RequireRole(nameof(UserRole.SystemAdmin))));
             }
             services.AddCap(x =>
@@ -135,7 +157,8 @@ namespace IoTSharp.EventBus.CAP
                     x.UseDashboard(options =>
                     {
                         options.AllowAnonymousExplicit = false;
-                        options.AuthorizationPolicy = dashboardPolicy;
+                        options.PathMatch = DashboardPath;
+                        options.AuthorizationPolicy = DashboardPolicy;
                     });
                 }
             });

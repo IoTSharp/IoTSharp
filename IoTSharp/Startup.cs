@@ -580,6 +580,7 @@ namespace IoTSharp
             app.UseCors();
             app.UseRateLimiter();
             app.UseAuthentication();
+            app.UseCAPEventBus();
             app.UseAuthorization();
             app.UseDefaultFiles();
             app.UseStaticFiles();
