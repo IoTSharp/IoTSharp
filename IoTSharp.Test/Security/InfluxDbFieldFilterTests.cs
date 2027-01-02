@@ -30,7 +30,7 @@ public sealed class InfluxDbFieldFilterTests
     }
 }
 
-/// <summary>用 InfluxDB 2.x 核对最新值和历史查询均能原样找回包含美元符的遥测键。</summary>
+/// <summary>用 InfluxDB 2.x 核对最新值、历史值和聚合查询均能原样找回包含美元符的遥测键。</summary>
 [Collection(IntegrationTestCollectionNames.ProviderMatrixApplication)]
 public sealed class InfluxDbLiteralQueryTests(AppFixture fixture)
 {
@@ -58,10 +58,16 @@ public sealed class InfluxDbLiteralQueryTests(AppFixture fixture)
         var latest = Assert.Single(await storage.GetTelemetryLatest(device, key));
         var history = Assert.Single(await storage.LoadTelemetryAsync(device, key, now.AddMinutes(-1),
             now.AddMinutes(1), TimeSpan.Zero, Aggregate.None));
+        var aggregate = Assert.Single(await storage.LoadTelemetryAsync(device, key, now.AddMinutes(-1),
+            now.AddMinutes(1), TimeSpan.FromMinutes(1), Aggregate.Mean));
         Assert.Equal(key, latest.KeyName);
         Assert.Equal(key, history.KeyName);
         Assert.Equal(42.0, Convert.ToDouble(latest.Value));
         Assert.Equal(42.0, Convert.ToDouble(history.Value));
+        Assert.Equal(key, aggregate.KeyName);
+        Assert.Equal(42.0, Convert.ToDouble(aggregate.Value));
+        var selected = await storage.GetTelemetryLatest(device, $"price,{key}");
+        Assert.Equal(new[] { "price", key }, selected.Select(p => p.KeyName).OrderBy(k => k, StringComparer.Ordinal));
         var plain = Assert.Single(await storage.GetTelemetryLatest(device, "price"));
         Assert.Equal(8.0, Convert.ToDouble(plain.Value));
         Assert.Empty(await storage.GetTelemetryLatest(device, "missing${unit}"));

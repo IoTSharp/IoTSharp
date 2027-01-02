@@ -18,6 +18,10 @@ public sealed class CapDashboardAccessTests
 {
     [Theory(Timeout = 30000)]
     [InlineData(true, "/cap/api/ping", null, HttpStatusCode.Unauthorized)]
+    [InlineData(true, "/cap/api/stats", null, HttpStatusCode.Unauthorized)]
+    [InlineData(true, "/cap/api/health", null, HttpStatusCode.Unauthorized)]
+    [InlineData(true, "/cap/index.html", null, HttpStatusCode.Unauthorized)]
+    [InlineData(true, "/cap/api/ping", "NormalUser", HttpStatusCode.Forbidden)]
     [InlineData(true, "/CAP/api/ping/", "TenantAdmin", HttpStatusCode.Forbidden)]
     // 未指定目标时 CAP 返回 502。另用本地面板首页确认管理员可以正常访问。
     [InlineData(true, "/cap/api/ping", "SystemAdmin", HttpStatusCode.BadGateway)]
@@ -26,6 +30,7 @@ public sealed class CapDashboardAccessTests
     [InlineData(true, "/cap", null, HttpStatusCode.Unauthorized)]
     [InlineData(true, "/capacity", null, HttpStatusCode.NotFound)]
     [InlineData(false, "/cap/api/ping", null, HttpStatusCode.NotFound)]
+    [InlineData(false, "/cap/index.html", "SystemAdmin", HttpStatusCode.NotFound)]
     [InlineData(true, "/cap/api/ping", null, HttpStatusCode.Unauthorized, (EventBusFramework)99)]
     public async Task DashboardRequiresSystemAdmin(bool enabled, string path, string role, HttpStatusCode expected,
         EventBusFramework framework = EventBusFramework.CAP)
