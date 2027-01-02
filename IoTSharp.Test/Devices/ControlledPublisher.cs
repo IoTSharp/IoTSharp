@@ -51,8 +51,10 @@ internal sealed class ControlledPublisher : IPublisher
     public Task PublishCreateDevice(Guid devid) => throw new NotSupportedException();
     public Task PublishDeleteDevice(Guid devid) => throw new NotSupportedException();
     public Task PublishConnect(Guid devid, ConnectStatus devicestatus) => throw new NotSupportedException();
+    public List<CreateAlarmDto> Alarms { get; } = new();
     public Task PublishDeviceAlarm(CreateAlarmDto alarmDto)
     {
+        Alarms.Add(alarmDto);
         Started.TrySetResult();
         return Confirmation.Task;
     }

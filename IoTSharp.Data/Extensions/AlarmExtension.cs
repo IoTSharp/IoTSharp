@@ -10,16 +10,11 @@ namespace IoTSharp.Data.Extensions
     public static class AlarmExtension
     {
 
-        /// <summary>
-        /// 根据来源名称或 GUID 查找所属设备、网关或资产并写入告警。
-        /// </summary>
-        /// <param name="_context">业务数据库上下文。</param>
-        /// <param name="cad">设备上报的告警内容和来源。</param>
-        /// <returns>写入结果，来源不存在时返回设备未找到。</returns>
-        public static async Task<ApiResult<Alarm>> OccurredAlarm(this ApplicationDbContext _context, CreateAlarmDto cad)
-            => await ResolveAlarmAsync(_context, cad, null, null);
+        /// <summary>消费平台发布的告警。来源归属缺失的旧消息不能按全局名称或 ID 查找。</summary>
+        public static Task<ApiResult<Alarm>> OccurredAlarm(this ApplicationDbContext _context, CreateAlarmDto cad)
+            => _context.OccurredAlarm(cad, cad?.SourceTenantId ?? Guid.Empty, cad?.SourceCustomerId ?? Guid.Empty);
 
-        /// <summary>按已认证的用户归属解析来源。空声明不可退化为设备协议入口。</summary>
+        /// <summary>按已认证的用户、设备或规则归属解析来源，拒绝不完整的范围。</summary>
         public static Task<ApiResult<Alarm>> OccurredAlarm(this ApplicationDbContext context, CreateAlarmDto dto,
             Guid tenantId, Guid customerId)
         {
@@ -29,7 +24,7 @@ namespace IoTSharp.Data.Extensions
         }
 
         private static async Task<ApiResult<Alarm>> ResolveAlarmAsync(ApplicationDbContext _context, CreateAlarmDto cad,
-            Guid? tenantId, Guid? customerId)
+            Guid tenantId, Guid customerId)
         {
             if (string.IsNullOrWhiteSpace(cad?.OriginatorName))
                 return new(ApiCode.InValidData, "告警来源不能为空。", null);
@@ -39,15 +34,12 @@ namespace IoTSharp.Data.Extensions
             if (cad.OriginatorType == OriginatorType.Device || cad.OriginatorType == OriginatorType.Gateway || cad.OriginatorType == OriginatorType.Unknow)
             {
                 // 设备协议入口传入已认证的 ID。禁止同名设备或把 GUID 当名称的设备截获该告警。
-                IQueryable<Device> devices = _context.Device.WithActiveOwnership().Include(d => d.Tenant).Include(d => d.Customer);
-                if (tenantId.HasValue)
-                {
-                    devices = devices.Where(d => d.TenantId == tenantId && d.CustomerId == customerId);
-                    if (cad.OriginatorType == OriginatorType.Gateway)
-                        devices = devices.Where(d => d.DeviceType == DeviceType.Gateway);
-                    else if (cad.OriginatorType == OriginatorType.Device)
-                        devices = devices.Where(d => d.DeviceType != DeviceType.Gateway);
-                }
+                var devices = _context.Device.WithActiveOwnership().Include(d => d.Tenant).Include(d => d.Customer)
+                    .Where(d => d.TenantId == tenantId && d.CustomerId == customerId);
+                if (cad.OriginatorType == OriginatorType.Gateway)
+                    devices = devices.Where(d => d.DeviceType == DeviceType.Gateway);
+                else if (cad.OriginatorType == OriginatorType.Device)
+                    devices = devices.Where(d => d.DeviceType != DeviceType.Gateway);
                 var candidates = await devices.Where(d => sourceId.HasValue
                     ? d.Id == sourceId : d.Name == cad.OriginatorName).Take(2).ToListAsync();
                 var dev = candidates.Count == 1 ? candidates[0] : null;
@@ -68,9 +60,8 @@ namespace IoTSharp.Data.Extensions
             else if (cad.OriginatorType == OriginatorType.Asset)
             {
                 var assets = _context.Assets.Include(a => a.Tenant).Include(a => a.Customer)
-                    .Where(a => !a.Deleted && !a.Tenant.Deleted && !a.Customer.Deleted && a.Customer.Tenant.Id == a.Tenant.Id);
-                if (tenantId.HasValue)
-                    assets = assets.Where(a => a.Tenant.Id == tenantId && a.Customer.Id == customerId);
+                    .Where(a => !a.Deleted && !a.Tenant.Deleted && !a.Customer.Deleted && a.Customer.Tenant.Id == a.Tenant.Id)
+                    .Where(a => a.Tenant.Id == tenantId && a.Customer.Id == customerId);
                 var candidates = await assets.Where(a => sourceId.HasValue
                     ? a.Id == sourceId : a.Name == cad.OriginatorName).Take(2).ToListAsync();
                 var ass = candidates.Count == 1 ? candidates[0] : null;

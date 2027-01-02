@@ -103,6 +103,23 @@ public sealed class DeviceHttpUploadTests
             : (await controller.Attributes(token, values)).Result!;
     }
 
+    /// <summary>HTTP 告警仅沿用令牌匹配到的设备及其归属。</summary>
+    [Fact(Timeout = 10000)]
+    public async Task AlarmUsesTokenOwnership()
+    {
+        using var services = CreateServices();
+        var queue = new ControlledPublisher();
+        queue.Confirmation.SetResult();
+        var controller = await CreateControllerAsync(services, queue, CancellationToken.None);
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+        await controller.Alarm(Token, new DeviceAlarmDto { AlarmType = "temperature" });
+        var alarm = Assert.Single(queue.Alarms);
+        var source = Assert.Single(services.GetRequiredService<ApplicationDbContext>().Device.Local);
+        Assert.Equal(source.Id.ToString("D"), alarm.OriginatorName);
+        Assert.Equal(source.TenantId, alarm.SourceTenantId);
+        Assert.Equal(source.CustomerId, alarm.SourceCustomerId);
+    }
+
     private static ServiceProvider CreateServices()
     {
         var services = new ServiceCollection();

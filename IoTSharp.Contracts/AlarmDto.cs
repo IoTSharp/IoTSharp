@@ -34,6 +34,11 @@ namespace IoTSharp.Contracts
     public class CreateAlarmDto : DeviceAlarmDto
     {
 
+        /// <summary>事件总线使用的租户范围。发布端始终从规则或认证设备重写此值。</summary>
+        public Guid SourceTenantId { get; set; }
+        /// <summary>事件总线使用的客户范围。消费时必须再次校验来源归属。</summary>
+        public Guid SourceCustomerId { get; set; }
+
         public DateTime CreateDateTime { get; set; }
         /// <summary>
         /// 起因设备类型

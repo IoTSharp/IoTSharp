@@ -1537,6 +1537,8 @@ namespace IoTSharp.Controllers
             await _queue.PublishDeviceAlarm(new CreateAlarmDto
             {
                 AlarmDetail = alarm.AlarmDetail, AlarmType = alarm.AlarmType,
+                SourceTenantId = target.TenantId.GetValueOrDefault(),
+                SourceCustomerId = target.CustomerId.GetValueOrDefault(),
                 OriginatorName = target.Id.ToString("D"),
                 OriginatorType = target.DeviceType == DeviceType.Gateway ? OriginatorType.Gateway : OriginatorType.Device,
                 Serverity = alarm.Serverity

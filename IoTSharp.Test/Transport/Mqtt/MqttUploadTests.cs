@@ -18,6 +18,32 @@ namespace IoTSharp.Test.Transport.Mqtt;
 /// <summary>在实际 MQTT 路由中验证设备和网关上报的入队确认。</summary>
 public sealed class MqttUploadTests
 {
+    /// <summary>告警归属来自已认证的 MQTT 会话，忽略报文中的自报范围。</summary>
+    [Fact]
+    public async Task AlarmUsesSessionOwnership()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var queue = new ControlledPublisher();
+        queue.Confirmation.SetResult();
+        using var host = MqttRoutingTestHost.Create(services =>
+        {
+            ControlledPublisher.AddDeviceDatabase(services);
+            services.AddSingleton<IPublisher>(queue);
+            services.AddIoTSharpMqttServer(new MqttBrokerSetting());
+        });
+        var device = new Device { Name = "meter", TenantId = Guid.NewGuid(), CustomerId = Guid.NewGuid() };
+        var payload = System.Text.Json.JsonSerializer.Serialize(new CreateAlarmDto
+        {
+            AlarmType = "temperature", SourceTenantId = Guid.NewGuid(), SourceCustomerId = Guid.NewGuid()
+        });
+        await host.InvokeControllerAsync(MqttTestMessages.Create("devices/me/alarm", payload),
+            sessionItems: new Dictionary<string, object> { [nameof(Device)] = device }, cancellationToken: timeout.Token);
+        var alarm = Assert.Single(queue.Alarms);
+        Assert.Equal(device.Id.ToString("D"), alarm.OriginatorName);
+        Assert.Equal(device.TenantId, alarm.SourceTenantId);
+        Assert.Equal(device.CustomerId, alarm.SourceCustomerId);
+    }
+
     /// <summary>后缀无效时整包拒绝，网关不能提前报告活动或将正常前缀发布给消费者。</summary>
     [Theory]
     [InlineData("gateway/telemetry", """{"a":[{"values":{"k":1}}],"b":[{"ts":-1,"values":{"k":2}}]}""")]

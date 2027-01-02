@@ -29,7 +29,7 @@ namespace IoTSharp.FlowRuleEngine
 {
     public class FlowRuleProcessor
     {
-        private sealed record CachedFlowRule(FlowRule Rule, List<Flow> Flows);
+        private sealed record CachedFlowRule(FlowRule Rule, List<Flow> Flows, Guid TenantId, Guid CustomerId);
         private sealed record RuleKeys(Guid DeviceId, bool Attribute, string First, string Second);
         private const int RuleKeySlots = 2048;
         private RuleKeys[] _ruleKeyNames;
@@ -602,13 +602,15 @@ namespace IoTSharp.FlowRuleEngine
         {
             using var scope = _scopeFactor.CreateScope();
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var rule = await context.FlowRules.AsNoTracking().FirstOrDefaultAsync(c => c.RuleId == ruleid);
+            var rule = await context.FlowRules.AsNoTracking().Where(c => c.RuleId == ruleid)
+                .Select(c => new { Rule = c, TenantId = (Guid?)c.Tenant.Id, CustomerId = (Guid?)c.Customer.Id })
+                .FirstOrDefaultAsync();
             var flows = rule == null ? new List<Flow>() : await context.Flows.AsNoTracking()
                 .Where(c => c.FlowRule.RuleId == ruleid && c.FlowStatus > 0
                     && c.Tenant.Id == c.FlowRule.Tenant.Id && c.Customer.Id == c.FlowRule.Customer.Id
                     && !c.Tenant.Deleted && !c.Customer.Deleted).ToListAsync();
             _logger.LogInformation("读取规则链 {RuleId}，子流程共计 {Count}", ruleid, flows.Count);
-            return new CachedFlowRule(rule, flows);
+            return new CachedFlowRule(rule?.Rule, flows, rule?.TenantId ?? Guid.Empty, rule?.CustomerId ?? Guid.Empty);
         }
 
         /// <summary>沿用普通规则入口的节点调度，外部调用提供的业务号不赋予回执执行身份。</summary>
@@ -707,6 +709,8 @@ namespace IoTSharp.FlowRuleEngine
                                                     var result = await _helper.ExecuteScopedAsync(executor, new TaskActionInput()
                                                     {
                                                         Input = taskoperation.Data,
+                                                        TenantId = taskoperation.BaseEvent.Tenant?.Id ?? Guid.Empty,
+                                                        CustomerId = taskoperation.BaseEvent.Customer?.Id ?? Guid.Empty,
                                                         DeviceId = deviceId,
                                                         ActionId = receipt ? TelemetryRuleSource.ActionId(taskoperation.BaseEvent.Bizid,
                                                             flow.FlowId, _allflowoperation.Count(op => op.Flow?.FlowId == flow.FlowId)) : null,
@@ -1099,6 +1103,8 @@ namespace IoTSharp.FlowRuleEngine
                                         var result = await _helper.ExecuteScopedAsync(executor, new TaskActionInput()
                                         {
                                             Input = data,
+                                            TenantId = definition.TenantId,
+                                            CustomerId = definition.CustomerId,
                                             ExecutorConfig = flow.NodeProcessParams,
                                             DeviceId = Guid.Empty
                                         });

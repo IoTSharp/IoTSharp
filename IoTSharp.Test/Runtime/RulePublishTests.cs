@@ -26,7 +26,11 @@ public sealed class RulePublishTests
             "telemetry" => new PublishTelemetryDataTask(publisher),
             _ => new PublishAttributeDataTask(publisher)
         };
-        var work = action.ExecuteAsync(new TaskActionInput { DeviceId = Guid.NewGuid(), Input = """{"value":42}""" });
+        var work = action.ExecuteAsync(new TaskActionInput
+        {
+            DeviceId = Guid.NewGuid(), TenantId = Guid.NewGuid(), CustomerId = Guid.NewGuid(),
+            Input = """{"value":42}"""
+        });
         await Task.WhenAny(work, publisher.Started.Task).WaitAsync(timeout.Token);
         Assert.False(work.IsCompleted);
         if (success)

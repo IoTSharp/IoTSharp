@@ -170,6 +170,10 @@ namespace IoTSharp.Test.Transport.Coap
 
             Assert.Equal(CoapBusinessDispatchStatus.Success, result.Status);
             var alarm = Assert.Single(publisher.Alarms);
+            using var scope = services.CreateScope();
+            var source = await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Device.FindAsync(deviceId);
+            Assert.Equal(source.TenantId, alarm.SourceTenantId);
+            Assert.Equal(source.CustomerId, alarm.SourceCustomerId);
             Assert.Equal(deviceId.ToString("D"), alarm.OriginatorName);
             Assert.Equal(OriginatorType.Device, alarm.OriginatorType);
             Assert.Equal("HighTemperature", alarm.AlarmType);

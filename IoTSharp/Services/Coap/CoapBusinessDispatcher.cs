@@ -377,6 +377,8 @@ namespace IoTSharp.Services.Coap
             Device device,
             CreateAlarmDto alarm)
         {
+            alarm.SourceTenantId = device.TenantId.GetValueOrDefault();
+            alarm.SourceCustomerId = device.CustomerId.GetValueOrDefault();
             alarm.OriginatorName = device.Id.ToString("D");
             alarm.OriginatorType = device.DeviceType == DeviceType.Gateway ? OriginatorType.Gateway : OriginatorType.Device;
             await publisher.PublishDeviceAlarm(alarm);

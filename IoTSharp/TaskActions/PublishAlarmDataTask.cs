@@ -26,8 +26,13 @@ namespace IoTSharp.TaskActions
             var result = new TaskActionOutput() { DynamicOutput = param.DynamicInput, ExecutionStatus = true, ExecutionInfo = "" };
             try
             {
-                var dto = JsonObjectSerializer.Deserialize<CreateAlarmDto>(param.Input);
-                await _queue.PublishDeviceAlarm(dto ?? throw new InvalidOperationException("告警数据为空。"));
+                if (param.TenantId == Guid.Empty || param.CustomerId == Guid.Empty)
+                    throw new UnauthorizedAccessException("规则缺少告警归属。");
+                var dto = JsonObjectSerializer.Deserialize<CreateAlarmDto>(param.Input)
+                    ?? throw new InvalidOperationException("告警数据为空。");
+                dto.SourceTenantId = param.TenantId;
+                dto.SourceCustomerId = param.CustomerId;
+                await _queue.PublishDeviceAlarm(dto);
             }
             catch (Exception ex)
             {

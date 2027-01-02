@@ -54,6 +54,8 @@ namespace IoTSharp.Services.MQTTControllers
         public async Task UpdateStatus()
         {
             var dto = JsonObjectSerializer.Deserialize<CreateAlarmDto>(Message.ConvertPayloadToString());
+            dto.SourceTenantId = device.TenantId.GetValueOrDefault();
+            dto.SourceCustomerId = device.CustomerId.GetValueOrDefault();
             dto.OriginatorName = device.Id.ToString("D");
             dto.OriginatorType = device.DeviceType == DeviceType.Gateway ? OriginatorType.Gateway : OriginatorType.Device;
             await _queue.PublishDeviceAlarm(dto);
