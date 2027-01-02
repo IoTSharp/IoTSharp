@@ -111,24 +111,28 @@ public sealed partial class SonnetDbComponentInitializationTests
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await db.Database.EnsureCreatedAsync(timeout.Token);
         var tenant = new Tenant { Id = Guid.NewGuid(), Name = "test" };
-        var device = new Device { Id = Guid.NewGuid(), Name = "device", Tenant = tenant };
+        var customer = new Customer { Id = Guid.NewGuid(), Tenant = tenant, Name = "customer" };
+        var device = new Device { Id = Guid.NewGuid(), Name = "device", Tenant = tenant, Customer = customer };
         var rule = new FlowRule
         {
-            RuleId = Guid.NewGuid(), Tenant = tenant, Name = "sample",
+            RuleId = Guid.NewGuid(), Tenant = tenant, Customer = customer, Name = "sample", RuleStatus = 1,
             Version = 2, SubVersion = 0.25, MountType = EventType.Telemetry
         };
         db.DeviceRules.Add(new DeviceRule { Device = device, FlowRule = rule });
         var end = new Flow
         {
-            FlowId = Guid.NewGuid(), FlowRule = rule, FlowStatus = 1, FlowType = "bpmn:EndEvent", bpmnid = "end"
+            Tenant = tenant, Customer = customer, FlowId = Guid.NewGuid(), FlowRule = rule,
+            FlowStatus = 1, FlowType = "bpmn:EndEvent", bpmnid = "end"
         };
         db.Flows.AddRange(new Flow
             {
-                FlowId = Guid.NewGuid(), FlowRule = rule, FlowStatus = 1, FlowType = "bpmn:StartEvent", bpmnid = "start"
+                Tenant = tenant, Customer = customer, FlowId = Guid.NewGuid(), FlowRule = rule,
+                FlowStatus = 1, FlowType = "bpmn:StartEvent", bpmnid = "start"
             },
             new Flow
             {
-                FlowId = Guid.NewGuid(), FlowRule = rule, FlowStatus = 1, FlowType = "bpmn:SequenceFlow",
+                Tenant = tenant, Customer = customer, FlowId = Guid.NewGuid(), FlowRule = rule,
+                FlowStatus = 1, FlowType = "bpmn:SequenceFlow",
                 bpmnid = "link", SourceId = "start", TargetId = "end"
             }, end);
         await db.SaveChangesAsync(timeout.Token);

@@ -486,12 +486,22 @@ namespace IoTSharp.FlowRuleEngine
                 {
                     using (var context = sp.ServiceProvider.GetRequiredService<ApplicationDbContext>())
                     {
-                        var definitions = context.FlowRules.Include(c => c.Customer).Include(c => c.Tenant);
-                        var r = source == null ? definitions.FirstOrDefault(c => c.RuleId == rule.RuleId)
-                            : await definitions.FirstOrDefaultAsync(c => c.RuleId == rule.RuleId, SonnetDbWriteRecovery.DispatchToken);
+                        // 命中旧缓存时也要核对当前归属，不能把旧图的动作记到新客户名下。
+                        var tenantId = cacheRule.Value.TenantId;
+                        var customerId = cacheRule.Value.CustomerId;
+                        var definitions = RulesWithActiveOwnership(context)
+                            .Where(c => c.RuleId == ruleid && c.Tenant.Id == tenantId && c.Customer.Id == customerId)
+                            .Include(c => c.Customer).Include(c => c.Tenant);
+                        var r = await definitions.FirstOrDefaultAsync(source == null ? default : SonnetDbWriteRecovery.DispatchToken);
+                        if (r == null)
+                        {
+                            if (source != null || SonnetDbWriteRecovery.IsEnabled)
+                                throw new InvalidOperationException($"规则链 {ruleid} 的归属已失效或发生变化。");
+                            return null;
+                        }
                         if (source != null)
                         {
-                            if (r == null || r.Tenant?.Id != source.TenantId || r.MountType != kind || rule.MountType != kind
+                            if (r.Tenant.Id != source.TenantId || r.MountType != kind || rule.MountType != kind
                                 || r.Version != rule.Version || r.SubVersion != rule.SubVersion)
                                 throw new InvalidOperationException($"遥测规则 {ruleid} 的租户、挂载事件或版本与执行身份不一致。");
                             @event.BizData = JsonObjectSerializer.Serialize(new
@@ -500,17 +510,14 @@ namespace IoTSharp.FlowRuleEngine
                                 source.DeviceId, EventType = kind, rule.RuleId, rule.Version, rule.SubVersion
                             });
                         }
-                        if (r != null)
-                        {
-                            @event.FlowRule = r;
-                            @event.Tenant = r.Tenant;
-                            @event.Customer = r.Customer;
-                            context.BaseEvents.Add(@event);
-                            var saved = source == null ? context.SaveChanges()
-                                : await context.SaveChangesAsync(SonnetDbWriteRecovery.DispatchToken);
-                            if (source != null && saved <= 0)
-                                throw new InvalidOperationException($"遥测规则 {ruleid} 未能保存执行事件。");
-                        }
+                        @event.FlowRule = r;
+                        @event.Tenant = r.Tenant;
+                        @event.Customer = r.Customer;
+                        context.BaseEvents.Add(@event);
+                        var saved = source == null ? context.SaveChanges()
+                            : await context.SaveChangesAsync(SonnetDbWriteRecovery.DispatchToken);
+                        if (source != null && saved <= 0)
+                            throw new InvalidOperationException($"遥测规则 {ruleid} 未能保存执行事件。");
                     }
                 }
                 var flows = _allFlows.Where(c => c.FlowType != "label").ToList();
@@ -583,17 +590,23 @@ namespace IoTSharp.FlowRuleEngine
                     return _allflowoperation;
                 }
             }
-            else if (SonnetDbWriteRecovery.IsEnabled)
+            else if (source != null || SonnetDbWriteRecovery.IsEnabled)
             {
-                throw new InvalidOperationException($"找不到规则链 {ruleid}。");
+                throw new InvalidOperationException($"找不到有效的规则链 {ruleid}。");
             }
             return null;
         }
 
-        /// <summary>缓存可序列化的规则定义和启用节点，使用独立键避开旧缓存中的空元组。</summary>
+        /// <summary>整图和单节点执行都要求有效的租户、客户以及两者间的持久化归属。</summary>
+        private static IQueryable<FlowRule> RulesWithActiveOwnership(ApplicationDbContext context)
+            => context.FlowRules.Where(r => r.Tenant != null && r.Tenant.Id != Guid.Empty && !r.Tenant.Deleted
+                && r.Customer != null && r.Customer.Id != Guid.Empty && !r.Customer.Deleted
+                && r.Customer.Tenant.Id == r.Tenant.Id);
+
+        /// <summary>按新键缓存带归属的定义，避免复用缺少租户或客户标识的旧图。</summary>
         private async Task<CacheValue<CachedFlowRule>> GetFlowRule(Guid ruleid)
         {
-            return await _caching.GetAsync($"RunFlowRules_v3_{ruleid}", () => LoadFlowRuleAsync(ruleid),
+            return await _caching.GetAsync($"RunFlowRules_v4_{ruleid}", () => LoadFlowRuleAsync(ruleid),
                 TimeSpan.FromSeconds(_setting.RuleCachingExpiration));
         }
 
@@ -602,13 +615,14 @@ namespace IoTSharp.FlowRuleEngine
         {
             using var scope = _scopeFactor.CreateScope();
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var rule = await context.FlowRules.AsNoTracking().Where(c => c.RuleId == ruleid)
-                .Select(c => new { Rule = c, TenantId = (Guid?)c.Tenant.Id, CustomerId = (Guid?)c.Customer.Id })
+            var rule = await RulesWithActiveOwnership(context).AsNoTracking().Where(c => c.RuleId == ruleid)
+                .Select(c => new { Rule = c, TenantId = c.Tenant.Id, CustomerId = c.Customer.Id })
                 .FirstOrDefaultAsync();
             var flows = rule == null ? new List<Flow>() : await context.Flows.AsNoTracking()
                 .Where(c => c.FlowRule.RuleId == ruleid && c.FlowStatus > 0
+                    && c.Tenant.Id == rule.TenantId && c.Customer.Id == rule.CustomerId
                     && c.Tenant.Id == c.FlowRule.Tenant.Id && c.Customer.Id == c.FlowRule.Customer.Id
-                    && !c.Tenant.Deleted && !c.Customer.Deleted).ToListAsync();
+                    && c.Customer.Tenant.Id == c.Tenant.Id && !c.Tenant.Deleted && !c.Customer.Deleted).ToListAsync();
             _logger.LogInformation("读取规则链 {RuleId}，子流程共计 {Count}", ruleid, flows.Count);
             return new CachedFlowRule(rule?.Rule, flows, rule?.TenantId ?? Guid.Empty, rule?.CustomerId ?? Guid.Empty);
         }
