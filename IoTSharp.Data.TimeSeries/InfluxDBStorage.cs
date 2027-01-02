@@ -247,10 +247,18 @@ from(bucket: {FluxString(_bucket)})
                     }
                 }
 
-                InfluxDBClient _taos = _taospool.Get();
-                var writeApi = _taos.GetWriteApiAsync();
-                await writeApi.WritePointsAsync(lst);
-                _taospool.Return(_taos);
+                if (lst.Count == 0)
+                    return (false, telemetries);
+                var client = _taospool.Get();
+                try
+                {
+                    await client.GetWriteApiAsync().WritePointsAsync(lst);
+                    result = true;
+                }
+                finally
+                {
+                    _taospool.Return(client);
+                }
             }
             catch (Exception ex)
             {
@@ -286,8 +294,10 @@ from(bucket: {FluxString(_bucket)})
             => value is null || (value.IndexOf('\r') < 0 && value.IndexOf('\n') < 0);
 
         /// <summary>生成 Flux 字符串字面量，避免测点名或配置名改变查询语义。</summary>
-        private static string FluxString(string? value)
+        internal static string FluxString(string? value)
             => $"\"{(value ?? string.Empty).Replace("\\", "\\\\", StringComparison.Ordinal)
+                // 原始反斜杠先转义，再将美元符编码为字节，防止 Flux 把字段名解析为插值表达式。
+                .Replace("$", "\\x24", StringComparison.Ordinal)
                 .Replace("\"", "\\\"", StringComparison.Ordinal)
                 .Replace("\r", "\\r", StringComparison.Ordinal)
                 .Replace("\n", "\\n", StringComparison.Ordinal)}\"";
@@ -306,7 +316,7 @@ from(bucket: {FluxString(_bucket)})
         }
 
         /// <summary>将逗号或分号分隔的测点名编码为固定数量的 Flux 比较项。</summary>
-        private static string BuildFieldFilter(string keys)
+        internal static string BuildFieldFilter(string keys)
         {
             var fields = keys.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Where(key => key.Length > 0)
@@ -314,7 +324,7 @@ from(bucket: {FluxString(_bucket)})
                 .Take(256)
                 .Select(FluxString)
                 .ToArray();
-            return fields.Length == 0 ? "false" : string.Join(" or ", fields.Select(field => $"r[\\\"_field\\\"] == {field}"));
+            return fields.Length == 0 ? "false" : string.Join(" or ", fields.Select(field => $"r[\"_field\"] == {field}"));
         }
 
         public Task<bool> CheckTelemetryStorage()
