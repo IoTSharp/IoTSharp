@@ -170,8 +170,13 @@ public sealed class OnlineAccountMaintenanceTests : IAsyncLifetime
         var user = (await _users.FindByNameAsync(email))!;
         Assert.True(user.EmailConfirmed);
         Assert.True(await _users.IsInRoleAsync(user, nameof(UserRole.TenantAdmin)));
+        Assert.True(await _users.IsInRoleAsync(user, nameof(UserRole.CustomerAdmin)));
         Assert.False(await _users.IsInRoleAsync(user, nameof(UserRole.SystemAdmin)));
-        Assert.Single(_context.Tenant);
+        var tenant = Assert.Single(_context.Tenant);
+        var customer = Assert.Single(_context.Customer);
+        var claims = await _users.GetClaimsAsync(user);
+        Assert.Equal(tenant.Id.ToString(), Assert.Single(claims, c => c.Type == IoTSharpClaimTypes.Tenant).Value);
+        Assert.Equal(customer.Id.ToString(), Assert.Single(claims, c => c.Type == IoTSharpClaimTypes.Customer).Value);
     }
 
     /// <summary>验证 SystemEmailSettings_PersistsAndDoesNotReturnSmtpCredential 对应的测试场景。</summary>

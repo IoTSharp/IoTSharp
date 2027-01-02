@@ -267,6 +267,53 @@ public sealed class TenantCustomerScopeTests
         Assert.True(customerB.Deleted);
     }
 
+    /// <summary>客户管理员可以管理本客户的 AI 设置，其他客户无权读取或轮换其密钥。</summary>
+    /// <param name="sameTenant">调用方是否属于同一租户下的另一个客户。</param>
+    [Theory(Timeout = 30000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CustomerAiSettings_DenyForeignReadAndRotation_WithoutChangingStoredKey(bool sameTenant)
+    {
+        var seeded = await SeedAsync();
+        var target = seeded.CustomerA.Id;
+        string originalKey;
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var owner = CreateController<CustomersController>(scope.ServiceProvider,
+                Principal(seeded.TenantA.Id, target, UserRole.CustomerAdmin));
+            var saved = await owner.SetAISettings(target, new AISettingsSetDto { Name = "owner-settings", Enable = true });
+            Assert.Equal((int)ApiCode.Success, saved.Code);
+            originalKey = Assert.IsType<AISettingsDto>(saved.Data).MCP_API_KEY;
+            Assert.False(string.IsNullOrWhiteSpace(originalKey));
+            var read = await owner.GetAISettings(target);
+            Assert.Equal((int)ApiCode.Success, read.Code);
+            Assert.Equal(originalKey, read.Data?.MCP_API_KEY);
+        }
+
+        using (var scope = _fixture.Services.CreateScope())
+        {
+            var caller = sameTenant ? seeded.CustomerA2 : seeded.CustomerB;
+            var tenant = sameTenant ? seeded.TenantA : seeded.TenantB;
+            var other = CreateController<CustomersController>(scope.ServiceProvider,
+                Principal(tenant.Id, caller.Id, UserRole.CustomerAdmin));
+            var read = await other.GetAISettings(target);
+            var write = await other.SetAISettings(target, new AISettingsSetDto { Name = "other-settings", Enable = false });
+            Assert.Equal((int)ApiCode.NotFoundCustomer, read.Code);
+            Assert.Equal((int)ApiCode.NotFoundCustomer, write.Code);
+            Assert.True(string.IsNullOrEmpty(read.Data?.MCP_API_KEY));
+            Assert.True(string.IsNullOrEmpty(write.Data?.MCP_API_KEY));
+        }
+
+        using var verification = _fixture.Services.CreateScope();
+        var context = verification.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var stored = await context.Customer.AsNoTracking().Include(c => c.AISettings).SingleAsync(c => c.Id == target);
+        Assert.NotNull(stored.AISettings);
+        Assert.Equal(seeded.CustomerASettingsId, stored.AISettings.Id);
+        Assert.Equal("owner-settings", stored.AISettings.Name);
+        Assert.True(stored.AISettings.Enable);
+        Assert.Equal(originalKey, stored.AISettings.MCP_API_KEY);
+    }
+
     /// <summary>
     /// 系统管理员保留跨租户客户读取和更新能力，但请求体的租户导航和归属字段不能迁移客户。
     /// </summary>
