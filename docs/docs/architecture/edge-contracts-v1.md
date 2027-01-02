@@ -47,3 +47,14 @@ M2 #029 进一步确认 `semantic-core-v1` 保留为 M3 Collection Template 的�
 - 固件 OTA 成功回执还必须证明设备侧 bootloader 已验收：`firmwarePartition` 或 `activePartition` 对齐任务分区，`bootloaderVersion` 回传实际版本，`bootloaderAccepted=true`。非回滚固件任务必须回传 `rollbackReady=true`，回滚固件任务必须回传 `rollbackConfirmed=true`。任务参数中的范围式 `bootloaderVersion` 由执行端解释，平台只对精确版本做相等校验。
 
 IoTSharp 只定义控制面合同、范围展开、回执校验和审计投影；脚本双槽切换、固件分区写入、bootloader 协作和启动失败回滚由 IoTEmbedded 执行端实现。
+
+## Collection Template 能力兼容性预检
+
+平台提供 `POST /api/CollectionTemplates/{id}/Compatibility`，面向指定 Gateway/EdgeNode 读取最近能力快照并核对以下内容。
+
+- `collection-config-v1` 和 `edge-task-v1` 是否在 `compatibleContracts` 中声明。
+- 模板协议是否在 `supportedProtocols` 或历史 `protocols` 中声明。
+- 启用点位的 `sourceType`、转换链和采样上报触发器是否有对应能力。
+- `ConfigPullRequest` 是否出现在任务能力声明中。
+
+能力快照缺失或未声明某个结构化字段时，预检返回 warning 并将兼容性保持为未知。快照明确声明不支持所需能力时，`PublishConfig` 返回校验错误，不创建新的配置版本、Active assignment 或 `ConfigPullRequest` EdgeTask。该预检只证明平台侧合同和静态能力声明的一致性，不证明真实点位采集、执行端实际加载哈希或 FV-3 现场结果。

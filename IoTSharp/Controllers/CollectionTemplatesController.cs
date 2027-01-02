@@ -267,6 +267,69 @@ namespace IoTSharp.Controllers
         }
 
         /// <summary>
+        /// 预检采集模板与指定 Edge 运行时的能力和合同兼容性。
+        /// </summary>
+        /// <param name="id">采集模板 ID。</param>
+        /// <param name="request">目标 Edge 运行时。</param>
+        /// <returns>兼容性诊断结果。能力缺失保持未知，明确不兼容才失败。</returns>
+        [HttpPost("{id:guid}/Compatibility")]
+        [Authorize(Roles = nameof(UserRole.NormalUser))]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesDefaultResponseType]
+        public async Task<ActionResult<ApiResult<CollectionTemplateCompatibilityResultDto>>> Compatibility(
+            Guid id,
+            [FromBody] CollectionTemplateCompatibilityCheckRequestDto request)
+        {
+            var profile = this.GetUserProfile();
+            var template = await FindTemplateAsync(id, profile.Tenant, profile.Customer);
+            if (template == null)
+            {
+                return Ok(new ApiResult<CollectionTemplateCompatibilityResultDto>(ApiCode.CantFindObject, "Collection template not found", null));
+            }
+
+            var validation = CollectionTemplateService.Validate(template);
+            var edgeNodeId = request?.EdgeNodeId ?? Guid.Empty;
+            if (edgeNodeId == Guid.Empty)
+            {
+                return Ok(new ApiResult<CollectionTemplateCompatibilityResultDto>(ApiCode.NotFoundDevice, "Edge node not found", null));
+            }
+
+            var gateway = await GatewayInScope(edgeNodeId, profile.Tenant, profile.Customer).FirstOrDefaultAsync();
+            if (gateway == null)
+            {
+                return Ok(new ApiResult<CollectionTemplateCompatibilityResultDto>(ApiCode.NotFoundDevice, "Edge node not found", null));
+            }
+
+            var node = await _context.EdgeNodes
+                .Where(item => item.GatewayId == gateway.Id && !item.Deleted)
+                .OrderByDescending(item => item.UpdatedAt)
+                .FirstOrDefaultAsync();
+            var compatibility = CollectionTemplateService.CheckCompatibility(template, DeserializeEdgeCapability(node));
+            var identityError = ValidatePublishRuntimeIdentity(node, request?.RuntimeType, request?.InstanceId);
+            var diagnostics = new List<CollectionTemplateDiagnosticDto>(validation.Diagnostics ?? []);
+            diagnostics.AddRange(compatibility.Diagnostics ?? []);
+            if (!string.IsNullOrWhiteSpace(identityError))
+            {
+                diagnostics.Add(new CollectionTemplateDiagnosticDto
+                {
+                    Severity = CollectionTemplateDiagnosticSeverity.Error,
+                    Code = "runtime.identity.mismatch",
+                    Path = "$.runtime",
+                    Message = identityError
+                });
+            }
+
+            var result = compatibility with
+            {
+                Success = validation.Success
+                    && compatibility.Success
+                    && string.IsNullOrWhiteSpace(identityError),
+                Diagnostics = diagnostics
+            };
+            return Ok(new ApiResult<CollectionTemplateCompatibilityResultDto>(ApiCode.Success, "OK", result));
+        }
+
+        /// <summary>
         /// 基于正式采集模板预览点位转换结果。
         /// </summary>
         /// <param name="id">采集模板 ID。</param>
@@ -429,6 +492,15 @@ namespace IoTSharp.Controllers
             if (!string.IsNullOrWhiteSpace(identityError))
             {
                 return Ok(new ApiResult<CollectionTemplateConfigurationPublishResultDto>(ApiCode.InValidData, identityError, null));
+            }
+
+            var compatibility = CollectionTemplateService.CheckCompatibility(template, DeserializeEdgeCapability(node));
+            if (!compatibility.Success)
+            {
+                return Ok(new ApiResult<CollectionTemplateConfigurationPublishResultDto>(
+                    ApiCode.InValidData,
+                    FirstDiagnosticMessage(compatibility.Diagnostics),
+                    null));
             }
 
             await using var lease = await _configurationLeaseService.TryAcquireAsync(
@@ -1026,5 +1098,27 @@ namespace IoTSharp.Controllers
             => validation.Diagnostics.FirstOrDefault(c => c.Severity == CollectionTemplateDiagnosticSeverity.Error)?.Message
                ?? validation.Diagnostics.FirstOrDefault()?.Message
                ?? "Collection template is invalid";
+
+        private static string FirstDiagnosticMessage(IEnumerable<CollectionTemplateDiagnosticDto> diagnostics)
+            => diagnostics?.FirstOrDefault(c => c.Severity == CollectionTemplateDiagnosticSeverity.Error)?.Message
+               ?? diagnostics?.FirstOrDefault()?.Message
+               ?? "Collection template compatibility check failed";
+
+        private static EdgeCapabilityDto DeserializeEdgeCapability(EdgeNode node)
+        {
+            if (node == null || string.IsNullOrWhiteSpace(node.Capabilities))
+            {
+                return null;
+            }
+
+            try
+            {
+                return JsonSerializer.Deserialize<EdgeCapabilityDto>(node.Capabilities, WebJsonOptions);
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
     }
 }

@@ -380,6 +380,58 @@ public sealed record CollectionTemplateConfigurationPublishResultDto
 }
 
 /// <summary>
+/// 采集模板面向指定 Edge 运行时的能力兼容性预检请求。
+/// </summary>
+public sealed record CollectionTemplateCompatibilityCheckRequestDto
+{
+    /// <summary>
+    /// 目标 EdgeNode ID。当前实现与承载接入凭证的 Gateway 设备 ID 一一对应。
+    /// </summary>
+    public Guid EdgeNodeId { get; init; }
+
+    /// <summary>
+    /// 可选运行时类型，用于核对已登记的运行时身份。
+    /// </summary>
+    public string RuntimeType { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 可选运行时实例标识，用于核对已登记的运行时身份。
+    /// </summary>
+    public string InstanceId { get; init; } = string.Empty;
+}
+
+/// <summary>
+/// 采集模板面向指定 Edge 运行时的能力兼容性预检结果。
+/// </summary>
+public sealed record CollectionTemplateCompatibilityResultDto
+{
+    /// <summary>
+    /// 是否存在明确的能力不兼容错误。
+    /// </summary>
+    public bool Success { get; init; }
+
+    /// <summary>
+    /// 是否读取到可解析的能力快照。
+    /// </summary>
+    public bool CapabilityAvailable { get; init; }
+
+    /// <summary>
+    /// 能力快照中的运行时类型。
+    /// </summary>
+    public string RuntimeType { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 能力快照中的运行时实例标识。
+    /// </summary>
+    public string InstanceId { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 兼容性预检诊断。
+    /// </summary>
+    public IReadOnlyList<CollectionTemplateDiagnosticDto> Diagnostics { get; init; } = [];
+}
+
+/// <summary>
 /// 采集模板预览请求。
 /// </summary>
 public sealed record CollectionTemplatePreviewRequestDto

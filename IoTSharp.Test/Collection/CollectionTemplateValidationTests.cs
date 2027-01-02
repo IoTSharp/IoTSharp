@@ -30,6 +30,73 @@ public sealed class CollectionTemplateValidationTests
         Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Severity == CollectionTemplateDiagnosticSeverity.Error);
     }
 
+    [Fact]
+    public void CheckCompatibility_ReportsUnknownWhenCapabilityIsMissing()
+    {
+        var result = CollectionTemplateService.CheckCompatibility(CreateTemplate(enabled: true), null);
+
+        Assert.True(result.Success);
+        Assert.False(result.CapabilityAvailable);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "runtime.capability.unavailable");
+    }
+
+    [Fact]
+    public void CheckCompatibility_RejectsExplicitProtocolAndContractMismatches()
+    {
+        var result = CollectionTemplateService.CheckCompatibility(
+            CreateTemplate(enabled: true),
+            new EdgeCapabilityDto
+            {
+                SupportedProtocols = [CollectionProtocolType.OpcUa],
+                SupportedPointTypes = ["opcua-node"],
+                SupportedReportTriggers = [ReportTriggerType.OnChange],
+                Tasks = [nameof(EdgeTaskType.ConfigPullRequest)],
+                CompatibleContracts =
+                [
+                    new EdgeContractCompatibilityDto
+                    {
+                        ContractName = "edge-task",
+                        ContractVersion = EdgeNodeContractVersions.EdgeTaskV1
+                    }
+                ]
+            });
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "runtime.protocol.unsupported");
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "runtime.pointType.unsupported");
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "runtime.contract.collectionConfig.unsupported");
+    }
+
+    [Fact]
+    public void CheckCompatibility_AllowsMatchingProtocolPointAndContracts()
+    {
+        var result = CollectionTemplateService.CheckCompatibility(
+            CreateTemplate(enabled: true),
+            new EdgeCapabilityDto
+            {
+                SupportedProtocols = [CollectionProtocolType.Modbus],
+                SupportedPointTypes = ["holding-register"],
+                SupportedReportTriggers = [ReportTriggerType.OnChange],
+                Tasks = [nameof(EdgeTaskType.ConfigPullRequest)],
+                CompatibleContracts =
+                [
+                    new EdgeContractCompatibilityDto
+                    {
+                        ContractName = "collection-config",
+                        ContractVersion = EdgeNodeContractVersions.CollectionConfigV1
+                    },
+                    new EdgeContractCompatibilityDto
+                    {
+                        ContractName = "edge-task",
+                        ContractVersion = EdgeNodeContractVersions.EdgeTaskV1
+                    }
+                ]
+            });
+
+        Assert.True(result.Success);
+        Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Severity == CollectionTemplateDiagnosticSeverity.Error);
+    }
+
     private static CollectionTemplate CreateTemplate(bool enabled)
     {
         var template = new CollectionTemplate
@@ -57,6 +124,7 @@ public sealed class CollectionTemplateValidationTests
         {
             ConnectionKey = "lane-controller",
             PointKey = "lane-temperature",
+            SourceType = "holding-register",
             SemanticId = "iotsharp.lane.temperature",
             BindingId = "modbus:holding-register:40001",
             Name = "Lane temperature",

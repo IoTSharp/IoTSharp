@@ -8,6 +8,7 @@ This project follows a lightweight Keep a Changelog style. Version numbers in th
 
 ### Added
 
+- Collection Template 新增 `/api/CollectionTemplates/{id}/Compatibility` 能力兼容性预检，发布配置前核对 `collection-config-v1`、`edge-task-v1`、协议、点位源类型、转换和上报触发器能力。缺少能力快照保持未知警告，明确不兼容会阻止创建新的配置版本和发布任务。
 - 通过 `Client/` Git 子模块接入 IoTSharp 独立客户端仓库，并登记 Windows、macOS、iPhone、Android 和微信小程序交付路线。
 - 在官方演示首页和中英文 README 展示公开演示地址、账号及密码，并明确正常注册账号可用于测试服务、账号和业务数据不参与演示重置且长期保留。
 

@@ -144,6 +144,172 @@ namespace IoTSharp.Services
         }
 
         /// <summary>
+        /// 检查采集模板与 Edge 能力快照之间的静态兼容性。
+        /// </summary>
+        /// <param name="template">采集模板。</param>
+        /// <param name="capability">目标 Edge 最近上报的能力快照，缺失时保留为未知。</param>
+        /// <returns>兼容性预检结果。能力缺失只产生警告，明确不兼容才失败。</returns>
+        public static CollectionTemplateCompatibilityResultDto CheckCompatibility(
+            CollectionTemplate template,
+            EdgeCapabilityDto capability)
+        {
+            var diagnostics = new List<CollectionTemplateDiagnosticDto>();
+            if (template == null)
+            {
+                AddError(diagnostics, "template.required", "$", "采集模板不能为空。");
+                return ToCompatibilityResult(false, capability, diagnostics);
+            }
+
+            if (capability == null)
+            {
+                AddWarning(diagnostics, "runtime.capability.unavailable", "$.runtime.capability", "目标执行端尚未提供可解析的能力快照，兼容性保持未知。");
+                return ToCompatibilityResult(false, null, diagnostics);
+            }
+
+            if (!string.IsNullOrWhiteSpace(capability.ContractVersion)
+                && !string.Equals(capability.ContractVersion, EdgeNodeContractVersions.EdgeCapabilityV1, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(capability.ContractVersion, EdgeNodeContractVersions.EdgeRuntimeV1, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(capability.ContractVersion, EdgeNodeContractVersions.EdgeNodeV1, StringComparison.OrdinalIgnoreCase))
+            {
+                AddError(diagnostics, "runtime.capability.contract.unsupported", "$.runtime.capability.contractVersion", $"执行端能力合同 {capability.ContractVersion} 不受当前平台支持。");
+            }
+
+            var requiredProtocol = template.Protocol?.Protocol ?? CollectionProtocolType.Unknown;
+            var supportedProtocols = new HashSet<CollectionProtocolType>(capability.SupportedProtocols ?? [], EqualityComparer<CollectionProtocolType>.Default);
+            foreach (var protocol in capability.Protocols ?? [])
+            {
+                var parsed = ParseCapabilityProtocol(protocol);
+                if (parsed != CollectionProtocolType.Unknown)
+                {
+                    supportedProtocols.Add(parsed);
+                }
+            }
+
+            if (requiredProtocol != CollectionProtocolType.Unknown)
+            {
+                if (supportedProtocols.Count == 0)
+                {
+                    AddWarning(diagnostics, "runtime.protocol.unknown", "$.runtime.capability.supportedProtocols", "执行端未声明结构化协议能力，协议兼容性保持未知。");
+                }
+                else if (!supportedProtocols.Contains(requiredProtocol))
+                {
+                    AddError(diagnostics, "runtime.protocol.unsupported", "$.protocol.protocol", $"执行端不支持模板所需协议 {requiredProtocol}。");
+                }
+            }
+
+            var enabledPoints = (template.Points ?? []).Where(point => point != null && point.Enabled).ToArray();
+            var requiredPointTypes = enabledPoints
+                .Select(point => point.SourceType?.Trim())
+                .Where(sourceType => !string.IsNullOrWhiteSpace(sourceType))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            var supportedPointTypes = new HashSet<string>(
+                (capability.SupportedPointTypes ?? [])
+                    .Where(pointType => !string.IsNullOrWhiteSpace(pointType))
+                    .Select(pointType => pointType.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            if (requiredPointTypes.Length > 0)
+            {
+                if (supportedPointTypes.Count == 0)
+                {
+                    AddWarning(diagnostics, "runtime.pointType.unknown", "$.runtime.capability.supportedPointTypes", "执行端未声明点位源类型能力，点位类型兼容性保持未知。");
+                }
+                else
+                {
+                    foreach (var pointType in requiredPointTypes.Where(pointType => !supportedPointTypes.Contains(pointType)))
+                    {
+                        AddError(diagnostics, "runtime.pointType.unsupported", "$.points", $"执行端不支持模板所需点位源类型 {pointType}。");
+                    }
+                }
+            }
+
+            var requiredTransforms = enabledPoints
+                .SelectMany(point => point.Transforms ?? [])
+                .Select(transform => transform.TransformType)
+                .Distinct()
+                .ToArray();
+            var supportedTransforms = new HashSet<CollectionTransformType>(capability.SupportedTransforms ?? []);
+            if (requiredTransforms.Length > 0)
+            {
+                if (supportedTransforms.Count == 0)
+                {
+                    AddWarning(diagnostics, "runtime.transform.unknown", "$.runtime.capability.supportedTransforms", "执行端未声明转换能力，转换链兼容性保持未知。");
+                }
+                else
+                {
+                    foreach (var transform in requiredTransforms.Where(transform => !supportedTransforms.Contains(transform)))
+                    {
+                        AddError(diagnostics, "runtime.transform.unsupported", "$.points.transforms", $"执行端不支持模板所需转换 {transform}。");
+                    }
+                }
+            }
+
+            var requiredTriggers = enabledPoints
+                .Select(point => point.SamplingPolicy?.Trigger ?? ReportTriggerType.Always)
+                .Distinct()
+                .ToArray();
+            var supportedTriggers = new HashSet<ReportTriggerType>(capability.SupportedReportTriggers ?? []);
+            if (requiredTriggers.Length > 0)
+            {
+                if (supportedTriggers.Count == 0)
+                {
+                    AddWarning(diagnostics, "runtime.reportTrigger.unknown", "$.runtime.capability.supportedReportTriggers", "执行端未声明上报触发能力，采样触发器兼容性保持未知。");
+                }
+                else
+                {
+                    foreach (var trigger in requiredTriggers.Where(trigger => !supportedTriggers.Contains(trigger)))
+                    {
+                        AddError(diagnostics, "runtime.reportTrigger.unsupported", "$.points.samplingPolicy.trigger", $"执行端不支持模板所需上报触发器 {trigger}。");
+                    }
+                }
+            }
+
+            var compatibleContracts = capability.CompatibleContracts ?? [];
+            if (compatibleContracts.Count == 0)
+            {
+                AddWarning(diagnostics, "runtime.contract.unknown", "$.runtime.capability.compatibleContracts", "执行端未声明云边合同兼容范围，配置发布合同兼容性保持未知。");
+            }
+            else
+            {
+                if (!HasCompatibilityContract(compatibleContracts, "collection-config", EdgeNodeContractVersions.CollectionConfigV1))
+                {
+                    AddError(diagnostics, "runtime.contract.collectionConfig.unsupported", "$.runtime.capability.compatibleContracts", $"执行端未声明 {EdgeNodeContractVersions.CollectionConfigV1} 兼容能力。");
+                }
+
+                if (!HasCompatibilityContract(compatibleContracts, "edge-task", EdgeNodeContractVersions.EdgeTaskV1))
+                {
+                    AddError(diagnostics, "runtime.contract.edgeTask.unsupported", "$.runtime.capability.compatibleContracts", $"执行端未声明 {EdgeNodeContractVersions.EdgeTaskV1} 兼容能力。");
+                }
+            }
+
+            var configPullTaskName = nameof(EdgeTaskType.ConfigPullRequest);
+            var taskNames = new HashSet<string>(
+                (capability.Tasks ?? [])
+                    .Where(task => !string.IsNullOrWhiteSpace(task))
+                    .Select(task => task.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+            var taskCapabilities = capability.TaskCapabilities ?? [];
+            foreach (var taskCapability in taskCapabilities)
+            {
+                if (!string.IsNullOrWhiteSpace(taskCapability?.TaskType))
+                {
+                    taskNames.Add(taskCapability.TaskType.Trim());
+                }
+            }
+
+            if (taskNames.Count == 0)
+            {
+                AddWarning(diagnostics, "runtime.taskCapability.unknown", "$.runtime.capability.tasks", "执行端未声明配置拉取任务能力，发布任务兼容性保持未知。");
+            }
+            else if (!taskNames.Contains(configPullTaskName))
+            {
+                AddError(diagnostics, "runtime.taskCapability.configPull.unsupported", "$.runtime.capability.tasks", $"执行端不支持配置拉取任务 {configPullTaskName}。");
+            }
+
+            return ToCompatibilityResult(true, capability, diagnostics);
+        }
+
+        /// <summary>
         /// 从模板生成边缘运行时配置。
         /// </summary>
         /// <param name="template">采集模板。</param>
@@ -728,6 +894,53 @@ namespace IoTSharp.Services
 
                 ValidateNonSecretJson(transform.Parameters, $"{path}.transforms[{index}].parameters", diagnostics);
             }
+        }
+
+        private static CollectionTemplateCompatibilityResultDto ToCompatibilityResult(
+            bool capabilityAvailable,
+            EdgeCapabilityDto capability,
+            List<CollectionTemplateDiagnosticDto> diagnostics)
+            => new()
+            {
+                Success = diagnostics.All(c => c.Severity != CollectionTemplateDiagnosticSeverity.Error),
+                CapabilityAvailable = capabilityAvailable,
+                RuntimeType = capability?.RuntimeType ?? string.Empty,
+                InstanceId = capability?.InstanceId ?? string.Empty,
+                Diagnostics = diagnostics
+            };
+
+        private static bool HasCompatibilityContract(
+            IEnumerable<EdgeContractCompatibilityDto> contracts,
+            string contractName,
+            string contractVersion)
+            => (contracts ?? [])
+                .Any(contract => contract != null
+                    && string.Equals(contract.ContractVersion, contractVersion, StringComparison.OrdinalIgnoreCase)
+                    && (string.Equals(contract.ContractName, contractName, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(contract.ContractName, contractVersion, StringComparison.OrdinalIgnoreCase)));
+
+        private static CollectionProtocolType ParseCapabilityProtocol(string protocol)
+        {
+            if (string.IsNullOrWhiteSpace(protocol))
+            {
+                return CollectionProtocolType.Unknown;
+            }
+
+            var normalized = protocol.Replace("-", string.Empty, StringComparison.Ordinal)
+                .Replace("_", string.Empty, StringComparison.Ordinal)
+                .Replace(".", string.Empty, StringComparison.Ordinal)
+                .ToLowerInvariant();
+            return normalized switch
+            {
+                "modbus" or "modbustcp" or "modbusrtu" => CollectionProtocolType.Modbus,
+                "opcua" or "opc" => CollectionProtocolType.OpcUa,
+                "bacnet" => CollectionProtocolType.Bacnet,
+                "iec104" => CollectionProtocolType.IEC104,
+                "mqtt" => CollectionProtocolType.Mqtt,
+                _ => Enum.TryParse<CollectionProtocolType>(protocol, true, out var parsed)
+                    ? parsed
+                    : CollectionProtocolType.Unknown
+            };
         }
 
         private static CollectionTemplateValidationResultDto ToValidationResult(List<CollectionTemplateDiagnosticDto> diagnostics)
